@@ -6,9 +6,12 @@ engine stays a one-file change.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
 import re
+import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -21,25 +24,9 @@ from .config import settings
 
 log = logging.getLogger("klipzu.extractor")
 
-# Only these yt-dlp extractors may run. This stops a redirect (for example a
-# short link) from sending yt-dlp's generic extractor to an arbitrary page.
-ALLOWED_EXTRACTORS = [
-    "klipzu:tiktok",
-    "tiktok",
-    "vm.tiktok",
-    "youtube",
-    "youtube:clip",
-    "youtube:shorts:pivot:audio",
-    "instagram",
-    "instagram:story",
-    "facebook",
-    "facebook:reel",
-    "facebookredirecturl",
-    "twitter",
-    "twitter:card",
-    "twitter:shortener",
-    "twitter:broadcast",
-]
+# Every yt-dlp extractor is allowed (about 1,800 sites plus the generic one,
+# which finds videos embedded in any page). Ours goes first for TikTok.
+ALLOWED_EXTRACTORS = ["klipzu:tiktok", "default"]
 
 
 class KlipzuTikTokIE(TikTokIE):
@@ -132,7 +119,7 @@ _ERROR_RULES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"geo|not available in your country|region", re.I),
      "This post isn't available in the server's region."),
     (re.compile(r"unsupported url|no suitable|is not a valid url", re.I),
-     "That link isn't a single video or post Klipzu can read."),
+     "Klipzu couldn't find a video on that page. Try the link to the post itself."),
     (re.compile(r"no video|there is no video|no media", re.I),
      "Klipzu couldn't find any video in that post."),
     (re.compile(r"removed|deleted|unavailable|not available|does not exist|404", re.I),
@@ -169,7 +156,11 @@ def base_params() -> dict[str, Any]:
         "retries": 3,
         "fragment_retries": 5,
         "extractor_retries": 2,
-        "concurrent_fragment_downloads": 4,
+        # Speed: fetch HLS/DASH pieces in parallel, and ask for big files in
+        # 10 MB chunks, which avoids YouTube's per-request speed throttling.
+        "concurrent_fragment_downloads": 8,
+        "http_chunk_size": 10 * 1024 * 1024,
+        "buffersize": 1024 * 1024,
         "ignore_no_formats_error": True,
         "windowsfilenames": True,
         "trim_file_name": 120,
@@ -179,8 +170,6 @@ def base_params() -> dict[str, Any]:
         "max_filesize": settings.max_filesize_bytes,
         "logger": _YtdlpLogger(),
     }
-    if settings.allow_any_host:
-        params["allowed_extractors"] = ["klipzu:tiktok", "default"]
     if settings.cookies_file:
         params["cookiefile"] = settings.cookies_file
     if settings.proxy:
@@ -236,7 +225,7 @@ class MediaInfo:
     uploader: str | None
     duration: float | None
     thumbnail: str | None
-    heights: list[int]
+    qualities: list[dict]  # [{"height": 1920, "label": "1080p"}, ...] best first
     has_video: bool
     has_audio: bool
     images: list[dict] = field(default_factory=list)
@@ -252,6 +241,36 @@ def _json_safe(info: dict) -> dict:
     return json.loads(json.dumps(yt_dlp.YoutubeDL.sanitize_info(info), default=str))
 
 
+def quality_options(video_formats: list[dict]) -> list[dict]:
+    """Quality choices, labelled the way people expect.
+
+    A vertical TikTok is 1080x1920; people call that 1080p, not 1920p. So
+    the label uses the short side, while "height" (what the download
+    filters on) stays the real height.
+    """
+    by_short: dict[int, int] = {}
+    for f in video_formats:
+        height = f.get("height")
+        if not height:
+            continue
+        short = min(int(height), int(f.get("width") or height))
+        by_short[short] = max(by_short.get(short, 0), int(height))
+    if not by_short:
+        return []
+    shorts = sorted(by_short, reverse=True)
+    top = shorts[0]
+    picks = [top] + [step for step in (2160, 1440, 1080, 720, 480, 360)
+                     if step < top and any(x <= step for x in shorts)]
+    options = []
+    for step in picks:
+        fits = [x for x in shorts if x <= step]
+        height = max(by_short[x] for x in fits)
+        if options and options[-1]["height"] == height:
+            continue
+        options.append({"height": height, "label": f"{max(fits)}p"})
+    return options
+
+
 def summarize(info: dict) -> MediaInfo:
     formats = info.get("formats") or []
     # Missing codec info means "unknown", which for these sites is almost
@@ -260,12 +279,10 @@ def summarize(info: dict) -> MediaInfo:
     video_formats = [f for f in formats if f.get("vcodec") != "none" and f.get("ext") not in audio_exts
                      and not (f.get("vcodec") is None and f.get("format_note") == "audio")]
     audio_formats = [f for f in formats if f.get("acodec") != "none"]
-    heights = sorted({int(f["height"]) for f in video_formats if f.get("height")}, reverse=True)
-    # Keep the list short and meaningful: highest plus common steps below it.
-    if heights:
-        top = heights[0]
-        steps = [h for h in (2160, 1440, 1080, 720, 480, 360) if h < top and any(x <= h for x in heights)]
-        heights = [top] + steps
+    if _is_tiktok(info):
+        # Only files with sound count for TikTok (see video_format).
+        video_formats = [f for f in video_formats if f.get("acodec") != "none"] or video_formats
+    qualities = quality_options(video_formats)
 
     images = info.get("klipzu_images") or []
     has_video = bool(video_formats) and not images
@@ -278,7 +295,7 @@ def summarize(info: dict) -> MediaInfo:
         uploader=info.get("uploader") or info.get("channel") or info.get("creator"),
         duration=info.get("duration"),
         thumbnail=info.get("thumbnail"),
-        heights=heights,
+        qualities=qualities,
         has_video=has_video,
         has_audio=bool(audio_formats) or has_video,
         images=images,
@@ -330,9 +347,18 @@ def lookup(url: str) -> MediaInfo:
 # Download
 
 
-def video_format(max_height: int | None) -> str:
+def video_format(max_height: int | None, *, combined_only: bool = False) -> str:
+    """yt-dlp format selector for the video download.
+
+    combined_only: pick a single file that already has picture and sound.
+    TikTok needs this: its separate "audio" format is the post's music
+    track, not the video's own sound, so merging it with a video-only
+    stream gives a file whose sound doesn't match and that stutters.
+    """
     h = f"[height<={max_height}]" if max_height else ""
-    clean = "[format_note!*=?watermarked]"
+    clean = "[format_note!*=?watermarked][format_note!=?UNPLAYABLE]"
+    if combined_only:
+        return "/".join([f"b{h}{clean}", f"b{h}", "b"])
     return "/".join([
         f"bv*{h}{clean}+ba",
         f"b{h}{clean}",
@@ -341,6 +367,30 @@ def video_format(max_height: int | None) -> str:
         "bv*+ba",
         "b",
     ])
+
+
+def _is_tiktok(info: dict) -> bool:
+    return "tiktok" in str(info.get("extractor_key") or info.get("extractor") or "").lower()
+
+
+def faststart(path: str) -> str:
+    """Move the MP4 index to the front so phones start playing instantly and
+    seek smoothly. Stream copy only: no quality change, takes about a second."""
+    if not path.lower().endswith(".mp4"):
+        return path
+    tmp = path[:-4] + ".faststart.mp4"
+    try:
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", path,
+             "-map", "0", "-c", "copy", "-movflags", "+faststart", tmp],
+            check=True, timeout=120,
+        )
+        os.replace(tmp, path)
+    except (subprocess.SubprocessError, OSError) as exc:
+        log.warning("faststart skipped: %s", exc)
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+    return path
 
 
 ProgressFn = Callable[[dict], None]
@@ -359,7 +409,7 @@ def download(raw_info: dict, kind: str, out_dir: str, *, max_height: int | None 
     }
     if kind == "video":
         params.update({
-            "format": video_format(max_height),
+            "format": video_format(max_height, combined_only=_is_tiktok(raw_info)),
             # Highest resolution first; at equal resolution prefer H.264/AAC in
             # MP4, which plays on every phone.
             "format_sort": ["res", "vcodec:h264", "acodec:aac", "ext:mp4:m4a"],
@@ -387,5 +437,9 @@ def download(raw_info: dict, kind: str, out_dir: str, *, max_height: int | None 
 
     path = traverse_obj(result, ("requested_downloads", -1, "filepath"))
     if path:
+        if kind == "video":
+            if postprocess:
+                postprocess({"status": "started", "postprocessor": "Faststart"})
+            faststart(path)
         return path
     raise FriendlyError("No file came out. It may be bigger than this server allows. Try a lower quality.", 502)
