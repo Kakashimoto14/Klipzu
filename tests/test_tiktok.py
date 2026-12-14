@@ -64,3 +64,49 @@ def test_video_format_avoids_watermark_first():
     first = fmt.split("/")[0]
     assert "watermarked" in first and "height<=720" in first
     assert fmt.endswith("/b")
+
+
+def test_empty_result_explains_bot_check(monkeypatch):
+    """YouTube's bot check can arrive only as a warning; the user should see it."""
+    import yt_dlp
+
+    def fake_extract(self, url, download=False, **kw):
+        self.report_warning("Sign in to confirm you're not a bot. Use --cookies-from-browser")
+        return {"id": "x", "title": "t", "formats": [
+            {"format_id": "sb0", "url": "https://i.ytimg.com/sb.jpg", "ext": "mhtml",
+             "vcodec": "none", "acodec": "none"}]}
+
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", fake_extract)
+    try:
+        extractor.lookup("https://www.youtube.com/watch?v=RVm2Debv_Ic")
+    except extractor.FriendlyError as exc:
+        assert "bot" in exc.message
+    else:
+        raise AssertionError("expected FriendlyError")
+
+
+def test_tiktok_never_merges_music_track():
+    fmt = extractor.video_format(None, combined_only=True)
+    assert "+" not in fmt  # one file with its own sound, never video + music
+    assert "UNPLAYABLE" in fmt
+
+
+def test_quality_labels_use_short_side():
+    formats = [
+        {"width": 1080, "height": 1920}, {"width": 720, "height": 1280}, {"width": 576, "height": 1024},
+    ]
+    opts = extractor.quality_options(formats)
+    assert opts[0] == {"height": 1920, "label": "1080p"}
+    assert {"height": 1280, "label": "720p"} in opts
+    land = extractor.quality_options([{"width": 1920, "height": 1080}, {"width": 1280, "height": 720}])
+    assert land[0] == {"height": 1080, "label": "1080p"}
+
+
+def test_tiktok_qualities_ignore_video_only(monkeypatch):
+    info = {"extractor_key": "KlipzuTikTok", "formats": [
+        {"format_id": "hvc1", "vcodec": "h265", "acodec": "none", "width": 1440, "height": 2560, "ext": "mp4"},
+        {"format_id": "h264", "vcodec": "h264", "acodec": "aac", "width": 1080, "height": 1920, "ext": "mp4"},
+        {"format_id": "audio", "vcodec": "none", "acodec": "aac", "ext": "m4a"},
+    ]}
+    media = summarize(info)
+    assert media.qualities[0]["label"] == "1080p"

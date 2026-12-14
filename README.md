@@ -1,8 +1,9 @@
 # Klipzu
 
 Save videos, sound and photos from a link. Klipzu is a small, phone-first web app:
-paste a TikTok, YouTube, Instagram, Facebook or X link (or share it to Klipzu from the
-app's Share button) and download
+paste a link from TikTok, YouTube, Instagram, Facebook, X or almost any other video site
+(yt-dlp supports about 1,800, and finds embedded videos on other pages), or share it to
+Klipzu from the app's Share button, and download
 
 - **Video** in the best quality the platform offers, without the TikTok watermark,
 - **MP3** audio (highest-quality VBR),
@@ -27,7 +28,13 @@ phone ──> web app (web/)  ──> FastAPI (app/)  ──> yt-dlp + ffmpeg �
 
 Video is never re-encoded. When the platform serves picture and sound separately
 (YouTube), they're merged into an MP4 without quality loss. At equal resolution,
-H.264/AAC is preferred because it plays on every phone.
+H.264/AAC is preferred because it plays on every phone. TikTok always gets a single file
+with its own sound (TikTok's separate audio track is the music, not the video's sound).
+Every MP4 gets `+faststart` so it plays and seeks smoothly on phones.
+
+**Speed:** short videos (under 5 minutes) start downloading in best quality as soon as
+the link is looked up, so the Download button is usually instant. Repeat requests reuse
+the finished file. Big files download in 10 MB chunks and stream pieces in parallel.
 
 ## Run it locally
 
@@ -75,8 +82,8 @@ All optional, set as environment variables.
 
 ## Safety
 
-- Only links from supported platforms are accepted, and yt-dlp is limited to those
-  platforms' extractors, so the server can't be pointed at arbitrary sites.
+- Any public website is accepted, but links to private or local addresses (the server
+  itself, its network, cloud metadata) are refused after a DNS check, as are unusual ports.
 - Strict Content Security Policy, no inline scripts, no third-party requests. Thumbnails
   and photos are proxied, so the platforms never see who's browsing.
 - Rate limits per visitor, a queue for downloads, and size/duration/time limits.

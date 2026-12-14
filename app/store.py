@@ -138,6 +138,19 @@ class JobManager:
         with self._lock:
             return sum(1 for j in self.jobs.values() if j.status in ("queued", "downloading", "processing"))
 
+    def find(self, entry_id: str, kind: str, max_height: int | None, index: int | None) -> Job | None:
+        """Reuse a download that's running or done, so asking twice is instant."""
+        with self._lock:
+            for job in self.jobs.values():
+                if (job.entry.id, job.kind, job.max_height, job.index) != (entry_id, kind, max_height, index):
+                    continue
+                if job.status == "error":
+                    continue
+                if job.status == "ready" and not (job.path and job.path.exists()):
+                    continue
+                return job
+        return None
+
     def submit(self, job: Job) -> Job:
         if self.active_count() >= settings.max_concurrent_jobs * 4:
             raise FriendlyError("Klipzu is busy right now. Try again in a minute.", 503)

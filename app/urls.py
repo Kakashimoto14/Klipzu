@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 from urllib.parse import urlsplit, urlunsplit
 
 MAX_URL_LENGTH = 2048
@@ -27,7 +29,7 @@ PLATFORM_NAMES = {
     "instagram": "Instagram",
     "facebook": "Facebook",
     "x": "X",
-    "other": "Link",
+    "other": "Link",  # replaced by the site's domain
 }
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
@@ -63,8 +65,40 @@ def platform_for_host(host: str) -> str | None:
     return None
 
 
-def normalize(text: str, *, allow_any_host: bool = False) -> tuple[str, str]:
-    """Return (clean_url, platform) or raise InvalidLink with a friendly message."""
+def _host_is_public(host: str) -> bool:
+    """True if every address the host resolves to is on the public internet.
+
+    Klipzu fetches whatever page it's given, so it must refuse links that
+    point at the server itself or its private network.
+    """
+    host = host.strip("[]").lower()
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError, OSError):
+        raise InvalidLink("That website doesn't exist or can't be reached.") from None
+    return bool(infos) and all(ipaddress.ip_address(info[4][0].split("%")[0]).is_global for info in infos)
+
+
+def site_name(host: str) -> str:
+    host = host.lower()
+    for prefix in ("www.", "m.", "mobile."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    return host
+
+
+def normalize(text: str, *, allow_any_host: bool = False, check_dns: bool = False) -> tuple[str, str]:
+    """Return (clean_url, platform) or raise InvalidLink with a friendly message.
+
+    Any public website is accepted. platform is a key from PLATFORM_HOSTS
+    for the big ones, otherwise "other".
+    """
     if not text or not text.strip():
         raise InvalidLink("Paste a link first.")
     if len(text) > 10_000:
@@ -80,14 +114,26 @@ def normalize(text: str, *, allow_any_host: bool = False) -> tuple[str, str]:
         raise InvalidLink("That doesn't look like a link.")
     if parts.username or parts.password:
         raise InvalidLink("Links with logins in them aren't supported.")
+    if parts.port not in (None, 80, 443) and not allow_any_host:
+        raise InvalidLink("Links to unusual ports aren't supported.")
 
     host = parts.hostname.lower()
     platform = platform_for_host(host)
     if platform is None:
-        if not allow_any_host:
-            raise InvalidLink("Klipzu supports TikTok, YouTube, Instagram, Facebook and X links.")
         platform = "other"
+        needs_check = check_dns or _is_ip_literal(host) or "." not in host
+        if not allow_any_host and needs_check and not _host_is_public(host):
+            raise InvalidLink("That link points to a private address.")
 
     netloc = host if parts.port in (None, 80, 443) else f"{host}:{parts.port}"
-    clean = urlunsplit(("https" if platform != "other" else parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
+    scheme = "https" if platform != "other" else parts.scheme.lower()
+    clean = urlunsplit((scheme, netloc, parts.path or "/", parts.query, ""))
     return clean, platform
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False

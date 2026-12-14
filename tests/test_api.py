@@ -79,6 +79,9 @@ def test_video_and_mp3(client, fixture_server):
     assert state["status"] == "ready", state
     res = client.get(f"/api/jobs/{job['id']}/file")
     assert res.status_code == 200 and res.content[4:8] == b"ftyp"
+    # faststart: the index (moov) comes before the media data, so phones
+    # start playing and seek smoothly.
+    assert res.content.find(b"moov") < res.content.find(b"mdat")
     assert "attachment" in res.headers["content-disposition"]
 
     job = client.post("/api/jobs", json={"id": info["id"], "type": "audio"}).json()
@@ -87,6 +90,10 @@ def test_video_and_mp3(client, fixture_server):
     assert state["filename"].endswith(".mp3")
     data = client.get(f"/api/jobs/{job['id']}/file").content
     assert data[:3] == b"ID3" or data[:2] == b"\xff\xfb"
+
+    # Asking for the same download again reuses the finished file.
+    first = client.post("/api/jobs", json={"id": info["id"], "type": "audio"}).json()
+    assert first["id"] == job["id"] and first["status"] == "ready"
 
     # Lookups are cached, so asking again is instant and returns the same id.
     again = client.post("/api/info", json={"url": f"{fixture_server}/clip.mp4"}).json()
@@ -118,3 +125,17 @@ def test_missing_file_errors_cleanly(client, fixture_server):
     res = client.post("/api/info", json={"url": f"{fixture_server}/missing.mp4"})
     assert res.status_code in (422, 502)
     assert "error" in res.json() and "Traceback" not in res.text
+
+
+def test_short_videos_start_downloading_early(client, fixture_server):
+    from app import main
+    info = client.post("/api/info", json={"url": f"{fixture_server}/clip.mp4?prefetch"}).json()
+    entry = infos.get(info["id"])
+    entry.media.duration = 2
+    main._prefetch(entry)
+    started = main.jobs.find(entry.id, "video", None, None)
+    assert started is not None
+    # Tapping Download picks up the download that's already running.
+    job = client.post("/api/jobs", json={"id": info["id"], "type": "video"}).json()
+    assert job["id"] == started.id
+    assert wait_job(client, job["id"])["status"] == "ready"

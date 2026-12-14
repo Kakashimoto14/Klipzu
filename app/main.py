@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import time
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -15,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
+from yt_dlp import version as yt_dlp_version
 
 from . import __version__, extractor, media, urls
 from .config import settings
@@ -51,6 +54,9 @@ async def lifespan(_: FastAPI):
     _http = httpx.AsyncClient(timeout=15, follow_redirects=True, limits=httpx.Limits(max_connections=20))
     task = asyncio.create_task(_janitor())
     log.info("Klipzu %s ready (work dir %s)", __version__, settings.work_dir)
+    for tool in ("ffmpeg", "deno"):
+        if not shutil.which(tool):
+            log.error("%s is not installed: downloads will fail. Deploy with the Dockerfile.", tool)
     try:
         yield
     finally:
@@ -141,14 +147,15 @@ def _entry_payload(entry) -> dict:
     return {
         "id": entry.id,
         "platform": entry.platform,
-        "platform_name": urls.PLATFORM_NAMES.get(entry.platform, "Link"),
+        "platform_name": (urls.PLATFORM_NAMES[entry.platform] if entry.platform != "other"
+                          else urls.site_name(urlsplit(entry.url).hostname or "") or "Link"),
         "url": entry.url,
         "title": m.title,
         "uploader": m.uploader,
         "duration": m.duration,
         "kind": m.kind,
         "thumbnail": f"/api/media/{entry.id}/thumb" if m.thumbnail else None,
-        "video": {"qualities": m.heights} if m.has_video else None,
+        "video": {"qualities": m.qualities} if m.has_video else None,
         "audio": m.has_audio,
         "images": [
             {"index": i, "src": f"/api/media/{entry.id}/image/{i}", "width": img.get("width"),
@@ -160,13 +167,23 @@ def _entry_payload(entry) -> dict:
 
 @app.get("/healthz")
 async def healthz():
-    return {"ok": True, "version": __version__, "active_jobs": jobs.active_count()}
+    return {
+        "ok": True,
+        "version": __version__,
+        "active_jobs": jobs.active_count(),
+        # Quick way to see if a deploy is missing a tool Klipzu needs.
+        "tools": {name: bool(shutil.which(name)) for name in ("ffmpeg", "ffprobe", "deno")},
+        "yt_dlp": yt_dlp_version.__version__,
+    }
 
 
 @app.post("/api/info")
 async def api_info(body: InfoRequest, request: Request):
     try:
         url, platform = urls.normalize(body.url, allow_any_host=settings.allow_any_host)
+        if platform == "other" and not settings.allow_any_host:
+            # DNS lookup is blocking, so do it off the event loop.
+            await run_in_threadpool(urls.normalize, url, check_dns=True)
     except urls.InvalidLink as exc:
         raise FriendlyError(str(exc), 400) from None
 
@@ -183,7 +200,28 @@ async def api_info(body: InfoRequest, request: Request):
             raise FriendlyError("The platform took too long to answer. Try again.", 504) from None
     entry = infos.put(url, platform, info)
     log.info("lookup %s %s in %.1fs", platform, entry.media.kind, time.perf_counter() - started)
+    _prefetch(entry)
     return _entry_payload(entry)
+
+
+PREFETCH_MAX_DURATION_S = 5 * 60
+
+
+def _prefetch(entry) -> None:
+    """Start downloading short videos in best quality right away, while the
+    person is still looking at the preview. When they tap Download it's
+    usually already done."""
+    m = entry.media
+    if not m.has_video or not m.duration or m.duration > PREFETCH_MAX_DURATION_S:
+        return
+    if jobs.active_count() >= settings.max_concurrent_jobs:
+        return  # don't let speculative work delay real downloads
+    if jobs.find(entry.id, "video", None, None):
+        return
+    try:
+        jobs.submit(Job(id=new_id(), entry=entry, kind="video"))
+    except FriendlyError:
+        pass
 
 
 @app.post("/api/jobs", status_code=201)
@@ -198,13 +236,14 @@ async def api_create_job(body: JobRequest, request: Request):
         raise FriendlyError("This post has no audio.", 400)
     if body.type == "images" and not m.images:
         raise FriendlyError("This post has no photos.", 400)
+    max_height = body.quality if body.type == "video" else None
+    index = body.index if body.type == "images" else None
+    existing = jobs.find(entry.id, body.type, max_height, index)
+    if existing:
+        return existing.public()
     _rate_limit(request)
 
-    job = jobs.submit(Job(
-        id=new_id(), entry=entry, kind=body.type,
-        max_height=body.quality if body.type == "video" else None,
-        index=body.index if body.type == "images" else None,
-    ))
+    job = jobs.submit(Job(id=new_id(), entry=entry, kind=body.type, max_height=max_height, index=index))
     return job.public()
 
 

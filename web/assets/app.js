@@ -154,10 +154,11 @@ function renderError(message, retry) {
 async function runJob(payload, onUpdate) {
   const job = await api("/api/jobs", { method: "POST", body: JSON.stringify(payload) });
   onUpdate(job);
-  let delay = 500;
+  if (job.status === "ready") return job;
+  let delay = 250;
   for (;;) {
     await sleep(delay);
-    delay = Math.min(delay + 150, 1500);
+    delay = Math.min(delay + 150, 1200);
     const state = await api(`/api/jobs/${encodeURIComponent(job.id)}`);
     onUpdate(state);
     if (state.status === "ready") return state;
@@ -272,16 +273,18 @@ function showPanel(panel, info, mode) {
     const children = [];
     if (qualities.length > 1) {
       select = h("select", { id: "quality" },
-        qualities.map((q, i) => h("option", { value: String(q) }, i === 0 ? `${q}p (best)` : `${q}p`)));
+        qualities.map((q, i) => h("option", { value: String(q.height) }, i === 0 ? `${q.label} (best)` : q.label)));
       children.push(h("div", { class: "row" },
         h("label", { class: "select-wrap", for: "quality" }, h("span", {}, "Quality"), select)));
     } else {
       children.push(h("p", { class: "hint" },
-        qualities[0] ? `Best quality available: ${qualities[0]}p, no watermark.` : "Best quality available, no watermark."));
+        qualities[0] ? `Best quality available: ${qualities[0].label}, no watermark.` : "Best quality available, no watermark."));
     }
     const btn = downloadButton("Download video");
     wireDownload(btn, status, "Download video", () => ({
-      id: info.id, type: "video", quality: select ? Number(select.value) : null,
+      // Best quality is sent as null so it matches the download the server
+      // already started in the background.
+      id: info.id, type: "video", quality: select && select.selectedIndex > 0 ? Number(select.value) : null,
     }));
     select?.addEventListener("change", () => btn.dispatchEvent(new CustomEvent("reset")));
     panel.replaceChildren(...children, btn, status);
