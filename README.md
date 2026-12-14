@@ -1,0 +1,90 @@
+# Klipzu
+
+Save videos, sound and photos from a link. Klipzu is a small, phone-first web app:
+paste a TikTok, YouTube, Instagram, Facebook or X link (or share it to Klipzu from the
+app's Share button) and download
+
+- **Video** in the best quality the platform offers, without the TikTok watermark,
+- **MP3** audio (highest-quality VBR),
+- **Photos** from TikTok photo slideshows, one at a time or all together as a .zip.
+
+No ads, no accounts, no trackers, no third-party scripts. Downloaded files are deleted
+from the server after 15 minutes.
+
+## How it works
+
+```
+phone ──> web app (web/)  ──> FastAPI (app/)  ──> yt-dlp + ffmpeg ──> platform
+          installable PWA      /api/info            TikTok photo extractor
+          share target         /api/jobs            (app/extractor.py)
+```
+
+1. `POST /api/info {url}` validates the link (only supported platforms), reads its
+   details with yt-dlp, and caches them for 20 minutes.
+2. `POST /api/jobs {id, type: video|audio|images, quality?, index?}` starts a download
+   in a background worker. `GET /api/jobs/{id}` reports progress.
+3. `GET /api/jobs/{id}/file` sends the finished file.
+
+Video is never re-encoded. When the platform serves picture and sound separately
+(YouTube), they're merged into an MP4 without quality loss. At equal resolution,
+H.264/AAC is preferred because it plays on every phone.
+
+## Run it locally
+
+Needs Python 3.12+ and ffmpeg.
+
+```bash
+pip install -r requirements-dev.txt
+uvicorn app.main:app --reload
+# open http://127.0.0.1:8000
+python -m pytest -q
+```
+
+Or with Docker:
+
+```bash
+docker build -t klipzu .
+docker run -p 8000:8000 klipzu
+```
+
+## Deploy for free
+
+The repo includes a `Dockerfile` and a Render Blueprint (`render.yaml`).
+On [Render](https://render.com): **New > Blueprint**, pick this repo, deploy. Any host
+that runs a Docker container and sets `PORT` works too (Koyeb, Fly.io, Railway).
+
+Serverless hosts like Vercel or Netlify won't work: downloads need ffmpeg and can take
+longer than their request limits.
+
+Free instances sleep when idle, so the first visit after a while can take ~30 seconds.
+
+## Settings
+
+All optional, set as environment variables.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `KLIPZU_MAX_FILESIZE_MB` | 500 | Biggest file Klipzu will make |
+| `KLIPZU_MAX_DURATION_S` | 10800 | Longest video accepted (3 hours) |
+| `KLIPZU_MAX_CONCURRENT_JOBS` | 3 | Downloads running at once (more wait in line) |
+| `KLIPZU_FILE_TTL_S` | 900 | How long finished files are kept |
+| `KLIPZU_RATE_LIMIT_PER_MIN` | 20 | Lookups and downloads per minute per visitor |
+| `KLIPZU_COOKIES_FILE` | | Netscape cookies file, for YouTube bot checks or login-only posts |
+| `KLIPZU_PROXY` | | Outbound proxy for yt-dlp if the host's IP gets blocked |
+| `KLIPZU_TRUST_PROXY` | true | Read the visitor IP from `X-Forwarded-For` (keep on behind Render/Koyeb) |
+
+## Safety
+
+- Only links from supported platforms are accepted, and yt-dlp is limited to those
+  platforms' extractors, so the server can't be pointed at arbitrary sites.
+- Strict Content Security Policy, no inline scripts, no third-party requests. Thumbnails
+  and photos are proxied, so the platforms never see who's browsing.
+- Rate limits per visitor, a queue for downloads, and size/duration/time limits.
+- Errors are turned into plain messages. Server details are never shown.
+
+## Keeping it working
+
+Platforms change often. When a site stops working, update `yt-dlp` in
+`requirements.txt` to the latest release and redeploy.
+
+Only download content you own or have permission to use.

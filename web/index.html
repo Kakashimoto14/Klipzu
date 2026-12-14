@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Klipzu: save videos, MP3s and photos</title>
+  <meta name="description" content="Paste a TikTok, YouTube, Instagram, Facebook or X link and save the video without watermark, the sound as MP3, or the photos. No ads, no sign up.">
+  <meta name="theme-color" content="#111318">
+  <meta name="color-scheme" content="dark light">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Klipzu">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#link">Skip to the link box</a>
+
+  <header class="top">
+    <a class="brand" href="/" aria-label="Klipzu home">
+      <img src="/icons/icon-192.png" alt="" width="32" height="32">
+      <span>Klipzu</span>
+    </a>
+    <button class="btn btn-ghost btn-sm" id="install" type="button" hidden>Install app</button>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <h1 id="hero-title">Save it clean.</h1>
+      <p class="lede">Videos without watermark, sound as MP3, and photo slideshows. Paste a link or share it straight to Klipzu.</p>
+    </section>
+
+    <form class="finder" id="finder" novalidate>
+      <label class="field-label" for="link">Video or post link</label>
+      <div class="field">
+        <input id="link" name="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off"
+               spellcheck="false" enterkeyhint="go" placeholder="https://www.tiktok.com/@user/video/…"
+               aria-describedby="link-help link-error" required>
+        <button class="field-action" id="paste" type="button" hidden>Paste</button>
+        <button class="field-action" id="clear" type="button" aria-label="Clear link" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <p class="help" id="link-help">Works with TikTok, YouTube, Instagram, Facebook and X.</p>
+      <p class="error-text" id="link-error" role="alert" hidden></p>
+      <button class="btn btn-primary btn-block" id="go" type="submit">
+        <span class="btn-label">Get download</span>
+        <span class="spinner" aria-hidden="true"></span>
+      </button>
+    </form>
+
+    <section class="result" id="result" aria-live="polite" aria-busy="false"></section>
+
+    <section class="notes" aria-label="How Klipzu works">
+      <ul class="points">
+        <li><strong>Original quality.</strong> Klipzu grabs the best file the platform has, without re-encoding video.</li>
+        <li><strong>No ads, no sign up, no tracking.</strong> Your files are deleted from the server after 15 minutes.</li>
+        <li><strong>Add it to your home screen.</strong> Then share any post to Klipzu from the app's Share button.</li>
+      </ul>
+      <p class="fine">Only save content you own or have permission to use. Klipzu isn't affiliated with any platform.</p>
+    </section>
+  </main>
+
+  <template id="tpl-skeleton">
+    <div class="card skeleton" aria-label="Looking up the link">
+      <div class="sk-media"></div>
+      <div class="sk-body"><div class="sk-line w70"></div><div class="sk-line w40"></div><div class="sk-btn"></div></div>
+    </div>
+  </template>
+</body>
+</html>

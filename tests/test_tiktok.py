@@ -1,0 +1,66 @@
+from app import extractor
+from app.extractor import KlipzuTikTokIE, extract_tiktok_images, make_ydl, summarize
+
+PHOTO_POST = {
+    "id": "7300000000000000001",
+    "desc": "Weekend photo dump #travel",
+    "author": {"uniqueId": "aaron", "nickname": "Aaron"},
+    "music": {"playUrl": "https://sf16.tiktokcdn.com/obj/music.mp3", "title": "original sound", "authorName": "Aaron"},
+    "imagePost": {"images": [
+        {"imageURL": {"urlList": ["https://p16.tiktokcdn.com/a~tplv-photomode-image.webp",
+                                  "https://p16.tiktokcdn.com/a~tplv-photomode-image.jpeg"]},
+         "imageWidth": 1080, "imageHeight": 1440},
+        {"imageURL": {"urlList": ["https://p16.tiktokcdn.com/b.webp"]}, "imageWidth": 1080, "imageHeight": 1350},
+        {"imageURL": {"urlList": []}},
+    ]},
+    "video": {},
+}
+
+
+def test_extract_images_prefers_jpeg_and_skips_empty():
+    images = extract_tiktok_images(PHOTO_POST)
+    assert [i["url"] for i in images] == [
+        "https://p16.tiktokcdn.com/a~tplv-photomode-image.jpeg",
+        "https://p16.tiktokcdn.com/b.webp",
+    ]
+    assert images[0]["width"] == 1080
+
+
+def test_custom_extractor_matches_photo_and_video_urls():
+    for url in (
+        "https://www.tiktok.com/@aaron/photo/7300000000000000001",
+        "https://www.tiktok.com/@aaron/video/7300000000000000001?lang=en",
+        "https://m.tiktok.com/@aaron/video/7300000000000000001",
+    ):
+        assert KlipzuTikTokIE.suitable(url), url
+
+
+def test_photo_post_lookup(monkeypatch):
+    monkeypatch.setattr(KlipzuTikTokIE, "_extract_web_data_and_status",
+                        lambda self, url, vid, fatal=True: (PHOTO_POST, 0))
+    with make_ydl({"skip_download": True}) as ydl:
+        info = ydl.extract_info("https://www.tiktok.com/@aaron/photo/7300000000000000001", download=False)
+    assert info["extractor"] == "klipzu:tiktok"
+    media = summarize(extractor._json_safe(info))
+    assert media.kind == "images"
+    assert len(media.images) == 2
+    assert media.has_audio  # the slideshow's soundtrack can be saved as MP3
+    assert not media.has_video
+
+
+def test_private_post_message(monkeypatch):
+    monkeypatch.setattr(KlipzuTikTokIE, "_extract_web_data_and_status",
+                        lambda self, url, vid, fatal=True: ({}, 10216))
+    try:
+        extractor.lookup("https://www.tiktok.com/@aaron/video/7300000000000000001")
+    except extractor.FriendlyError as exc:
+        assert "private" in exc.message
+    else:
+        raise AssertionError("expected FriendlyError")
+
+
+def test_video_format_avoids_watermark_first():
+    fmt = extractor.video_format(720)
+    first = fmt.split("/")[0]
+    assert "watermarked" in first and "height<=720" in first
+    assert fmt.endswith("/b")
