@@ -1,0 +1,13 @@
+# Render Blueprint: New > Blueprint > pick this repo. Free plan, Docker.
+services:
+  - type: web
+    name: klipzu
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: KLIPZU_MAX_FILESIZE_MB
+        value: "300"
+      - key: KLIPZU_MAX_CONCURRENT_JOBS
+        value: "2"
