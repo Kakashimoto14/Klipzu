@@ -60,6 +60,7 @@ object AppUpdater {
                 .build()
             val body = http.newCall(req).execute().use { r ->
                 if (r.code == 404) { _state.value = State.UpToDate; return@withContext null }
+                if (r.code == 403 || r.code == 429) error("GitHub is busy right now. Klipzu will try again later.")
                 if (!r.isSuccessful) error("GitHub answered ${r.code}")
                 r.body!!.string()
             }
@@ -81,7 +82,9 @@ object AppUpdater {
             _state.value = State.Available(info)
             info
         } catch (t: Throwable) {
-            _state.value = State.Failed("Couldn't check for updates. ${t.message.orEmpty()}".trim())
+            _state.value = State.Failed(
+                if (t is IllegalStateException) t.message.orEmpty() else "Couldn't check for updates. Check your connection."
+            )
             null
         }
     }

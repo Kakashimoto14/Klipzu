@@ -35,7 +35,7 @@ try_link() {
 }
 
 try_link youtube "https://www.youtube.com/watch?v=jNQXAC9IVRw" "Download video"
-try_link vimeo "https://vimeo.com/76979871" "Download video"
+try_link direct "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4" "Download video"
 try_link soundcloud "https://soundcloud.com/forss/flickermood" "Download audio"
 
 $UI tap "Settings"; sleep 3; echo "--- settings:"; $UI texts; $UI shot settings
