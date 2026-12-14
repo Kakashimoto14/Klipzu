@@ -257,7 +257,7 @@ class JobManager:
         # Leftovers from a crash or restart.
         if settings.work_dir.exists():
             for child in settings.work_dir.iterdir():
-                if child.name not in self.jobs:
+                if child.is_dir() and child.name not in self.jobs:
                     try:
                         if now - child.stat().st_mtime > settings.file_ttl_s:
                             shutil.rmtree(child, ignore_errors=True)

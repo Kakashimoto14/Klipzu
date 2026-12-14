@@ -105,8 +105,11 @@ async def security_headers(request: Request, call_next):
         h.setdefault("Cache-Control", "no-store")
     elif path in ("/", "/share", "/sw.js", "/manifest.webmanifest") or path.endswith(".html"):
         h["Cache-Control"] = "no-cache"
-    elif path.startswith(("/icons/", "/assets/")):
+    elif path.startswith("/icons/"):
         h["Cache-Control"] = "public, max-age=86400"
+    elif path.startswith("/assets/"):
+        # Revalidate every time: tiny files, and old code must never linger.
+        h["Cache-Control"] = "no-cache"
     return response
 
 

@@ -1,6 +1,6 @@
 /* Klipzu service worker: makes the app installable and opens instantly.
    Only the app shell is cached. API calls and downloads always go to the network. */
-const VERSION = "klipzu-v1";
+const VERSION = "klipzu-v3";
 const SHELL = [
   "/",
   "/assets/styles.css",
@@ -28,35 +28,17 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname === "/healthz") return;
 
-  // Pages: network first so updates show up, cache as offline fallback.
-  if (req.mode === "navigate") {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok && url.pathname === "/") {
-            const copy = res.clone();
-            caches.open(VERSION).then((c) => c.put("/", copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match("/")),
-    );
-    return;
-  }
-
-  // Static files: serve cached copy fast, refresh it in the background.
+  // Network first for everything, so a new version shows up right away.
+  // The cache is only a fallback for when the phone is offline.
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const fresh = fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(VERSION).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fresh;
-    }),
+    fetch(req)
+      .then((res) => {
+        if (res.ok && SHELL.includes(url.pathname)) {
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put(url.pathname, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(url.pathname).then((hit) => hit || caches.match("/"))),
   );
 });

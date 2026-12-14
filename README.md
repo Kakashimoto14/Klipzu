@@ -89,6 +89,18 @@ All optional, set as environment variables.
 - Rate limits per visitor, a queue for downloads, and size/duration/time limits.
 - Errors are turned into plain messages. Server details are never shown.
 
+## YouTube on a free server
+
+YouTube often treats cloud servers as bots ("Sign in to confirm you're not a bot") or
+refuses to give them video files. Apps like Snaptube don't hit this because they run on
+your phone, from your home or mobile connection. Two fixes:
+
+1. **Cookies (free).** Export `cookies.txt` from a browser that's logged in to YouTube,
+   ideally with a spare Google account. On Render: your service > **Environment** >
+   **Secret Files**, add `cookies.txt`, then set `KLIPZU_COOKIES_FILE=/etc/secrets/cookies.txt`.
+   Klipzu works on a private copy because yt-dlp updates cookies as it goes.
+2. **Residential proxy (paid).** Set `KLIPZU_PROXY` to a proxy URL.
+
 ## Keeping it working
 
 Platforms change often. When a site stops working, update `yt-dlp` in

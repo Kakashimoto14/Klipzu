@@ -268,7 +268,9 @@ function showPanel(panel, info, mode) {
   const status = h("p", { class: "status", role: "status" });
 
   if (mode === "video") {
-    const qualities = info.video?.qualities || [];
+    // Accept both {height, label} and plain numbers (older servers).
+    const qualities = (info.video?.qualities || []).map((q) =>
+      typeof q === "number" ? { height: q, label: `${q}p` } : q);
     let select = null;
     const children = [];
     if (qualities.length > 1) {
