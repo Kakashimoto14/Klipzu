@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import time
 from pathlib import Path
 from typing import Literal
@@ -15,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
+from yt_dlp import version as yt_dlp_version
 
 from . import __version__, extractor, media, urls
 from .config import settings
@@ -51,6 +53,9 @@ async def lifespan(_: FastAPI):
     _http = httpx.AsyncClient(timeout=15, follow_redirects=True, limits=httpx.Limits(max_connections=20))
     task = asyncio.create_task(_janitor())
     log.info("Klipzu %s ready (work dir %s)", __version__, settings.work_dir)
+    for tool in ("ffmpeg", "deno"):
+        if not shutil.which(tool):
+            log.error("%s is not installed: downloads will fail. Deploy with the Dockerfile.", tool)
     try:
         yield
     finally:
@@ -160,7 +165,14 @@ def _entry_payload(entry) -> dict:
 
 @app.get("/healthz")
 async def healthz():
-    return {"ok": True, "version": __version__, "active_jobs": jobs.active_count()}
+    return {
+        "ok": True,
+        "version": __version__,
+        "active_jobs": jobs.active_count(),
+        # Quick way to see if a deploy is missing a tool Klipzu needs.
+        "tools": {name: bool(shutil.which(name)) for name in ("ffmpeg", "ffprobe", "deno")},
+        "yt_dlp": yt_dlp_version.__version__,
+    }
 
 
 @app.post("/api/info")

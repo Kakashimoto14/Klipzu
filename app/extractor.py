@@ -119,10 +119,14 @@ class FriendlyError(Exception):
 
 
 _ERROR_RULES: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"confirm you.?re not a bot|sign in to confirm|po.?token", re.I),
+     "YouTube is blocking this server as a bot. YouTube needs cookies set up on the server to work here."),
+    (re.compile(r"challenge solving failed|javascript runtime|js runtime|ejs", re.I),
+     "YouTube needs a JavaScript helper (Deno) that isn't installed on this server."),
+    (re.compile(r"ffmpeg|ffprobe", re.I),
+     "This server is missing ffmpeg, which Klipzu needs. Deploy it with the Dockerfile."),
     (re.compile(r"private|login|log in|sign in to view|permission", re.I),
      "This post is private or needs a login, so Klipzu can't get it."),
-    (re.compile(r"confirm you.?re not a bot|sign in to confirm", re.I),
-     "The platform is asking this server to prove it's not a bot. Try again in a bit."),
     (re.compile(r"blocked|429|too many requests|rate.?limit", re.I),
      "The platform is rate limiting this server. Try again in a minute."),
     (re.compile(r"geo|not available in your country|region", re.I),
@@ -194,6 +198,15 @@ def make_ydl(extra: dict[str, Any] | None = None) -> yt_dlp.YoutubeDL:
 
 
 class _YtdlpLogger:
+    """Sends yt-dlp output to our log and remembers its warnings.
+
+    Some problems (a bot check, a missing JS runtime) only show up as
+    warnings, so we keep them to explain an empty result to the user.
+    """
+
+    def __init__(self) -> None:
+        self.warnings: list[str] = []
+
     def debug(self, msg: str) -> None:
         if msg.startswith("[debug]"):
             log.debug(msg)
@@ -202,9 +215,11 @@ class _YtdlpLogger:
         log.debug(msg)
 
     def warning(self, msg: str) -> None:
-        log.info("yt-dlp warning: %s", msg)
+        self.warnings.append(msg)
+        log.warning("yt-dlp warning: %s", msg)
 
     def error(self, msg: str) -> None:
+        self.warnings.append(msg)
         log.warning("yt-dlp error: %s", msg)
 
 
@@ -272,19 +287,30 @@ def summarize(info: dict) -> MediaInfo:
 
 def lookup(url: str) -> MediaInfo:
     """Read a link's metadata without downloading the media."""
+    logger = _YtdlpLogger()
     try:
-        with make_ydl({"skip_download": True}) as ydl:
+        with make_ydl({"skip_download": True, "logger": logger}) as ydl:
             info = ydl.extract_info(url, download=False)
     except (DownloadError, ExtractorError) as exc:
-        log.info("lookup failed for %s: %s", url, exc)
+        log.warning("lookup failed for %s: %s", url, exc)
         raise friendly_error(exc) from None
+
+    def explain(fallback: str) -> FriendlyError:
+        # yt-dlp returned a result but only warnings say why it's empty.
+        for warning in reversed(logger.warnings):
+            err = friendly_error(Exception(warning))
+            if err.status != 502:
+                return err
+        if logger.warnings:
+            log.warning("empty result for %s; warnings: %s", url, logger.warnings)
+        return FriendlyError(fallback)
 
     if not info:
         raise FriendlyError("Klipzu couldn't read that link.")
     if info.get("_type") == "playlist":
         entries = [e for e in info.get("entries") or [] if e]
         if not entries:
-            raise FriendlyError("That link has nothing Klipzu can download.")
+            raise explain("That link has nothing Klipzu can download.")
         info = entries[0]
 
     if info.get("is_live"):
@@ -296,7 +322,7 @@ def lookup(url: str) -> MediaInfo:
 
     media = summarize(_json_safe(info))
     if not media.has_video and not media.has_audio and not media.images:
-        raise FriendlyError("Klipzu couldn't find any video, audio or photos in that post.")
+        raise explain("Klipzu couldn't find any video, audio or photos in that post.")
     return media
 
 
