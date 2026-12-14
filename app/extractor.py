@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -114,6 +115,12 @@ _ERROR_RULES: list[tuple[re.Pattern, str]] = [
      "This server is missing ffmpeg, which Klipzu needs. Deploy it with the Dockerfile."),
     (re.compile(r"private|login|log in|sign in to view|permission", re.I),
      "This post is private or needs a login, so Klipzu can't get it."),
+    (re.compile(r"age.?restrict|confirm your age|inappropriate for some users", re.I),
+     "This video is age-restricted, so it needs a logged-in account (cookies) on the server."),
+    (re.compile(r"HTTP Error 403|forbidden", re.I),
+     "The site refused to talk to this server. Some sites block cloud servers."),
+    (re.compile(r"requested format is not available|no video formats found", re.I),
+     "The site didn't give this server any downloadable file. It may be blocking cloud servers."),
     (re.compile(r"blocked|429|too many requests|rate.?limit", re.I),
      "The platform is rate limiting this server. Try again in a minute."),
     (re.compile(r"geo|not available in your country|region", re.I),
@@ -131,18 +138,62 @@ _ERROR_RULES: list[tuple[re.Pattern, str]] = [
 ]
 
 
-def friendly_error(exc: BaseException) -> FriendlyError:
+def _clean_detail(text: str) -> str:
+    """yt-dlp's message, trimmed to something safe and readable."""
+    text = text.splitlines()[0] if text else ""
+    text = re.sub(r"^(ERROR|WARNING):\s*", "", text)
+    text = re.sub(r"^\[[^\]]+\]\s*[^:\s]*:\s*", "", text)  # "[youtube] abc123: "
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"\s*(Use|See|Confirm you are on the latest).*$", "", text)  # CLI hints
+    text = re.sub(r"\s+", " ", text).strip(" .;:")
+    return text[:180]
+
+
+def friendly_error(exc: BaseException, warnings: list[str] | None = None) -> FriendlyError:
     if isinstance(exc, FriendlyError):
         return exc
     text = str(getattr(exc, "msg", None) or exc)
-    for pattern, message in _ERROR_RULES:
-        if pattern.search(text):
-            return FriendlyError(message)
+    # Warnings often hold the real cause (e.g. a failed YouTube JS challenge
+    # makes the final error just "Requested format is not available").
+    for candidate in [*reversed(warnings or []), text]:
+        for pattern, message in _ERROR_RULES:
+            if pattern.search(candidate):
+                return FriendlyError(message)
+    detail = _clean_detail(text)
+    if detail:
+        return FriendlyError(f"Klipzu couldn't read that link. The site said: {detail}.", 502)
     return FriendlyError("Something went wrong reading that link. Check it and try again.", 502)
 
 
 # --------------------------------------------------------------------------
 # yt-dlp setup
+
+
+_cookie_copy: str | None = None
+
+
+def cookies_path() -> str | None:
+    """A writable copy of the cookies file, if one is configured.
+
+    yt-dlp saves updated cookies back to the file it was given, and secret
+    files on hosts like Render are read-only, so work on a copy.
+    """
+    global _cookie_copy
+    source = settings.cookies_file
+    if not source:
+        return None
+    if _cookie_copy and os.path.exists(_cookie_copy):
+        return _cookie_copy
+    if not os.path.isfile(source):
+        log.error("KLIPZU_COOKIES_FILE %s does not exist", source)
+        return None
+    settings.work_dir.mkdir(parents=True, exist_ok=True)
+    dest = str(settings.work_dir / "cookies.txt")
+    shutil.copyfile(source, dest)
+    os.chmod(dest, 0o600)
+    _cookie_copy = dest
+    log.info("using cookies from %s", source)
+    return dest
 
 
 def base_params() -> dict[str, Any]:
@@ -170,8 +221,9 @@ def base_params() -> dict[str, Any]:
         "max_filesize": settings.max_filesize_bytes,
         "logger": _YtdlpLogger(),
     }
-    if settings.cookies_file:
-        params["cookiefile"] = settings.cookies_file
+    cookies = cookies_path()
+    if cookies:
+        params["cookiefile"] = cookies
     if settings.proxy:
         params["proxy"] = settings.proxy
     return params
@@ -309,17 +361,18 @@ def lookup(url: str) -> MediaInfo:
         with make_ydl({"skip_download": True, "logger": logger}) as ydl:
             info = ydl.extract_info(url, download=False)
     except (DownloadError, ExtractorError) as exc:
-        log.warning("lookup failed for %s: %s", url, exc)
-        raise friendly_error(exc) from None
+        log.warning("lookup failed for %s: %s | warnings: %s", url, exc, logger.warnings)
+        raise friendly_error(exc, logger.warnings) from None
 
     def explain(fallback: str) -> FriendlyError:
         # yt-dlp returned a result but only warnings say why it's empty.
         for warning in reversed(logger.warnings):
-            err = friendly_error(Exception(warning))
-            if err.status != 502:
-                return err
+            for pattern, message in _ERROR_RULES:
+                if pattern.search(warning):
+                    return FriendlyError(message)
         if logger.warnings:
             log.warning("empty result for %s; warnings: %s", url, logger.warnings)
+            return FriendlyError(f"{fallback} The site said: {_clean_detail(logger.warnings[-1])}.")
         return FriendlyError(fallback)
 
     if not info:
@@ -428,12 +481,14 @@ def download(raw_info: dict, kind: str, out_dir: str, *, max_height: int | None 
         raise ValueError(f"unknown kind {kind}")
 
     info = json.loads(json.dumps(raw_info))
+    logger = _YtdlpLogger()
+    params["logger"] = logger
     try:
         with make_ydl(params) as ydl:
             result = ydl.process_ie_result(info, download=True)
     except (DownloadError, ExtractorError) as exc:
-        log.info("download failed: %s", exc)
-        raise friendly_error(exc) from None
+        log.warning("download failed: %s | warnings: %s", exc, logger.warnings)
+        raise friendly_error(exc, logger.warnings) from None
 
     path = traverse_obj(result, ("requested_downloads", -1, "filepath"))
     if path:

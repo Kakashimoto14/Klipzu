@@ -110,3 +110,27 @@ def test_tiktok_qualities_ignore_video_only(monkeypatch):
     ]}
     media = summarize(info)
     assert media.qualities[0]["label"] == "1080p"
+
+
+def test_errors_use_warnings_and_show_details():
+    from yt_dlp.utils import DownloadError
+    err = extractor.friendly_error(
+        DownloadError("ERROR: [youtube] abc: Requested format is not available. Use --list-formats"),
+        ["[youtube] abc: n challenge solving failed: Some formats may be missing"])
+    assert "JavaScript" in err.message  # the warning explains the real cause
+
+    err = extractor.friendly_error(DownloadError("ERROR: [somesite] 123: Unable to extract video data; please report"))
+    assert "The site said: Unable to extract video data" in err.message
+    assert "[somesite]" not in err.message
+
+
+def test_cookies_file_is_copied(tmp_path, monkeypatch):
+    src = tmp_path / "secret-cookies.txt"
+    src.write_text("# Netscape HTTP Cookie File\n")
+    src.chmod(0o400)
+    from dataclasses import replace
+    monkeypatch.setattr(extractor, "settings", replace(extractor.settings, cookies_file=str(src), work_dir=tmp_path / "w"))
+    monkeypatch.setattr(extractor, "_cookie_copy", None)
+    path = extractor.cookies_path()
+    assert path and path != str(src)
+    open(path, "a").write("x")  # writable, unlike the original
