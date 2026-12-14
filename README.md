@@ -36,6 +36,25 @@ Every MP4 gets `+faststart` so it plays and seeks smoothly on phones.
 the link is looked up, so the Download button is usually instant. Repeat requests reuse
 the finished file. Big files download in 10 MB chunks and stream pieces in parallel.
 
+## Android app
+
+The Android app (in `android/`) downloads on the phone itself, over the phone's own
+connection, so sites that block cloud servers (YouTube and others) work there.
+It runs the same yt-dlp engine with ffmpeg and aria2c built in.
+
+**Install:** open the [latest release](https://github.com/Kakashimoto14/Klipzu/releases/latest)
+on your phone, download the APK for your phone (`arm64-v8a` fits almost every modern phone),
+open it and allow "Install unknown apps" for your browser when asked.
+
+**Updates are automatic.** Klipzu checks the releases on launch and twice a day in the
+background, downloads the new APK and installs it (Android 12+ installs silently after the
+first update; older versions show one "Update" tap). The download engine updates itself too.
+
+**Shipping a new version:** bump `appVersionName` in `android/app/build.gradle.kts` and merge to
+`main`. The Android workflow builds signed APKs and publishes release `v<version>`.
+Signing needs one repository secret, `KLIPZU_SIGNING_PASSWORD`; the encrypted key is in
+`android/keystore/`. Without the secret, CI still builds (debug-signed) but doesn't release.
+
 ## Run it locally
 
 Needs Python 3.12+ and ffmpeg.

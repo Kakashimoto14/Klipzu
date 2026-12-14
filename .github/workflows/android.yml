@@ -1,0 +1,109 @@
+name: Android
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      signed: ${{ steps.signing.outputs.signed }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Read app version
+        id: version
+        run: |
+          v=$(sed -n 's/^val appVersionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Klipzu $v"
+
+      - name: Unlock the release signing key
+        id: signing
+        env:
+          PASSWORD: ${{ secrets.KLIPZU_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$PASSWORD" ]; then
+            echo "No KLIPZU_SIGNING_PASSWORD secret: building with the debug key (no release)."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in keystore/klipzu-release.jks.enc -out keystore/klipzu-release.jks -pass env:PASSWORD
+          {
+            echo "storeFile=keystore/klipzu-release.jks"
+            echo "storePassword=$PASSWORD"
+            echo "keyAlias=klipzu"
+            echo "keyPassword=$PASSWORD"
+          } > keystore/signing.properties
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build APKs
+        run: ./gradlew --no-daemon --stacktrace assembleRelease
+
+      - name: Name APKs
+        run: |
+          mkdir -p ../dist
+          v="${{ steps.version.outputs.version }}"
+          for f in app/build/outputs/apk/release/*.apk; do
+            abi=$(basename "$f" | sed -E 's/^app-(.*)-release(-unsigned)?\.apk$/\1/')
+            cp "$f" "../dist/klipzu-$v-$abi.apk"
+          done
+          ls -la ../dist
+          rm -f keystore/klipzu-release.jks keystore/signing.properties
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: klipzu-${{ steps.version.outputs.version }}-apks
+          path: dist/*.apk
+          if-no-files-found: error
+
+  release:
+    # A new version number on main becomes a GitHub release; installed apps update from it.
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: klipzu-${{ needs.build.outputs.version }}-apks
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already released. Bump appVersionName in android/app/build.gradle.kts to ship a new one."
+            exit 0
+          fi
+          gh release create "$tag" dist/*.apk \
+            --title "Klipzu $VERSION" \
+            --generate-notes \
+            --target "$GITHUB_SHA"
