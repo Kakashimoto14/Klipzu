@@ -60,6 +60,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -163,7 +166,7 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
             }
         }
 
-        s.error?.let { ErrorCard(it, onRetry = { vm.analyze() }) }
+        s.error?.let { ErrorCard(it, s.errorDetail, s.canTryBrowser, onRetry = { vm.analyze() }, onBrowser = { vm.openInBrowser() }) }
         if (s.loading) LoadingCard(s.loadingNote)
         s.media?.let { media ->
             MediaCard(media, s, vm, onDownloadStarted)
@@ -192,13 +195,27 @@ private fun ClipboardCard(link: String, onUse: () -> Unit, onDismiss: () -> Unit
 }
 
 @Composable
-private fun ErrorCard(message: String, onRetry: () -> Unit) {
+private fun ErrorCard(message: String, detail: String?, canTryBrowser: Boolean, onRetry: () -> Unit, onBrowser: () -> Unit) {
+    var showDetail by remember(message, detail) { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
-            Text(message, Modifier.weight(1f).padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer,
-                style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onRetry) { Text("Retry") }
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                Text(message, Modifier.weight(1f).padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            if (showDetail && detail != null) {
+                Text(
+                    detail, Modifier.padding(top = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
+                )
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                if (detail != null) TextButton(onClick = { showDetail = !showDetail }) { Text(if (showDetail) "Hide details" else "Details") }
+                if (canTryBrowser) TextButton(onClick = onBrowser) { Text("Browser mode") }
+                TextButton(onClick = onRetry) { Text("Retry") }
+            }
         }
     }
 }

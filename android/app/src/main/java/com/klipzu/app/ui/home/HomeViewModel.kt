@@ -9,6 +9,7 @@ import com.klipzu.app.download.Downloads
 import com.klipzu.app.engine.Engine
 import com.klipzu.app.engine.EngineException
 import com.klipzu.app.engine.Errors
+import com.klipzu.app.ui.browser.BrowserBridge
 import com.klipzu.app.engine.Media
 import com.klipzu.app.engine.Quality
 import com.klipzu.app.ui.Format
@@ -30,6 +31,10 @@ data class HomeState(
     val clipboardLink: String? = null,
     /** Shown under the loading card, e.g. while the engine updates itself for a site. */
     val loadingNote: String? = null,
+    /** yt-dlp's own words for the last error, for the "Details" view. */
+    val errorDetail: String? = null,
+    /** True when browser mode could get around the last error. */
+    val canTryBrowser: Boolean = false,
 )
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -40,6 +45,31 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** One-off messages for a snackbar. */
     val events: SharedFlow<String> = _events
     private var job: Job? = null
+
+    private val _openBrowser = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** Links to open in browser mode (the activity starts it). */
+    val openBrowser: SharedFlow<String> = _openBrowser
+
+    init {
+        // A video found in browser mode shows up here like a normal lookup.
+        viewModelScope.launch {
+            BrowserBridge.found.collect { media ->
+                BrowserBridge.consumed()
+                job?.cancel()
+                _state.update {
+                    it.copy(
+                        loading = false, loadingNote = null, error = null, errorDetail = null, canTryBrowser = false,
+                        media = media, mode = media.kind, quality = media.qualities.firstOrNull(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun openInBrowser() {
+        val link = _state.value.media?.url ?: Format.findLink(_state.value.input) ?: return
+        _openBrowser.tryEmit(link)
+    }
     private var dismissedClip: String? = null
 
     fun setInput(text: String) = _state.update { it.copy(input = text, error = null) }
@@ -85,7 +115,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (link == null) { _state.update { it.copy(error = "That doesn't look like a link.") }; return }
         if (link == dismissedClip || link == _state.value.clipboardLink) dismissClipboard()
         job?.cancel()
-        _state.update { it.copy(input = link, loading = true, error = null, media = null, loadingNote = null) }
+        _state.update { it.copy(input = link, loading = true, error = null, media = null, loadingNote = null, errorDetail = null, canTryBrowser = false) }
         job = viewModelScope.launch {
             try {
                 val s = settings.current()
@@ -112,7 +142,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 then?.invoke(media)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
-                _state.update { it.copy(loading = false, loadingNote = null, error = t.message ?: "Something went wrong.") }
+                val raw = (t as? EngineException)?.raw
+                val browserHelps = Errors.browserMayHelp(raw)
+                _state.update {
+                    it.copy(
+                        loading = false, loadingNote = null, error = t.message ?: "Something went wrong.",
+                        errorDetail = Errors.detail(raw), canTryBrowser = browserHelps || raw != null,
+                    )
+                }
+                // Sites that refuse apps but work in a browser: go straight to browser mode, like Snaptube.
+                if (browserHelps) _openBrowser.tryEmit(link)
             }
         }
     }

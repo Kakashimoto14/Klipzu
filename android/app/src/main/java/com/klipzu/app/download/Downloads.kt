@@ -50,7 +50,7 @@ object Downloads {
                 Media.Kind.AUDIO -> "Audio"
                 Media.Kind.PHOTOS -> if (photos.size == 1) "Photo ${(photoIndex ?: 0) + 1}" else "${photos.size} photos"
             },
-            isTikTok = media.isTikTok, photoUrls = photos,
+            isTikTok = media.isTikTok, photoUrls = photos, extras = media.extras,
         ))
         start(context)
         return id
@@ -101,6 +101,7 @@ object Downloads {
                         isTikTok = item.isTikTok,
                         options = Engine.Options(s.preferH264, s.audioFormat, s.audioQuality, s.embedMetadata, s.turbo),
                         secureDns = s.secureDns,
+                        extras = item.extras,
                         outDir = work, processId = id,
                     ) { progress, eta ->
                         History.update(id) {
