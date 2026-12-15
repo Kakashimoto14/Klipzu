@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
+import androidx.core.content.FileProvider
 import com.klipzu.app.BuildConfig
 import com.klipzu.app.download.Notifications
 import kotlinx.coroutines.Dispatchers
@@ -114,9 +115,10 @@ object AppUpdater {
             val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
             val apk = File(dir, "klipzu-${info.version}.apk")
             val req = Request.Builder().url(info.apkUrl).header("User-Agent", "Klipzu-Android").build()
+            var total = 0L
             http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) error("Download failed (${r.code})")
-                val total = r.body!!.contentLength().takeIf { it > 0 } ?: info.size
+                total = r.body!!.contentLength().takeIf { it > 0 } ?: info.size
                 var done = 0L
                 var lastPct = -1
                 r.body!!.byteStream().use { input ->
@@ -137,12 +139,48 @@ object AppUpdater {
                     }
                 }
             }
+            if (total > 0 && apk.length() != total) error("The download was cut off. Try again.")
+            verify(context, apk, info)
             _state.value = State.Installing(info)
-            install(context, apk, info)
+            if (useLegacyInstaller()) {
+                installLegacy(context, apk, info.version)
+                // The system screen takes over; if it's dismissed, the Update button is still there.
+                _state.value = State.Available(info)
+            } else install(context, apk, info)
         } catch (t: Throwable) {
             _state.value = State.Failed("Update failed. ${t.message.orEmpty()}".trim())
             if (background) Notifications.update(context, "Klipzu update failed", "Open Klipzu to try again.")
         }
+    }
+
+    /** Refuse a broken file or one that isn't a newer Klipzu, before Android shows a vague error. */
+    @Suppress("DEPRECATION")
+    private fun verify(context: Context, apk: File, info: UpdateInfo) {
+        val pm = context.packageManager
+        val archive = pm.getPackageArchiveInfo(apk.absolutePath, 0)
+            ?: error("The downloaded file isn't a valid app. Try again.")
+        if (archive.packageName != context.packageName) error("The release file is for a different app (${archive.packageName}).")
+        val mine = pm.getPackageInfo(context.packageName, 0)
+        val newCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
+        val myCode = if (Build.VERSION.SDK_INT >= 28) mine.longVersionCode else mine.versionCode.toLong()
+        if (newCode <= myCode) error("Release ${info.version} isn't newer than this app.")
+    }
+
+    /**
+     * Xiaomi, Redmi and POCO phones (MIUI/HyperOS) often reject app-to-app session installs,
+     * so there Klipzu opens the system installer screen instead.
+     */
+    fun useLegacyInstaller(): Boolean {
+        val names = setOf("xiaomi", "redmi", "poco")
+        return Build.MANUFACTURER.lowercase() in names || Build.BRAND.lowercase() in names
+    }
+
+    internal fun installLegacy(context: Context, apk: File, version: String) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        InstallReceiver.openOrNotify(context, intent, version)
     }
 
     private fun install(context: Context, apk: File, info: UpdateInfo) {
@@ -151,21 +189,28 @@ object AppUpdater {
             setAppPackageName(context.packageName)
             setSize(apk.length())
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            if (Build.VERSION.SDK_INT >= 34) setRequestUpdateOwnership(true)
         }
         val sessionId = installer.createSession(params)
-        installer.openSession(sessionId).use { session ->
-            session.openWrite("klipzu.apk", 0, apk.length()).use { out ->
-                apk.inputStream().use { it.copyTo(out, 1 shl 16) }
-                session.fsync(out)
+        try {
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("klipzu.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out, 1 shl 16) }
+                    session.fsync(out)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val callback = PendingIntent.getBroadcast(
+                    context, sessionId,
+                    Intent(context, InstallReceiver::class.java)
+                        .putExtra(InstallReceiver.EXTRA_VERSION, info.version)
+                        .putExtra(InstallReceiver.EXTRA_APK, apk.absolutePath),
+                    flags,
+                )
+                session.commit(callback.intentSender)
             }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            val callback = PendingIntent.getBroadcast(
-                context, sessionId,
-                Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.EXTRA_VERSION, info.version),
-                flags,
-            )
-            session.commit(callback.intentSender)
+        } catch (t: Throwable) {
+            // Some phones refuse sessions outright: fall back to the system installer screen.
+            runCatching { installer.abandonSession(sessionId) }
+            installLegacy(context, apk, info.version)
         }
     }
 

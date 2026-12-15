@@ -2,6 +2,31 @@ package com.klipzu.app.engine
 
 /** Turns yt-dlp's stderr into one plain sentence. */
 object Errors {
+    /** Lookup, connection and TLS failures: the site couldn't be reached at all. */
+    private const val NETWORK = "name or service not known|nodename nor servname|getaddrinfo|no address associated|" +
+        "temporary failure in name resolution|failed to resolve|network is unreachable|connection refused|" +
+        "connection reset|connection aborted|remote end closed|timed out|read operation timed out|" +
+        "certificate verify failed|\\bssl\\b|sslerror|eof occurred in violation|unable to download webpage: <urlopen error|" +
+        "transport ?error|max retries exceeded|newconnectionerror"
+
+    const val BLOCKED = "Couldn't reach this site, even with secure DNS. If other sites work, your internet " +
+        "provider is probably blocking it. Turn on a VPN (for example Cloudflare's free 1.1.1.1 app) and try again."
+
+    const val OFFLINE = "You're offline. Connect to Wi-Fi or mobile data and try again."
+
+    fun isNetwork(raw: String?): Boolean {
+        val line = raw.orEmpty().lines().lastOrNull { it.startsWith("ERROR:") } ?: raw.orEmpty()
+        if (Regex("HTTP Error \\d{3}").containsMatchIn(line)) return false
+        return Regex(NETWORK, RegexOption.IGNORE_CASE).containsMatchIn(line)
+    }
+
+    /** Errors a newer yt-dlp usually fixes (the site changed its page). */
+    fun looksOutdated(raw: String?): Boolean = Regex(
+        "unable to extract|please report this issue|unsupported url|keyerror|indexerror|typeerror|" +
+            "no video formats|unable to download json|failed to parse|this extractor is broken",
+        RegexOption.IGNORE_CASE,
+    ).containsMatchIn(raw.orEmpty()) && !isNetwork(raw)
+
     private val rules = listOf(
         Regex("confirm you.?re not a bot|sign in to confirm", RegexOption.IGNORE_CASE) to
             "YouTube wants a sign-in check for this video. Try again in a bit, or use a different network.",
@@ -17,16 +42,18 @@ object Errors {
             "This video isn't available in your country.",
         Regex("live event will begin|is_live|live stream", RegexOption.IGNORE_CASE) to
             "Live streams can't be downloaded until they end.",
-        Regex("unable to download webpage|name or service not known|network is unreachable|timed out|connection", RegexOption.IGNORE_CASE) to
-            "Couldn't reach the site. Check your internet connection.",
         Regex("HTTP Error 429|too many requests", RegexOption.IGNORE_CASE) to
             "The site is rate limiting you. Wait a minute and try again.",
         Regex("HTTP Error 403|forbidden", RegexOption.IGNORE_CASE) to
-            "The site refused the download. Try again, or update the engine in Settings.",
-        Regex("removed|deleted|does not exist|404|unavailable", RegexOption.IGNORE_CASE) to
+            "The site refused the download. Try again, or tap Update engine in Settings.",
+        Regex("HTTP Error 404|HTTP Error 410|removed|deleted|does not exist|unavailable", RegexOption.IGNORE_CASE) to
             "This post was removed or isn't available.",
+        Regex("HTTP Error 5\\d\\d", RegexOption.IGNORE_CASE) to
+            "The site is having problems right now. Try again later.",
         Regex("no video formats|requested format is not available", RegexOption.IGNORE_CASE) to
-            "No downloadable video found. Try another quality or update the engine in Settings.",
+            "No downloadable video found. Try another quality or tap Update engine in Settings.",
+        Regex(NETWORK, RegexOption.IGNORE_CASE) to
+            "Couldn't reach the site. Check your internet connection and try again.",
         Regex("no space left", RegexOption.IGNORE_CASE) to
             "Your phone is out of storage.",
     )

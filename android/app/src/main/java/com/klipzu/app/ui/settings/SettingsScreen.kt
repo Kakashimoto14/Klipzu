@@ -75,6 +75,8 @@ fun SettingsScreen(settings: Settings) {
         Toggle("Add title and cover art", "Writes the title, artist and thumbnail into the file.", s.embedMetadata) { v -> set { it.copy(embedMetadata = v) } }
         Toggle("Turbo downloads", "Uses several connections at once (aria2). Faster on most sites.", s.turbo) { v -> set { it.copy(turbo = v) } }
 
+        Toggle("Get around blocked sites", "If your internet provider blocks a site, Klipzu looks it up through secure DNS (Cloudflare, Google) instead.", s.secureDns) { v -> set { it.copy(secureDns = v) } }
+
         Section("Sharing")
         Choice("When you share a link to Klipzu", listOf(ShareAction.ASK to "Show me the options", ShareAction.VIDEO to "Download the video right away", ShareAction.AUDIO to "Download the audio right away"), s.shareAction) { v -> set { it.copy(shareAction = v) } }
         Toggle("Suggest copied links", "When you open Klipzu with a link in your clipboard, offer to use it.", s.clipboardSuggest) { v -> set { it.copy(clipboardSuggest = v) } }

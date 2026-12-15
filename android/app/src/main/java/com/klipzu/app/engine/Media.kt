@@ -21,6 +21,8 @@ data class Quality(
     val sizeBytes: Long?,
     val formatId: String? = null,
     val hasAudio: Boolean = false,
+    /** Short side in pixels (1080 for both 1920x1080 and 1080x1920). */
+    val short: Int = height,
 )
 
 data class Photo(val url: String, val width: Int?, val height: Int?)
@@ -160,7 +162,7 @@ data class Media(
             val out = mutableListOf<Quality>()
             for (step in steps) {
                 val best = playable.filter { it.short <= step }.sortedWith(order).firstOrNull() ?: continue
-                val q = Quality(best.height, label(best.short, best.fps, best.hdr), best.size, best.id, best.hasAudio)
+                val q = Quality(best.height, label(best.short, best.fps, best.hdr), best.size, best.id, best.hasAudio, best.short)
                 if (out.any { it.label == q.label }) continue
                 out += q
             }

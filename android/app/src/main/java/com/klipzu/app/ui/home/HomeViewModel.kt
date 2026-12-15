@@ -7,6 +7,8 @@ import com.klipzu.app.data.Settings
 import com.klipzu.app.data.ShareAction
 import com.klipzu.app.download.Downloads
 import com.klipzu.app.engine.Engine
+import com.klipzu.app.engine.EngineException
+import com.klipzu.app.engine.Errors
 import com.klipzu.app.engine.Media
 import com.klipzu.app.engine.Quality
 import com.klipzu.app.ui.Format
@@ -26,6 +28,8 @@ data class HomeState(
     val mode: Media.Kind = Media.Kind.VIDEO,
     val quality: Quality? = null,
     val clipboardLink: String? = null,
+    /** Shown under the loading card, e.g. while the engine updates itself for a site. */
+    val loadingNote: String? = null,
 )
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -81,15 +85,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (link == null) { _state.update { it.copy(error = "That doesn't look like a link.") }; return }
         if (link == dismissedClip || link == _state.value.clipboardLink) dismissClipboard()
         job?.cancel()
-        _state.update { it.copy(input = link, loading = true, error = null, media = null) }
+        _state.update { it.copy(input = link, loading = true, error = null, media = null, loadingNote = null) }
         job = viewModelScope.launch {
             try {
                 val s = settings.current()
-                val media = Engine.analyze(link, s.allowHdr, s.preferH264)
-                val pref = if (s.maxHeight > 0) media.qualities.firstOrNull { it.height <= s.maxHeight || it.label == "${s.maxHeight}p" } else null
+                val media = try {
+                    Engine.analyze(link, s.allowHdr, s.preferH264, s.secureDns)
+                } catch (e: EngineException) {
+                    // The site may have changed: get the newest engine (at most hourly) and try once more.
+                    if (!Errors.looksOutdated(e.raw) || System.currentTimeMillis() - s.lastEngineUpdate < 60 * 60 * 1000L) throw e
+                    _state.update { it.copy(loadingNote = "Updating the download engine for this site…") }
+                    val updated = runCatching { Engine.updateEngine(getApplication(), s.nightlyEngine) }.getOrDefault(false)
+                    settings.update { it.copy(lastEngineUpdate = System.currentTimeMillis()) }
+                    if (!updated) throw e
+                    _state.update { it.copy(loadingNote = "Trying again with the new engine…") }
+                    Engine.analyze(link, s.allowHdr, s.preferH264, s.secureDns)
+                }
+                val pref = if (s.maxHeight > 0) media.qualities.firstOrNull { it.short <= s.maxHeight } else null
                 _state.update {
                     it.copy(
-                        loading = false, media = media,
+                        loading = false, media = media, loadingNote = null,
                         mode = media.kind,
                         quality = pref ?: media.qualities.firstOrNull(),
                     )
@@ -97,7 +112,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 then?.invoke(media)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
-                _state.update { it.copy(loading = false, error = t.message ?: "Something went wrong.") }
+                _state.update { it.copy(loading = false, loadingNote = null, error = t.message ?: "Something went wrong.") }
             }
         }
     }

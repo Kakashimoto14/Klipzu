@@ -34,16 +34,18 @@ object Engine {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private lateinit var pluginDir: File
+    
+    private lateinit var appContext: Context
 
     fun start(context: Context) {
+        appContext = context.applicationContext
         if (_state.value == State.Ready) return
         scope.launch {
             try {
                 YoutubeDL.init(context)
                 FFmpeg.init(context)
                 runCatching { Aria2c.init(context) }.onFailure { Log.w(TAG, "aria2c unavailable", it) }
-                pluginDir = installPlugins(context)
+                installPlugins(context)
                 _state.value = State.Ready
             } catch (t: Throwable) {
                 Log.e(TAG, "engine init failed", t)
@@ -57,51 +59,137 @@ object Engine {
         (state.value as? State.Failed)?.let { throw EngineException(it.message) }
     }
 
-    /** Copies bundled yt-dlp plugins (TikTok slideshows) out of the APK. */
+    /** How yt-dlp looks up site names. See assets/plugins/.../klipzu_dns.py. */
+    enum class Dns(val key: String) { OFF("off"), FALLBACK("fallback"), ALWAYS("always") }
+
+    private lateinit var pluginRoots: Map<Dns, File>
+    private lateinit var dnsUsedLogs: List<File>
+    private lateinit var alwaysHostsFile: File
+    private val alwaysHosts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * Copies the bundled yt-dlp plugins (TikTok slideshows, secure DNS) out of the APK.
+     * yt-dlp wants `<plugin dir>/<package>/yt_dlp_plugins/...`, and each DNS mode gets its own
+     * copy so parallel downloads can use different modes (each run is its own process).
+     */
     private fun installPlugins(context: Context): File {
-        val root = File(context.filesDir, "ytdlp-plugins")
-        fun copy(assetPath: String, dest: File) {
-            val children = context.assets.list(assetPath).orEmpty()
-            if (children.isEmpty()) {
-                dest.parentFile?.mkdirs()
-                context.assets.open(assetPath).use { input -> dest.outputStream().use { input.copyTo(it) } }
-            } else children.forEach { copy("$assetPath/$it", File(dest, it)) }
+        val base = File(context.filesDir, "ytdlp-plugins").apply { deleteRecursively() }
+        alwaysHostsFile = File(context.filesDir, "secure-dns-hosts.txt")
+        runCatching { alwaysHosts += alwaysHostsFile.readLines().map { it.trim() }.filter { it.isNotEmpty() } }
+        pluginRoots = Dns.entries.associateWith { mode ->
+            val root = File(base, mode.key)
+            copyAssets(context, "plugins", File(root, "klipzu"))
+            File(root, "klipzu/klipzu_dns.json").writeText("{\"mode\": \"${mode.key}\"}")
+            root
         }
-        root.deleteRecursively()
-        copy("plugins", root)
-        return root
+        dnsUsedLogs = pluginRoots.values.map { File(it, "klipzu/klipzu_dns_used.txt") }
+        return base
     }
 
-    private fun baseRequest(url: String) = YoutubeDLRequest(url).apply {
+    private fun copyAssets(context: Context, assetPath: String, dest: File) {
+        val children = context.assets.list(assetPath).orEmpty()
+        if (children.isEmpty()) {
+            dest.parentFile?.mkdirs()
+            context.assets.open(assetPath).use { input -> dest.outputStream().use { input.copyTo(it) } }
+        } else children.forEach { copyAssets(context, "$assetPath/$it", File(dest, it)) }
+    }
+
+    /** "www.example.com" -> "example.com" (good enough to remember a blocked site). */
+    fun siteKey(url: String): String? {
+        val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()?.removePrefix("www.") ?: return null
+        val parts = host.split(".")
+        return if (parts.size > 2 && parts[parts.size - 2].length <= 3 && parts.last().length == 2) parts.takeLast(3).joinToString(".")
+        else parts.takeLast(2).joinToString(".")
+    }
+
+    /** The DNS mode to use for a link, given the "get around blocks" setting. */
+    fun dnsFor(url: String, secureDns: Boolean): Dns = when {
+        !secureDns -> Dns.OFF
+        siteKey(url)?.let { it in alwaysHosts } == true -> Dns.ALWAYS
+        else -> Dns.FALLBACK
+    }
+
+    private fun rememberSecureDns(url: String) {
+        val key = siteKey(url) ?: return
+        if (alwaysHosts.add(key)) runCatching { alwaysHostsFile.writeText(alwaysHosts.joinToString("\n")) }
+    }
+
+    /** True if secure DNS had to step in during the last runs (for messages). */
+    private fun secureDnsWasUsed(): Boolean = dnsUsedLogs.any { it.exists() && it.length() > 0 }
+    private fun clearDnsLogs() = dnsUsedLogs.forEach { it.delete() }
+
+    private fun baseRequest(url: String, dns: Dns) = YoutubeDLRequest(url).apply {
         addOption("--no-playlist")
-        addOption("--plugin-dirs", pluginDir.absolutePath)
+        addOption("--plugin-dirs", pluginRoots.getValue(dns).absolutePath)
         addOption("--socket-timeout", 20)
         addOption("--retries", 3)
         addOption("--extractor-retries", 2)
     }
 
-    suspend fun analyze(url: String, allowHdr: Boolean = false, preferH264: Boolean = true): Media = withContext(Dispatchers.IO) {
-        ready()
-        val request = baseRequest(url).apply {
+    /**
+     * Looks a link up. If the site can't be reached with the normal name lookup, it tries again
+     * with secure DNS for every name (gets around most internet-provider blocks) and remembers
+     * that the site needs it.
+     */
+    suspend fun analyze(url: String, allowHdr: Boolean = false, preferH264: Boolean = true, secureDns: Boolean = true): Media =
+        withContext(Dispatchers.IO) {
+            ready()
+            val mode = dnsFor(url, secureDns)
+            clearDnsLogs()
+            val result = try {
+                analyzeOnce(url, mode, allowHdr, preferH264)
+            } catch (e: EngineException) {
+                if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e.withBlockHint(mode)
+                Log.i(TAG, "retrying $url with secure DNS for every lookup")
+                val media = try {
+                    analyzeOnce(url, Dns.ALWAYS, allowHdr, preferH264)
+                } catch (e2: EngineException) {
+                    throw e2.withBlockHint(Dns.ALWAYS)
+                }
+                rememberSecureDns(url)
+                media
+            }
+            if (secureDnsWasUsed()) rememberSecureDns(url)
+            result
+        }
+
+    private fun EngineException.withBlockHint(mode: Dns): EngineException = when {
+        !Errors.isNetwork(raw) -> this
+        !isOnline() -> EngineException(Errors.OFFLINE, raw, this)
+        mode != Dns.OFF -> EngineException(Errors.BLOCKED, raw, this)
+        else -> this
+    }
+
+    /** True when Android says the current network really reaches the internet. */
+    private fun isOnline(): Boolean = runCatching {
+        val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault(true)
+
+    private fun analyzeOnce(url: String, dns: Dns, allowHdr: Boolean, preferH264: Boolean): Media {
+        val request = baseRequest(url, dns).apply {
             addOption("--dump-single-json")
             addOption("--ignore-no-formats-error")
         }
         val response = try {
             YoutubeDL.execute(request, null, null)
         } catch (t: Throwable) {
-            throw EngineException(Errors.friendly(t.message), t)
+            throw EngineException(Errors.friendly(t.message), t.message, t)
         }
         val root: JsonObject = try {
             json.parseToJsonElement(response.out.trim().lines().last { it.startsWith("{") }).jsonObject
         } catch (t: Throwable) {
-            throw EngineException(Errors.friendly(response.err.ifBlank { "No media found" }), t)
+            val err = response.err.ifBlank { "No media found" }
+            throw EngineException(Errors.friendly(err), err, t)
         }
         val media = Media.fromJson(url, root, allowHdr, preferH264)
-        android.util.Log.i("Klipzu", "${media.site}: ${media.qualities.joinToString { "${it.label}=${it.formatId}" }} note=${media.skippedNote}")
+        Log.i(TAG, "${media.site}: ${media.qualities.joinToString { "${it.label}=${it.formatId}" }} note=${media.skippedNote}")
         if (!media.hasVideo && !media.hasAudio && media.photos.isEmpty()) {
-            throw EngineException(Errors.friendly(response.err.ifBlank { "No video formats found" }))
+            val err = response.err.ifBlank { "No video formats found" }
+            throw EngineException(Errors.friendly(err), err)
         }
-        media
+        return media
     }
 
     data class Options(
@@ -124,20 +212,37 @@ object Engine {
         formatHasAudio: Boolean,
         isTikTok: Boolean,
         options: Options,
+        secureDns: Boolean,
         outDir: File,
         processId: String,
         onProgress: (Float, Long) -> Unit,
     ): List<File> = withContext(Dispatchers.IO) {
         ready()
         outDir.mkdirs()
-        val request = baseRequest(url).apply {
+        val mode = dnsFor(url, secureDns)
+        try {
+            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, outDir, processId, onProgress)
+        } catch (e: EngineException) {
+            if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e
+            // Same as analyze: try again with secure DNS everywhere (aria2c can't use it, so no turbo).
+            outDir.listFiles()?.forEach { it.deleteRecursively() }
+            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options.copy(turbo = false), Dns.ALWAYS, outDir, processId, onProgress)
+                .also { rememberSecureDns(url) }
+        }
+    }
+
+    private fun runDownload(
+        url: String, kind: Media.Kind, maxHeight: Int?, formatId: String?, formatHasAudio: Boolean, isTikTok: Boolean,
+        options: Options, dns: Dns, outDir: File, processId: String, onProgress: (Float, Long) -> Unit,
+    ): List<File> {
+        val request = baseRequest(url, dns).apply {
             addOption("-o", File(outDir, "%(title).80B [%(id)s].%(ext)s").absolutePath)
             addOption("--no-mtime")
             addOption("--windows-filenames")
             addOption("--newline")
             addOption("--concurrent-fragments", 8)
             addOption("--http-chunk-size", "10M")
-            if (options.turbo) {
+            if (options.turbo && dns != Dns.ALWAYS) {
                 addOption("--downloader", "libaria2c.so")
                 addOption("--external-downloader-args", "aria2c:-x 8 -s 8 -k 1M")
             }
@@ -174,9 +279,10 @@ object Engine {
         } catch (_: YoutubeDL.CanceledException) {
             throw CancelledException()
         } catch (t: Throwable) {
-            throw EngineException(Errors.friendly(t.message), t)
+            val e = EngineException(Errors.friendly(t.message), t.message, t)
+            throw if (dns == Dns.ALWAYS) e.withBlockHint(dns) else e
         }
-        outDir.listFiles()
+        return outDir.listFiles()
             ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".jpg") && !it.name.endsWith(".webp") }
             ?.sortedByDescending { it.length() }
             ?.take(1)
@@ -221,5 +327,6 @@ object Formats {
     }
 }
 
-class EngineException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/** [raw] is yt-dlp's own error text, kept to decide on retries. */
+class EngineException(message: String, val raw: String? = null, cause: Throwable? = null) : Exception(message, cause)
 class CancelledException : Exception("Cancelled")
