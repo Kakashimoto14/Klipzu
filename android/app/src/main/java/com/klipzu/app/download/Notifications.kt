@@ -21,6 +21,7 @@ object Notifications {
     const val CH_UPDATES = "updates"
     const val ID_SERVICE = 1
     const val ID_UPDATE = 2
+    const val ID_UPDATE_SERVICE = 3
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return

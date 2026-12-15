@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.klipzu.app.BuildConfig
 import com.klipzu.app.download.Notifications
@@ -46,7 +47,8 @@ object AppUpdater {
 
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
-    private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+    private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true).build()
     private val json = Json { ignoreUnknownKeys = true }
 
     fun currentVersion(): String = BuildConfig.VERSION_NAME.substringBefore("-")
@@ -109,38 +111,40 @@ object AppUpdater {
         }
     }
 
-    /** Downloads the APK and hands it to Android's installer. */
+    /**
+     * Starts the update in a foreground service, so it keeps going if you leave the screen or
+     * the app, and the phone doesn't cut the connection.
+     */
+    fun startUpdate(context: Context, info: UpdateInfo) {
+        if (_state.value is State.Downloading || _state.value is State.Installing) return
+        pending = info
+        _state.value = State.Downloading(info, 0)
+        ContextCompat.startForegroundService(context, Intent(context, UpdateService::class.java))
+    }
+
+    @Volatile internal var pending: UpdateInfo? = null
+
+    /** Downloads the APK (resuming after dropped connections) and hands it to Android's installer. */
     suspend fun downloadAndInstall(context: Context, info: UpdateInfo, background: Boolean = false) = withContext(Dispatchers.IO) {
         try {
-            val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
+            val dir = File(context.cacheDir, "update").apply { mkdirs() }
             val apk = File(dir, "klipzu-${info.version}.apk")
-            val req = Request.Builder().url(info.apkUrl).header("User-Agent", "Klipzu-Android").build()
-            var total = 0L
-            http.newCall(req).execute().use { r ->
-                if (!r.isSuccessful) error("Download failed (${r.code})")
-                total = r.body!!.contentLength().takeIf { it > 0 } ?: info.size
-                var done = 0L
-                var lastPct = -1
-                r.body!!.byteStream().use { input ->
-                    apk.outputStream().use { out ->
-                        val buf = ByteArray(1 shl 16)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            val pct = if (total > 0) (done * 100 / total).toInt() else 0
-                            if (pct != lastPct) {
-                                lastPct = pct
-                                _state.value = State.Downloading(info, pct)
-                                if (background) Notifications.update(context, "Updating Klipzu", "Downloading ${info.version}…", progress = pct)
-                            }
-                        }
-                    }
-                }
+            // Keep a partial file of this version to resume; drop anything else.
+            dir.listFiles()?.filter { it != apk }?.forEach { it.delete() }
+            val total = fetch(info, apk) { pct ->
+                _state.value = State.Downloading(info, pct)
+                if (background) Notifications.update(context, "Updating Klipzu", "Downloading ${info.version}…", progress = pct)
             }
-            if (total > 0 && apk.length() != total) error("The download was cut off. Try again.")
-            verify(context, apk, info)
+            if (total > 0 && apk.length() != total) {
+                apk.delete()
+                error("The download was cut off. Try again.")
+            }
+            try {
+                verify(context, apk, info)
+            } catch (t: Throwable) {
+                apk.delete()
+                throw t
+            }
             _state.value = State.Installing(info)
             if (useLegacyInstaller()) {
                 installLegacy(context, apk, info.version)
@@ -148,9 +152,67 @@ object AppUpdater {
                 _state.value = State.Available(info)
             } else install(context, apk, info)
         } catch (t: Throwable) {
-            _state.value = State.Failed("Update failed. ${t.message.orEmpty()}".trim())
+            _state.value = State.Failed(friendlyFailure(t))
             if (background) Notifications.update(context, "Klipzu update failed", "Open Klipzu to try again.")
         }
+    }
+
+    private fun friendlyFailure(t: Throwable): String = when (t) {
+        is java.net.UnknownHostException -> "Update failed: you're offline. Connect and try again."
+        is java.io.IOException -> "Update failed: the connection kept dropping. Try again on Wi-Fi."
+        else -> "Update failed. ${t.message.orEmpty()}".trim()
+    }
+
+    /**
+     * Downloads into [dest], resuming with HTTP Range after a dropped connection
+     * (up to 8 tries, waiting a little longer each time). Returns the full size, or 0 if unknown.
+     */
+    private suspend fun fetch(info: UpdateInfo, dest: File, onPct: (Int) -> Unit): Long {
+        var total = info.size
+        var lastPct = -1
+        var lastError: Throwable? = null
+        for (attempt in 0 until 8) {
+            if (total > 0 && dest.length() == total) return total
+            if (attempt > 0) kotlinx.coroutines.delay(1500L * attempt)
+            try {
+                val have = dest.length()
+                val req = Request.Builder().url(info.apkUrl).header("User-Agent", "Klipzu-Android")
+                    .apply { if (have > 0) header("Range", "bytes=$have-") }
+                    .build()
+                http.newCall(req).execute().use { r ->
+                    if (r.code == 416) { dest.delete(); return@use }
+                    if (!r.isSuccessful) throw IllegalStateException("Download failed (HTTP ${r.code}).")
+                    val append = r.code == 206 && have > 0
+                    val body = r.body ?: throw java.io.IOException("Empty response")
+                    if (!append) {
+                        dest.delete()
+                        body.contentLength().takeIf { it > 0 }?.let { total = it }
+                    } else {
+                        r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()?.let { total = it }
+                    }
+                    var done = if (append) have else 0L
+                    body.byteStream().use { input ->
+                        java.io.FileOutputStream(dest, append).use { out ->
+                            val buf = ByteArray(1 shl 16)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                                if (pct != lastPct) { lastPct = pct; onPct(pct) }
+                            }
+                        }
+                    }
+                }
+                if (total <= 0 || dest.length() >= total) return total
+            } catch (e: IllegalStateException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                lastError = e // dropped connection: resume on the next try
+            }
+        }
+        throw lastError ?: java.io.IOException("The connection kept dropping.")
     }
 
     /** Refuse a broken file or one that isn't a newer Klipzu, before Android shows a vague error. */
