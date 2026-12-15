@@ -185,6 +185,10 @@ private fun Root(vm: HomeViewModel, settings: Settings, tab: Tab, onTab: (Tab) -
     LaunchedEffect(Unit) { askNotifications() }
 
     LaunchedEffect(vm) {
+        vm.openBrowser.collect { link -> com.klipzu.app.ui.browser.BrowserActivity.open(context, link) }
+    }
+
+    LaunchedEffect(vm) {
         vm.events.collect { message ->
             scope.launch {
                 val started = message.startsWith("Downloading") || message.startsWith("Added")

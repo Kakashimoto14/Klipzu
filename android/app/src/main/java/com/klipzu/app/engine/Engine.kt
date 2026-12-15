@@ -118,8 +118,11 @@ object Engine {
     private fun secureDnsWasUsed(): Boolean = dnsUsedLogs.any { it.exists() && it.length() > 0 }
     private fun clearDnsLogs() = dnsUsedLogs.forEach { it.delete() }
 
-    private fun baseRequest(url: String, dns: Dns) = YoutubeDLRequest(url).apply {
+    private fun baseRequest(url: String, dns: Dns, extras: RequestExtras? = null) = YoutubeDLRequest(url).apply {
         addOption("--no-playlist")
+        extras?.cookiesFile?.takeIf { File(it).exists() }?.let { addOption("--cookies", it) }
+        extras?.userAgent?.let { addOption("--user-agent", it) }
+        extras?.referer?.let { addOption("--referer", it) }
         addOption("--plugin-dirs", pluginRoots.getValue(dns).absolutePath)
         addOption("--socket-timeout", 20)
         addOption("--retries", 3)
@@ -131,18 +134,21 @@ object Engine {
      * with secure DNS for every name (gets around most internet-provider blocks) and remembers
      * that the site needs it.
      */
-    suspend fun analyze(url: String, allowHdr: Boolean = false, preferH264: Boolean = true, secureDns: Boolean = true): Media =
+    suspend fun analyze(
+        url: String, allowHdr: Boolean = false, preferH264: Boolean = true, secureDns: Boolean = true,
+        extras: RequestExtras? = null,
+    ): Media =
         withContext(Dispatchers.IO) {
             ready()
             val mode = dnsFor(url, secureDns)
             clearDnsLogs()
             val result = try {
-                analyzeOnce(url, mode, allowHdr, preferH264)
+                analyzeOnce(url, mode, allowHdr, preferH264, extras)
             } catch (e: EngineException) {
                 if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e.withBlockHint(mode)
                 Log.i(TAG, "retrying $url with secure DNS for every lookup")
                 val media = try {
-                    analyzeOnce(url, Dns.ALWAYS, allowHdr, preferH264)
+                    analyzeOnce(url, Dns.ALWAYS, allowHdr, preferH264, extras)
                 } catch (e2: EngineException) {
                     throw e2.withBlockHint(Dns.ALWAYS)
                 }
@@ -167,8 +173,8 @@ object Engine {
         caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }.getOrDefault(true)
 
-    private fun analyzeOnce(url: String, dns: Dns, allowHdr: Boolean, preferH264: Boolean): Media {
-        val request = baseRequest(url, dns).apply {
+    private fun analyzeOnce(url: String, dns: Dns, allowHdr: Boolean, preferH264: Boolean, extras: RequestExtras?): Media {
+        val request = baseRequest(url, dns, extras).apply {
             addOption("--dump-single-json")
             addOption("--ignore-no-formats-error")
         }
@@ -183,7 +189,14 @@ object Engine {
             val err = response.err.ifBlank { "No media found" }
             throw EngineException(Errors.friendly(err), err, t)
         }
-        val media = Media.fromJson(url, root, allowHdr, preferH264)
+        val media = Media.fromJson(url, root, allowHdr, preferH264).let { m ->
+            if (extras == null) m
+            else m.copy(
+                extras = extras,
+                // A video file found in browser mode is named after its file; the page title reads better.
+                title = extras.pageTitle?.takeIf { it.isNotBlank() && m.site.equals("generic", true) } ?: m.title,
+            )
+        }
         Log.i(TAG, "${media.site}: ${media.qualities.joinToString { "${it.label}=${it.formatId}" }} note=${media.skippedNote}")
         if (!media.hasVideo && !media.hasAudio && media.photos.isEmpty()) {
             val err = response.err.ifBlank { "No video formats found" }
@@ -213,6 +226,7 @@ object Engine {
         isTikTok: Boolean,
         options: Options,
         secureDns: Boolean,
+        extras: RequestExtras? = null,
         outDir: File,
         processId: String,
         onProgress: (Float, Long) -> Unit,
@@ -221,21 +235,21 @@ object Engine {
         outDir.mkdirs()
         val mode = dnsFor(url, secureDns)
         try {
-            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, outDir, processId, onProgress)
+            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, extras, outDir, processId, onProgress)
         } catch (e: EngineException) {
             if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e
             // Same as analyze: try again with secure DNS everywhere (aria2c can't use it, so no turbo).
             outDir.listFiles()?.forEach { it.deleteRecursively() }
-            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options.copy(turbo = false), Dns.ALWAYS, outDir, processId, onProgress)
+            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options.copy(turbo = false), Dns.ALWAYS, extras, outDir, processId, onProgress)
                 .also { rememberSecureDns(url) }
         }
     }
 
     private fun runDownload(
         url: String, kind: Media.Kind, maxHeight: Int?, formatId: String?, formatHasAudio: Boolean, isTikTok: Boolean,
-        options: Options, dns: Dns, outDir: File, processId: String, onProgress: (Float, Long) -> Unit,
+        options: Options, dns: Dns, extras: RequestExtras?, outDir: File, processId: String, onProgress: (Float, Long) -> Unit,
     ): List<File> {
-        val request = baseRequest(url, dns).apply {
+        val request = baseRequest(url, dns, extras).apply {
             addOption("-o", File(outDir, "%(title).80B [%(id)s].%(ext)s").absolutePath)
             addOption("--no-mtime")
             addOption("--windows-filenames")

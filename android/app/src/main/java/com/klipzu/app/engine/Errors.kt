@@ -20,6 +20,22 @@ object Errors {
         return Regex(NETWORK, RegexOption.IGNORE_CASE).containsMatchIn(line)
     }
 
+    /** Refusals a real browser usually gets past: 403s, bot/age/consent checks, pages yt-dlp can't read. */
+    fun browserMayHelp(raw: String?): Boolean = !isNetwork(raw) && Regex(
+        "HTTP Error 403|forbidden|cloudflare|captcha|are you a robot|verify you are human|just a moment|" +
+            "age.?restrict|confirm your age|over 18|age.?gate|consent|unsupported url|unable to extract|" +
+            "no video formats|login required|sign in|HTTP Error 401|HTTP Error 406|HTTP Error 451",
+        RegexOption.IGNORE_CASE,
+    ).containsMatchIn(raw.orEmpty())
+
+    /** The site's actual error, shortened, for a "Details" view. */
+    fun detail(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val line = text.lines().lastOrNull { it.startsWith("ERROR:") } ?: text.lines().last()
+        return line.removePrefix("ERROR:").trim().take(600)
+    }
+
     /** Errors a newer yt-dlp usually fixes (the site changed its page). */
     fun looksOutdated(raw: String?): Boolean = Regex(
         "unable to extract|please report this issue|unsupported url|keyerror|indexerror|typeerror|" +

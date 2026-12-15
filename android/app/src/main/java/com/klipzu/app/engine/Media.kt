@@ -44,6 +44,8 @@ data class Media(
     val audioSizeBytes: Long?,
     /** Set when the site has a better version that this phone can't play (8K, HDR, AV1...). */
     val skippedNote: String? = null,
+    /** Set when the link was found in browser mode. */
+    val extras: RequestExtras? = null,
 ) {
     val kind: Kind get() = when {
         photos.isNotEmpty() && !hasVideo -> Kind.PHOTOS
