@@ -80,7 +80,7 @@ object Engine {
         addOption("--extractor-retries", 2)
     }
 
-    suspend fun analyze(url: String): Media = withContext(Dispatchers.IO) {
+    suspend fun analyze(url: String, allowHdr: Boolean = false, preferH264: Boolean = true): Media = withContext(Dispatchers.IO) {
         ready()
         val request = baseRequest(url).apply {
             addOption("--dump-single-json")
@@ -96,7 +96,8 @@ object Engine {
         } catch (t: Throwable) {
             throw EngineException(Errors.friendly(response.err.ifBlank { "No media found" }), t)
         }
-        val media = Media.fromJson(url, root)
+        val media = Media.fromJson(url, root, allowHdr, preferH264)
+        android.util.Log.i("Klipzu", "${media.site}: ${media.qualities.joinToString { "${it.label}=${it.formatId}" }} note=${media.skippedNote}")
         if (!media.hasVideo && !media.hasAudio && media.photos.isEmpty()) {
             throw EngineException(Errors.friendly(response.err.ifBlank { "No video formats found" }))
         }
@@ -119,6 +120,8 @@ object Engine {
         url: String,
         kind: Media.Kind,
         maxHeight: Int?,
+        formatId: String?,
+        formatHasAudio: Boolean,
         isTikTok: Boolean,
         options: Options,
         outDir: File,
@@ -140,8 +143,9 @@ object Engine {
             }
             when (kind) {
                 Media.Kind.VIDEO -> {
-                    addOption("-f", Formats.video(maxHeight, combinedOnly = isTikTok))
-                    addOption("-S", if (options.preferH264) "res,vcodec:h264,acodec:aac,ext:mp4:m4a" else "res,ext:mp4:m4a")
+                    addOption("-f", Formats.video(maxHeight, combinedOnly = isTikTok, formatId = formatId, formatHasAudio = formatHasAudio))
+                    // Fallback order if the picked stream is gone: normal (SDR) video, H.264 if asked, AAC sound.
+                    addOption("-S", if (options.preferH264) "res,hdr:SDR,vcodec:h264,acodec:aac,ext:mp4:m4a" else "res,hdr:SDR,acodec:aac,ext:mp4:m4a")
                     addOption("--merge-output-format", "mp4")
                     // Index at the front: plays and seeks instantly on phones.
                     addOption("--postprocessor-args", "Merger:-movflags +faststart")
@@ -195,13 +199,25 @@ object Engine {
 }
 
 object Formats {
-    fun video(maxHeight: Int?, combinedOnly: Boolean): String {
+    /** AAC first: it plays everywhere inside MP4, Opus doesn't. */
+    private val AUDIO = listOf("ba[acodec^=mp4a]", "ba[ext=m4a]", "ba")
+
+    private fun withAudio(video: String) = AUDIO.map { "$video+$it" }
+
+    fun video(maxHeight: Int?, combinedOnly: Boolean, formatId: String? = null, formatHasAudio: Boolean = false): String {
         val h = maxHeight?.let { "[height<=$it]" } ?: ""
         val clean = "[format_note!*=?watermarked][format_note!=?UNPLAYABLE]"
+        val sdr = "[dynamic_range=?SDR]"
         // TikTok's separate audio is the music track, not the clip's own sound:
         // never merge it, always take one file with picture and sound.
-        if (combinedOnly) return "b$h$clean/b$h/b"
-        return listOf("bv*$h$clean+ba", "b$h$clean", "bv*$h+ba", "b$h", "bv*+ba", "b").joinToString("/")
+        val fallback = if (combinedOnly) listOf("b$h$sdr$clean", "b$h$clean", "b$h", "b")
+        else withAudio("bv*$h$sdr$clean") + listOf("b$h$sdr$clean") + withAudio("bv*$h$clean") + listOf("b$h", "bv*+ba", "b")
+        val picked = when {
+            formatId == null -> emptyList()
+            formatHasAudio || combinedOnly -> listOf(formatId)
+            else -> withAudio(formatId) + formatId
+        }
+        return (picked + fallback).joinToString("/")
     }
 }
 

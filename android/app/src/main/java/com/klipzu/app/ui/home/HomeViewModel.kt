@@ -84,8 +84,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(input = link, loading = true, error = null, media = null) }
         job = viewModelScope.launch {
             try {
-                val media = Engine.analyze(link)
                 val s = settings.current()
+                val media = Engine.analyze(link, s.allowHdr, s.preferH264)
                 val pref = if (s.maxHeight > 0) media.qualities.firstOrNull { it.height <= s.maxHeight || it.label == "${s.maxHeight}p" } else null
                 _state.update {
                     it.copy(

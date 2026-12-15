@@ -32,6 +32,9 @@ data class DownloadItem(
     /** VIDEO, AUDIO or PHOTOS (see Media.Kind). */
     val kind: String,
     val maxHeight: Int? = null,
+    /** The exact stream picked in the app (one this phone can play). */
+    val formatId: String? = null,
+    val formatHasAudio: Boolean = false,
     val qualityLabel: String? = null,
     val isTikTok: Boolean = false,
     val photoUrls: List<String> = emptyList(),

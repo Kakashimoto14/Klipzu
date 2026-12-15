@@ -66,7 +66,8 @@ fun SettingsScreen(settings: Settings) {
 
         Section("Downloads")
         Choice("Default video quality", listOf(0 to "Best available", 2160 to "4K", 1080 to "1080p", 720 to "720p", 480 to "480p"), s.maxHeight) { v -> set { it.copy(maxHeight = v) } }
-        Toggle("Most compatible video", "At the same resolution, pick H.264 so videos play on every phone and app.", s.preferH264) { v -> set { it.copy(preferH264 = v) } }
+        Toggle("Most compatible video", "When a resolution comes in several formats, pick H.264, which plays in every app and editor.", s.preferH264) { v -> set { it.copy(preferH264 = v) } }
+        Toggle("HDR video", "Keep HDR when your phone can play it. Off saves the normal version, which looks right in every app.", s.allowHdr) { v -> set { it.copy(allowHdr = v) } }
         Choice("Audio format", listOf("mp3" to "MP3", "m4a" to "M4A (AAC)", "original" to "Original (no conversion)"), s.audioFormat) { v -> set { it.copy(audioFormat = v) } }
         if (s.audioFormat != "original") {
             Choice("Audio quality", listOf("0" to "Best (VBR ~245 kbps)", "320K" to "320 kbps", "192K" to "192 kbps", "128K" to "128 kbps"), s.audioQuality) { v -> set { it.copy(audioQuality = v) } }

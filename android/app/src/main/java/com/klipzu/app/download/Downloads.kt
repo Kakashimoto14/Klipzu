@@ -44,7 +44,8 @@ object Downloads {
         }
         History.add(DownloadItem(
             id = id, url = media.url, title = media.title, thumbnail = media.thumbnail, site = media.site,
-            kind = kind.name, maxHeight = quality?.height, qualityLabel = when (kind) {
+            kind = kind.name, maxHeight = quality?.height,
+            formatId = quality?.formatId, formatHasAudio = quality?.hasAudio ?: false, qualityLabel = when (kind) {
                 Media.Kind.VIDEO -> quality?.label ?: "Best"
                 Media.Kind.AUDIO -> "Audio"
                 Media.Kind.PHOTOS -> if (photos.size == 1) "Photo ${(photoIndex ?: 0) + 1}" else "${photos.size} photos"
@@ -96,6 +97,7 @@ object Downloads {
                     val s = Settings(context).current()
                     val files = Engine.download(
                         url = item.url, kind = Media.Kind.valueOf(item.kind), maxHeight = item.maxHeight,
+                        formatId = item.formatId, formatHasAudio = item.formatHasAudio,
                         isTikTok = item.isTikTok,
                         options = Engine.Options(s.preferH264, s.audioFormat, s.audioQuality, s.embedMetadata, s.turbo),
                         outDir = work, processId = id,
