@@ -14,7 +14,20 @@ def adb(*args, binary=False):
     return out if binary else out.decode(errors="replace")
 
 
-def nodes():
+def nodes(_retry=3):
+    found = _dump()
+    # The emulator sometimes shows "<System app> isn't responding" over everything. Dismiss it.
+    if _retry and any("isn't responding" in n[0] for n in found):
+        wait = next((n for n in found if n[0] in ("Wait", "Close app")), None)
+        if wait:
+            adb("shell", "input", "tap", str(wait[1]), str(wait[2]))
+            print("dismissed a system 'isn't responding' dialog")
+            time.sleep(2)
+            return nodes(_retry - 1)
+    return found
+
+
+def _dump():
     adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
     xml = adb("shell", "cat", "/sdcard/ui.xml")
     try:

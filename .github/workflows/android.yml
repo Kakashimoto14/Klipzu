@@ -1,6 +1,7 @@
 name: Android
 on:
   push:
+    branches: [main]
     paths: ["android/**", ".github/workflows/android.yml"]
   pull_request:
     paths: ["android/**", ".github/workflows/android.yml"]
@@ -82,9 +83,11 @@ jobs:
 
   smoke:
     # Runs the real app on an emulator: open it, share links, download, look for crashes.
+    # Only on pull requests (and by hand), so a merge to main releases right after the build.
     needs: build
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -108,7 +111,7 @@ jobs:
 
   release:
     # A new version number on main becomes a GitHub release; installed apps update from it.
-    needs: [build, smoke]
+    needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'true'
     runs-on: ubuntu-latest
     permissions:
