@@ -289,6 +289,9 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    media.skippedNote?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     DownloadButton("Download video") { vm.download(Media.Kind.VIDEO); onDownloadStarted() }
                 }
                 Media.Kind.AUDIO -> {

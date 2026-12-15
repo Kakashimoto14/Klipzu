@@ -11,8 +11,17 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 
-/** One quality choice. [height] is what we filter on; [label] is what people expect (1080p for a vertical 1080x1920). */
-data class Quality(val height: Int, val label: String, val sizeBytes: Long?)
+/**
+ * One quality choice. [height] is the fallback filter; [formatId] is the exact stream, one this
+ * phone can play. [label] is what people expect (1080p for a vertical 1080x1920, 4K60, HDR).
+ */
+data class Quality(
+    val height: Int,
+    val label: String,
+    val sizeBytes: Long?,
+    val formatId: String? = null,
+    val hasAudio: Boolean = false,
+)
 
 data class Photo(val url: String, val width: Int?, val height: Int?)
 
@@ -31,6 +40,8 @@ data class Media(
     val hasAudio: Boolean,
     val photos: List<Photo>,
     val audioSizeBytes: Long?,
+    /** Set when the site has a better version that this phone can't play (8K, HDR, AV1...). */
+    val skippedNote: String? = null,
 ) {
     val kind: Kind get() = when {
         photos.isNotEmpty() && !hasVideo -> Kind.PHOTOS
@@ -43,7 +54,7 @@ data class Media(
     companion object {
         private val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "weba")
 
-        fun fromJson(url: String, root: JsonObject): Media {
+        fun fromJson(url: String, root: JsonObject, allowHdr: Boolean = false, preferH264: Boolean = true): Media {
             // A playlist-shaped answer (carousels, multi-video posts): use the first item.
             val info = if (root.str("_type") == "playlist") {
                 root["entries"]?.let { it as? JsonArray }?.firstOrNull { it is JsonObject }?.jsonObject ?: root
@@ -70,6 +81,10 @@ data class Media(
             } ?: emptyList()
 
             val hasVideo = video.isNotEmpty() && photos.isEmpty()
+            val bestAudio = audio.filter { it.str("vcodec") == "none" }
+            val aacSize = (bestAudio.filter { it.str("acodec")?.startsWith("mp4a") == true }.ifEmpty { bestAudio })
+                .maxByOrNull { it.dbl("abr") ?: it.dbl("tbr") ?: 0.0 }?.size()
+            val picks = if (hasVideo) qualityOptions(video, aacSize, allowHdr, preferH264) else Picks(emptyList(), null)
             val title = (info.str("title") ?: info.str("description") ?: "Untitled")
                 .replace(Regex("\\s+"), " ").trim().take(200)
 
@@ -83,35 +98,84 @@ data class Media(
                 site = info.str("extractor_key")?.replace("Klipzu", "")?.ifBlank { null }
                     ?: info.str("webpage_url_domain") ?: "Link",
                 isTikTok = isTikTok,
-                qualities = if (hasVideo) qualityOptions(video) else emptyList(),
+                qualities = picks.qualities,
                 hasVideo = hasVideo,
                 hasAudio = audio.isNotEmpty() || hasVideo,
                 photos = photos,
                 audioSizeBytes = audio.maxByOrNull { it.dbl("abr") ?: 0.0 }?.size(),
+                skippedNote = picks.skippedNote,
             )
         }
 
-        private fun qualityOptions(video: List<JsonObject>): List<Quality> {
-            data class F(val short: Int, val height: Int, val size: Long?)
+        private class Picks(val qualities: List<Quality>, val skippedNote: String?)
+
+        private class F(
+            val id: String?, val short: Int, val height: Int, val fps: Double, val hdr: Boolean,
+            val avc: Boolean, val tbr: Double, val size: Long?, val hasAudio: Boolean, val playable: Boolean,
+        )
+
+        private fun label(short: Int, fps: Double, hdr: Boolean) = buildString {
+            append(
+                when {
+                    short >= 4320 -> "8K"
+                    short >= 2160 -> "4K"
+                    else -> "${short}p"
+                }
+            )
+            if (fps >= 49) append("60")
+            if (hdr) append(" HDR")
+        }
+
+        private fun qualityOptions(video: List<JsonObject>, audioSize: Long?, allowHdr: Boolean, preferH264: Boolean): Picks {
             val all = video.mapNotNull { f ->
                 val h = f.int("height") ?: return@mapNotNull null
                 val w = f.int("width") ?: h
-                F(minOf(h, w), h, f.size())
+                val fps = f.dbl("fps") ?: 30.0
+                val hdr = f.str("dynamic_range")?.let { it != "SDR" } ?: false
+                val hasAudio = f.str("acodec").let { it != null && it != "none" }
+                val vcodec = f.str("vcodec")
+                F(
+                    id = f.str("format_id"), short = minOf(h, w), height = h, fps = fps, hdr = hdr,
+                    avc = DeviceCodecs.codecOf(vcodec) == DeviceCodecs.Codec.AVC,
+                    tbr = f.dbl("tbr") ?: f.dbl("vbr") ?: 0.0,
+                    size = f.size()?.let { if (hasAudio) it else it + (audioSize ?: 0) },
+                    hasAudio = hasAudio,
+                    playable = DeviceCodecs.canPlay(vcodec, w, h, fps, hdr, allowHdr),
+                )
             }
-            if (all.isEmpty()) return emptyList()
-            val shorts = all.map { it.short }.distinct().sortedDescending()
+            if (all.isEmpty()) return Picks(emptyList(), null)
+            val playable = all.filter { it.playable }.ifEmpty {
+                // Nothing passed the check (odd decoder lists): fall back to normal, non-HDR video.
+                all.filter { !it.hdr }.ifEmpty { all }
+            }
+            val order = compareByDescending<F> { it.short }
+                .thenByDescending { it.fps >= 49 }
+                .thenByDescending { it.hdr }
+                .thenByDescending { preferH264 && it.avc }
+                .thenByDescending { it.tbr }
+
+            val shorts = playable.map { it.short }.distinct().sortedDescending()
             val top = shorts.first()
-            val steps = listOf(top) + listOf(2160, 1440, 1080, 720, 480, 360)
-                .filter { s -> s < top && shorts.any { it <= s } }
+            val steps = listOf(top) + listOf(2160, 1440, 1080, 720, 480, 360).filter { s -> s < top && shorts.any { it <= s } }
             val out = mutableListOf<Quality>()
             for (step in steps) {
-                val fits = all.filter { it.short <= step }
-                val best = fits.maxByOrNull { it.height } ?: continue
-                if (out.lastOrNull()?.height == best.height) continue
-                val label = fits.maxOf { it.short }.let { s -> if (s >= 2160) "4K" else "${s}p" }
-                out += Quality(best.height, label, fits.filter { it.height == best.height }.mapNotNull { it.size }.maxOrNull())
+                val best = playable.filter { it.short <= step }.sortedWith(order).firstOrNull() ?: continue
+                val q = Quality(best.height, label(best.short, best.fps, best.hdr), best.size, best.id, best.hasAudio)
+                if (out.any { it.label == q.label }) continue
+                out += q
             }
-            return out
+
+            val sourceBest = all.sortedWith(order).first()
+            val note = if (!sourceBest.playable &&
+                label(sourceBest.short, sourceBest.fps, sourceBest.hdr) != out.firstOrNull()?.label
+            ) {
+                val what = label(sourceBest.short, sourceBest.fps, sourceBest.hdr)
+                if (sourceBest.hdr && !allowHdr && playable.any { it.short >= sourceBest.short })
+                    "This video also comes in $what. Klipzu saves the normal version so it looks right in every app (turn on HDR video in Settings to keep HDR)."
+                else
+                    "This video also comes in $what, which this phone can't play. Klipzu only lists versions that play here."
+            } else null
+            return Picks(out, note)
         }
     }
 }

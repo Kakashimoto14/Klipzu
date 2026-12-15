@@ -26,6 +26,8 @@ data class AppSettings(
     val audioFormat: String = "mp3",
     val audioQuality: String = "0",
     val embedMetadata: Boolean = true,
+    /** HDR only when the phone can decode it. Off by default: many gallery apps show HDR wrong. */
+    val allowHdr: Boolean = false,
     val turbo: Boolean = false,
     val shareAction: ShareAction = ShareAction.ASK,
     val clipboardSuggest: Boolean = true,
@@ -45,6 +47,7 @@ class Settings(private val context: Context) {
         val audioFormat = stringPreferencesKey("audio_format")
         val audioQuality = stringPreferencesKey("audio_quality")
         val embed = booleanPreferencesKey("embed")
+        val hdr = booleanPreferencesKey("hdr")
         val turbo = booleanPreferencesKey("turbo")
         val share = stringPreferencesKey("share_action")
         val clip = booleanPreferencesKey("clipboard")
@@ -67,6 +70,7 @@ class Settings(private val context: Context) {
         audioFormat = this[K.audioFormat] ?: "mp3",
         audioQuality = this[K.audioQuality] ?: "0",
         embedMetadata = this[K.embed] ?: true,
+        allowHdr = this[K.hdr] ?: false,
         turbo = this[K.turbo] ?: false,
         shareAction = this[K.share]?.let { runCatching { ShareAction.valueOf(it) }.getOrNull() } ?: ShareAction.ASK,
         clipboardSuggest = this[K.clip] ?: true,
@@ -87,6 +91,7 @@ class Settings(private val context: Context) {
             p[K.audioFormat] = s.audioFormat
             p[K.audioQuality] = s.audioQuality
             p[K.embed] = s.embedMetadata
+            p[K.hdr] = s.allowHdr
             p[K.turbo] = s.turbo
             p[K.share] = s.shareAction.name
             p[K.clip] = s.clipboardSuggest
