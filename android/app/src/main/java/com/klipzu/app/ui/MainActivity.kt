@@ -172,12 +172,17 @@ private fun Root(vm: HomeViewModel, settings: Settings, tab: Tab, onTab: (Tab) -
     val items by History.items.collectAsState()
     val active = items.count { it.status == Status.QUEUED || it.status == Status.RUNNING }
 
-    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     fun askNotifications() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // Notifications (Android 13+) for progress, and storage on Android 9 and older to save files.
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT <= 28) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) permissions.launch(wanted.toTypedArray())
     }
+    // Ask up front too: a shared link can start downloading before any button is tapped.
+    LaunchedEffect(Unit) { askNotifications() }
 
     LaunchedEffect(vm) {
         vm.events.collect { message ->

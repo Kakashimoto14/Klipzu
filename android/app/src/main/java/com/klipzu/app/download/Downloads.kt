@@ -100,6 +100,7 @@ object Downloads {
                         formatId = item.formatId, formatHasAudio = item.formatHasAudio,
                         isTikTok = item.isTikTok,
                         options = Engine.Options(s.preferH264, s.audioFormat, s.audioQuality, s.embedMetadata, s.turbo),
+                        secureDns = s.secureDns,
                         outDir = work, processId = id,
                     ) { progress, eta ->
                         History.update(id) {

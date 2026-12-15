@@ -34,6 +34,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Test the bundled yt-dlp plugins
+        run: |
+          python3 -m pip install --quiet yt-dlp
+          python3 scripts/test_plugins.py
+
       - name: Read app version
         id: version
         run: |
