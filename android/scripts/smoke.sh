@@ -5,6 +5,9 @@ PKG=com.klipzu.app
 UI="python3 android/scripts/ui.py"
 fail=0
 
+# Let the freshly booted emulator settle so system apps don't throw "isn't responding" dialogs.
+sleep 45
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
 adb logcat -c
 adb install -r dist/klipzu-*-x86_64.apk || exit 1
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
