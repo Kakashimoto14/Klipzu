@@ -1,0 +1,119 @@
+package com.klipzu.app.ui.home
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.klipzu.app.data.Settings
+import com.klipzu.app.data.ShareAction
+import com.klipzu.app.download.Downloads
+import com.klipzu.app.engine.Engine
+import com.klipzu.app.engine.Media
+import com.klipzu.app.engine.Quality
+import com.klipzu.app.ui.Format
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class HomeState(
+    val input: String = "",
+    val loading: Boolean = false,
+    val media: Media? = null,
+    val error: String? = null,
+    val mode: Media.Kind = Media.Kind.VIDEO,
+    val quality: Quality? = null,
+    val clipboardLink: String? = null,
+)
+
+class HomeViewModel(app: Application) : AndroidViewModel(app) {
+    private val settings = Settings(app)
+    private val _state = MutableStateFlow(HomeState())
+    val state: StateFlow<HomeState> = _state
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** One-off messages for a snackbar. */
+    val events: SharedFlow<String> = _events
+    private var job: Job? = null
+    private var dismissedClip: String? = null
+
+    fun setInput(text: String) = _state.update { it.copy(input = text, error = null) }
+
+    fun offerClipboard(text: String?) {
+        val link = Format.findLink(text) ?: return
+        if (link == dismissedClip || link == _state.value.media?.url || link == _state.value.input) return
+        viewModelScope.launch {
+            if (settings.current().clipboardSuggest) _state.update { it.copy(clipboardLink = link) }
+        }
+    }
+
+    fun dismissClipboard() {
+        dismissedClip = _state.value.clipboardLink
+        _state.update { it.copy(clipboardLink = null) }
+    }
+
+    fun clear() {
+        job?.cancel()
+        _state.update { HomeState(clipboardLink = it.clipboardLink) }
+    }
+
+    /** A link shared from another app. May download right away, depending on settings. */
+    fun onShared(text: String) {
+        val link = Format.findLink(text) ?: text
+        dismissedClip = link
+        _state.update { it.copy(clipboardLink = null) }
+        viewModelScope.launch {
+            val action = settings.current().shareAction
+            analyze(link) { media ->
+                when (action) {
+                    ShareAction.VIDEO -> if (media.hasVideo) download(Media.Kind.VIDEO) else if (media.photos.isNotEmpty()) download(Media.Kind.PHOTOS)
+                    ShareAction.AUDIO -> if (media.hasAudio) download(Media.Kind.AUDIO)
+                    ShareAction.ASK -> Unit
+                }
+            }
+        }
+    }
+
+    fun analyze(raw: String = _state.value.input, then: ((Media) -> Unit)? = null) {
+        val link = Format.findLink(raw)
+        if (raw.isBlank()) { _state.update { it.copy(error = "Paste a link first.") }; return }
+        if (link == null) { _state.update { it.copy(error = "That doesn't look like a link.") }; return }
+        if (link == dismissedClip || link == _state.value.clipboardLink) dismissClipboard()
+        job?.cancel()
+        _state.update { it.copy(input = link, loading = true, error = null, media = null) }
+        job = viewModelScope.launch {
+            try {
+                val media = Engine.analyze(link)
+                val s = settings.current()
+                val pref = if (s.maxHeight > 0) media.qualities.firstOrNull { it.height <= s.maxHeight || it.label == "${s.maxHeight}p" } else null
+                _state.update {
+                    it.copy(
+                        loading = false, media = media,
+                        mode = media.kind,
+                        quality = pref ?: media.qualities.firstOrNull(),
+                    )
+                }
+                then?.invoke(media)
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                _state.update { it.copy(loading = false, error = t.message ?: "Something went wrong.") }
+            }
+        }
+    }
+
+    fun setMode(mode: Media.Kind) = _state.update { it.copy(mode = mode) }
+    fun setQuality(q: Quality) = _state.update { it.copy(quality = q) }
+
+    fun download(kind: Media.Kind = _state.value.mode, photoIndex: Int? = null) {
+        val media = _state.value.media ?: return
+        Downloads.enqueue(getApplication(), media, kind, if (kind == Media.Kind.VIDEO) _state.value.quality else null, photoIndex)
+        _events.tryEmit(
+            when (kind) {
+                Media.Kind.VIDEO -> "Downloading video"
+                Media.Kind.AUDIO -> "Downloading audio"
+                Media.Kind.PHOTOS -> if (photoIndex != null) "Saving photo ${photoIndex + 1}" else "Saving ${media.photos.size} photos"
+            }
+        )
+    }
+}
