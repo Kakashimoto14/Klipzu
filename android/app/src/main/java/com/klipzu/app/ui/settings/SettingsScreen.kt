@@ -124,7 +124,7 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
                         if (!AppUpdater.canInstall(context)) {
                             Toast.makeText(context, "Allow Klipzu to install updates, then tap again.", Toast.LENGTH_LONG).show()
                             AppUpdater.openInstallPermission(context)
-                        } else scope.launch { AppUpdater.downloadAndInstall(context, st.info) }
+                        } else AppUpdater.startUpdate(context, st.info)
                     }, modifier = Modifier.fillMaxWidth()) { Text("Update now") }
                 }
                 is AppUpdater.State.Downloading -> {

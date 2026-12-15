@@ -1,7 +1,13 @@
 package com.klipzu.app.update
 
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
+import androidx.work.ForegroundInfo
+import com.klipzu.app.R
+import com.klipzu.app.download.Notifications
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -23,9 +29,25 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         if (s.autoUpdateApp && AppUpdater.canInstall(applicationContext)) {
-            AppUpdater.check()?.let { AppUpdater.downloadAndInstall(applicationContext, it, background = true) }
+            AppUpdater.check()?.let { info ->
+                // Run as a foreground job while downloading, so the phone doesn't cut the connection.
+                runCatching { setForeground(foregroundInfo(info.version)) }
+                AppUpdater.downloadAndInstall(applicationContext, info, background = true)
+            }
         }
         return Result.success()
+    }
+
+    private fun foregroundInfo(version: String): ForegroundInfo {
+        val n = NotificationCompat.Builder(applicationContext, Notifications.CH_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_klipzu)
+            .setContentTitle("Updating Klipzu to $version")
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .setSilent(true)
+            .build()
+        return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(Notifications.ID_UPDATE_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else ForegroundInfo(Notifications.ID_UPDATE_SERVICE, n)
     }
 
     companion object {
