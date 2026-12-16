@@ -297,6 +297,9 @@ object Engine {
         val audioQuality: String, // "0" best VBR, or "320K", "192K", "128K"
         val embedMetadata: Boolean,
         val turbo: Boolean,
+        val embedSubs: Boolean = false,
+        val sponsorBlock: Boolean = false,
+        val embedChapters: Boolean = true,
     )
 
     /**
@@ -375,6 +378,15 @@ object Engine {
                     // Index at the front: plays and seeks instantly on phones.
                     addOption("--postprocessor-args", "Merger:-movflags +faststart")
                     if (options.embedMetadata) addOption("--embed-metadata")
+                    if (options.embedChapters) addOption("--embed-chapters")
+                    if (options.embedSubs) {
+                        addOption("--write-subs")
+                        addOption("--sub-langs", "en.*,fil,tl,-live_chat")
+                        addOption("--embed-subs")
+                        // A missing subtitle shouldn't stop the video (the file is still checked below).
+                        addOption("--ignore-errors")
+                    }
+                    if (options.sponsorBlock) addOption("--sponsorblock-remove", "sponsor,selfpromo,interaction")
                 }
                 Media.Kind.AUDIO -> {
                     addOption("-f", "ba/b")

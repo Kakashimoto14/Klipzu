@@ -31,6 +31,12 @@ data class AppSettings(
     /** Look names up over HTTPS when the normal lookup fails or is blocked. */
     val secureDns: Boolean = true,
     val turbo: Boolean = true,
+    /** Put the video's subtitles inside the file (you turn them on in the player). */
+    val embedSubs: Boolean = false,
+    /** YouTube: cut out sponsor, self-promo and "subscribe" segments (SponsorBlock). */
+    val sponsorBlock: Boolean = false,
+    /** Keep the video's chapters so players can jump between them. */
+    val embedChapters: Boolean = true,
     val shareAction: ShareAction = ShareAction.ASK,
     val clipboardSuggest: Boolean = true,
     val autoUpdateApp: Boolean = true,
@@ -53,6 +59,9 @@ class Settings(private val context: Context) {
         val secureDns = booleanPreferencesKey("secure_dns")
         // v1.0.5 turned turbo on for everyone (a new key, so the old stored "off" doesn't stick).
         val turbo = booleanPreferencesKey("turbo_v2")
+        val subs = booleanPreferencesKey("embed_subs")
+        val sponsor = booleanPreferencesKey("sponsorblock")
+        val chapters = booleanPreferencesKey("embed_chapters")
         val share = stringPreferencesKey("share_action")
         val clip = booleanPreferencesKey("clipboard")
         val autoApp = booleanPreferencesKey("auto_app")
@@ -77,6 +86,9 @@ class Settings(private val context: Context) {
         allowHdr = this[K.hdr] ?: false,
         secureDns = this[K.secureDns] ?: true,
         turbo = this[K.turbo] ?: true,
+        embedSubs = this[K.subs] ?: false,
+        sponsorBlock = this[K.sponsor] ?: false,
+        embedChapters = this[K.chapters] ?: true,
         shareAction = this[K.share]?.let { runCatching { ShareAction.valueOf(it) }.getOrNull() } ?: ShareAction.ASK,
         clipboardSuggest = this[K.clip] ?: true,
         autoUpdateApp = this[K.autoApp] ?: true,
@@ -99,6 +111,9 @@ class Settings(private val context: Context) {
             p[K.hdr] = s.allowHdr
             p[K.secureDns] = s.secureDns
             p[K.turbo] = s.turbo
+            p[K.subs] = s.embedSubs
+            p[K.sponsor] = s.sponsorBlock
+            p[K.chapters] = s.embedChapters
             p[K.share] = s.shareAction.name
             p[K.clip] = s.clipboardSuggest
             p[K.autoApp] = s.autoUpdateApp

@@ -122,7 +122,7 @@ object Downloads {
                         url = item.url, kind = Media.Kind.valueOf(item.kind), maxHeight = item.maxHeight,
                         formatId = item.formatId, formatHasAudio = item.formatHasAudio,
                         isTikTok = item.isTikTok,
-                        options = Engine.Options(s.preferH264, s.audioFormat, s.audioQuality, s.embedMetadata, s.turbo),
+                        options = Engine.Options(s.preferH264, s.audioFormat, s.audioQuality, s.embedMetadata, s.turbo, s.embedSubs, s.sponsorBlock, s.embedChapters),
                         secureDns = s.secureDns,
                         extras = item.extras,
                         infoFile = item.infoFile,

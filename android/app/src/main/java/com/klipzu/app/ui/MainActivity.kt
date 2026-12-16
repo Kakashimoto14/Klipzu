@@ -79,11 +79,13 @@ enum class Tab(val key: String, val label: String, val icon: ImageVector, val se
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TAB = "tab"
+        const val ACTION_PASTE = "com.klipzu.app.PASTE"
         private var checkedThisRun = false
     }
 
     private val vm: HomeViewModel by viewModels()
     private val tab = mutableStateOf(Tab.HOME)
+    private var pasteOnFocus = false
     private lateinit var settings: Settings
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,6 +122,13 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // Android only lets an app read the clipboard while it has focus.
+        if (hasFocus && pasteOnFocus) {
+            pasteOnFocus = false
+            val cm = getSystemService(ClipboardManager::class.java)
+            val text = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
+            if (!text.isNullOrBlank()) { vm.setInput(text); vm.analyze(text) }
+            return
+        }
         if (hasFocus) {
             val cm = getSystemService(ClipboardManager::class.java)
             val text = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
@@ -139,6 +148,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Intent.ACTION_VIEW -> intent.dataString?.let { tab.value = Tab.HOME; vm.onShared(it) }
+            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.takeIf { it.isNotBlank() }?.let {
+                tab.value = Tab.HOME; vm.onShared(it)
+            }
+            // App shortcut: the clipboard can only be read once the window has focus.
+            ACTION_PASTE -> { tab.value = Tab.HOME; pasteOnFocus = true }
         }
         // Don't replay the share after rotation or process restore.
         intent.action = Intent.ACTION_MAIN

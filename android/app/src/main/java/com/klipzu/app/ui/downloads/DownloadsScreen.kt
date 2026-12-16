@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Image
@@ -75,7 +76,10 @@ fun DownloadsScreen() {
     var filter by remember { mutableStateOf<String?>(null) }
     val kinds = listOf(null to "All", "VIDEO" to "Videos", "AUDIO" to "Audio", "PHOTOS" to "Photos")
         .filter { (k, _) -> k == null || all.any { it.kind == k } }
-    val items = if (filter == null) all else all.filter { it.kind == filter }
+    var query by remember { mutableStateOf("") }
+    val items = (if (filter == null) all else all.filter { it.kind == filter }).let { list ->
+        if (query.isBlank()) list else list.filter { it.title.contains(query.trim(), true) || it.site.contains(query.trim(), true) }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -97,7 +101,20 @@ fun DownloadsScreen() {
                 }
             }
         }
-        if (items.isEmpty()) {
+        if (all.size > 6) {
+            androidx.compose.material3.OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                placeholder = { Text("Search downloads") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } },
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+        if (items.isEmpty() && all.isNotEmpty()) {
+            Text("Nothing matches.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(24.dp))
+        } else if (items.isEmpty()) {
             Empty()
         } else {
             LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
