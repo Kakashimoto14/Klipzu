@@ -43,6 +43,8 @@ data class DownloadItem(
     val photoItems: List<com.klipzu.app.engine.Photo> = emptyList(),
     /** yt-dlp's saved answer from the lookup, so the download needn't look the link up again. */
     val infoFile: String? = null,
+    /** "" = as is; "VIDEO" = photos made into a video with sound; "LIVE" = saved as a live (motion) photo. */
+    val saveAs: String = "",
     val status: Status = Status.QUEUED,
     val progress: Float = 0f,
     val etaSec: Long = -1,

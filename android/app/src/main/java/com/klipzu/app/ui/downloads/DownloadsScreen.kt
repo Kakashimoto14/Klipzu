@@ -21,6 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MotionPhotosOn
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -63,8 +70,12 @@ import com.klipzu.app.ui.Format
 
 @Composable
 fun DownloadsScreen() {
-    val items by History.items.collectAsState()
+    val all by History.items.collectAsState()
     val context = LocalContext.current
+    var filter by remember { mutableStateOf<String?>(null) }
+    val kinds = listOf(null to "All", "VIDEO" to "Videos", "AUDIO" to "Audio", "PHOTOS" to "Photos")
+        .filter { (k, _) -> k == null || all.any { it.kind == k } }
+    val items = if (filter == null) all else all.filter { it.kind == filter }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -72,6 +83,17 @@ fun DownloadsScreen() {
             if (items.any { !it.isActive }) {
                 TextButton(onClick = { History.clearFinished() }) {
                     Icon(Icons.Rounded.DeleteSweep, null, Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text("Clear list")
+                }
+            }
+        }
+        if (kinds.size > 2) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                kinds.forEach { (k, label) ->
+                    val n = if (k == null) all.size else all.count { it.kind == k }
+                    FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text("$label $n") })
                 }
             }
         }
@@ -107,7 +129,21 @@ private fun DownloadRow(item: DownloadItem, context: Context) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-                    AsyncImage(item.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    val kindIcon = when {
+                        item.saveAs == "LIVE" -> Icons.Rounded.MotionPhotosOn
+                        item.kind == "AUDIO" -> Icons.Rounded.MusicNote
+                        item.kind == "PHOTOS" && item.saveAs != "VIDEO" -> Icons.Rounded.Image
+                        else -> Icons.Rounded.Movie
+                    }
+                    Icon(kindIcon, null, Modifier.align(Alignment.Center).size(26.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // The site's cover, or a frame of the saved file when the site has none.
+                    AsyncImage(item.thumbnail ?: item.files.firstOrNull()?.takeIf { it.mime.startsWith("image") || it.mime.startsWith("video") }?.uri,
+                        null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    if (item.status == Status.DONE) {
+                        Surface(Modifier.align(Alignment.BottomEnd).padding(4.dp).size(20.dp), shape = androidx.compose.foundation.shape.CircleShape, color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f)) {
+                            Icon(kindIcon, null, Modifier.padding(3.dp), tint = androidx.compose.ui.graphics.Color.White)
+                        }
+                    }
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

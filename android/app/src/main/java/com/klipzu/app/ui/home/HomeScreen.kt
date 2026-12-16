@@ -38,6 +38,9 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MotionPhotosOn
+import com.klipzu.app.download.Downloads
+import com.klipzu.app.media.Slideshow
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -102,12 +105,16 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Save it clean.", style = MaterialTheme.typography.displaySmall)
-            Text(
-                "Videos without watermark, sound as MP3, and photo slideshows from TikTok, YouTube, Instagram and 1,800+ sites.",
-                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        val idle = s.media == null && !s.loading && s.error == null
+        // The welcome line steps aside once there's a result, so it sits right under the link box.
+        AnimatedVisibility(idle) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Save it clean.", style = MaterialTheme.typography.displaySmall)
+                Text(
+                    "No watermark, original quality. Videos, music, photos and live photos from 1,800+ sites.",
+                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         AnimatedVisibility(s.clipboardLink != null, enter = fadeIn() + slideInVertically(), exit = fadeOut()) {
@@ -144,7 +151,13 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                     colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface),
                 )
                 Button(
-                    onClick = { focus.clearFocus(); vm.analyze() },
+                    onClick = {
+                        focus.clearFocus()
+                        if (s.input.isBlank()) {
+                            val text = clipboard.getText()?.text
+                            if (!text.isNullOrBlank()) { vm.setInput(text); if (Format.findLinks(text).size <= 1) vm.analyze(text) }
+                        } else vm.analyze()
+                    },
                     enabled = !s.loading,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = MaterialTheme.shapes.medium,
@@ -152,6 +165,8 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                     if (s.loading) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = MaterialTheme.colorScheme.onPrimary)
                         Spacer(Modifier.width(10.dp)); Text("Looking it up…")
+                    } else if (s.input.isBlank()) {
+                        Icon(Icons.Rounded.ContentPaste, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Paste link")
                     } else {
                         Text("Get download"); Spacer(Modifier.width(8.dp)); Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(20.dp))
                     }
@@ -165,6 +180,9 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                 }
             }
         }
+
+        if (s.batch.size > 1) BatchCard(s.batch.size, onAll = vm::downloadAll)
+        if (s.batchLeft > 0) LoadingCard("Getting ${s.batchLeft} more link(s) ready. You can keep using the app.")
 
         s.error?.let { ErrorCard(it, s.errorDetail, s.canTryBrowser, onRetry = { vm.analyze() }, onBrowser = { vm.openInBrowser() }) }
         if (s.loading) LoadingCard(s.loadingNote)
@@ -315,6 +333,9 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DownloadButton("Download video") { vm.download(Media.Kind.VIDEO); onDownloadStarted() }
+                    TextButton(onClick = { vm.download(Media.Kind.VIDEO, saveAs = Downloads.SaveAs.LIVE); onDownloadStarted() }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.MotionPhotosOn, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Save as live photo (first 3 seconds)")
+                    }
                 }
                 Media.Kind.AUDIO -> {
                     Text("Best audio in the post, saved in the format you picked in Settings (MP3 by default).",
@@ -322,6 +343,21 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                     DownloadButton("Download audio") { vm.download(Media.Kind.AUDIO); onDownloadStarted() }
                 }
                 Media.Kind.PHOTOS -> {
+                    val options = listOf(
+                        Downloads.SaveAs.AS_IS to "Photos",
+                        Downloads.SaveAs.LIVE to "Live photo",
+                        Downloads.SaveAs.VIDEO to "Video",
+                    )
+                    Text("Save as", style = MaterialTheme.typography.labelLarge)
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        options.forEachIndexed { i, (key, label) ->
+                            SegmentedButton(
+                                selected = s.saveAs == key,
+                                onClick = { vm.setSaveAs(key) },
+                                shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                            ) { Text(label, maxLines = 1) }
+                        }
+                    }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         media.photos.forEachIndexed { i, p ->
                             Box(
@@ -338,12 +374,19 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                         }
                     }
                     Text(
-                        if (media.livePhotos > 0) "Live photos save as the photo plus its moving clip (MP4). Tap one to save just that one."
-                        else "Tap a photo to save just that one.",
+                        when (s.saveAs) {
+                            Downloads.SaveAs.LIVE -> "One live photo that plays the ${if (media.photos.size > 1) "photos in turn" else "photo"} with the post's sound, like TikTok's \"Save Live Photo\". Your Gallery plays it; set it as a live wallpaper."
+                            Downloads.SaveAs.VIDEO -> "One MP4: each photo for ${Slideshow.SECONDS_PER_PHOTO.toString().removeSuffix(".0")} seconds with a soft fade, and the post's sound."
+                            else -> "Full size, no watermark. Tap a photo to save just that one."
+                        },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    val noun = if (media.livePhotos > 0) "live photo" else "photo"
-                    DownloadButton(if (media.photos.size > 1) "Save all ${media.photos.size} ${noun}s" else "Save $noun") {
+                    val label = when (s.saveAs) {
+                        Downloads.SaveAs.LIVE -> "Save live photo"
+                        Downloads.SaveAs.VIDEO -> "Save as video"
+                        else -> if (media.photos.size > 1) "Save all ${media.photos.size} photos" else "Save photo"
+                    }
+                    DownloadButton(label) {
                         vm.download(Media.Kind.PHOTOS); onDownloadStarted()
                     }
                 }
@@ -356,6 +399,20 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
 private fun DownloadButton(label: String, onClick: () -> Unit) {
     Button(onClick = onClick, modifier = Modifier.fillMaxWidth().height(54.dp), shape = MaterialTheme.shapes.medium) {
         Icon(Icons.Rounded.Download, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(label)
+    }
+}
+
+@Composable
+private fun BatchCard(count: Int, onAll: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), shape = MaterialTheme.shapes.large) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Rounded.Link, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Column(Modifier.weight(1f)) {
+                Text("$count links", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text("Download them all in the best quality.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            Button(onClick = onAll) { Text("Download all") }
+        }
     }
 }
 

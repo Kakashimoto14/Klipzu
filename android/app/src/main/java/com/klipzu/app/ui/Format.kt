@@ -28,6 +28,13 @@ object Format {
         else -> "${sec / 3600}h ${(sec % 3600) / 60}m left"
     }
 
+    /** Every link in a block of text (several pasted at once), without repeats. */
+    fun findLinks(text: String?): List<String> {
+        if (text.isNullOrBlank()) return emptyList()
+        return Regex("https?://[^\\s<>\"'`]+", RegexOption.IGNORE_CASE).findAll(text)
+            .map { it.value.trimEnd('.', ',', '!', '?', ')', ']', '}') }.distinct().toList()
+    }
+
     /** First link in shared text like "Check this out! https://vt.tiktok.com/abc/ #fyp". */
     fun findLink(text: String?): String? {
         if (text.isNullOrBlank()) return null
