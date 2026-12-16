@@ -1,41 +1,29 @@
-"""Temporary: prints the raw TikTok data for a post (to see how live photos are stored)."""
-import json, sys
+"""Temporary: looks for where TikTok's public web pages keep live photo clips."""
+import re
 import yt_dlp
-from yt_dlp.extractor.tiktok import TikTokIE
 
-url = sys.argv[1]
-ydl = yt_dlp.YoutubeDL({'quiet': False, 'verbose': True})
-ie = ydl.get_info_extractor('TikTok')
-final = ydl.urlopen(yt_dlp.networking.Request(url, headers={'User-Agent': 'Mozilla/5.0'})).url
-print('FINAL', final)
-m = TikTokIE._match_valid_url(final.replace('/photo/', '/video/'))
-vid, user = m.group('id', 'user_id')
-data, status = ie._extract_web_data_and_status(ie._create_url(user, vid), vid)
-print('STATUS', status)
+vid, user = '7676420047191018760', 'lianjane_09'
+ydl = yt_dlp.YoutubeDL({'quiet': True})
+UA_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+UA_MOB = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
 
 
-def shorten(o, d=0):
-    if isinstance(o, dict):
-        return {k: shorten(v, d + 1) for k, v in o.items()}
-    if isinstance(o, list):
-        return [shorten(v, d + 1) for v in o[:3]] + (['...%d more' % (len(o) - 3)] if len(o) > 3 else [])
-    if isinstance(o, str) and len(o) > 220:
-        return o[:220] + '...'
-    return o
+def get(url, ua):
+    try:
+        r = ydl.urlopen(yt_dlp.networking.Request(url, headers={'User-Agent': ua, 'Referer': 'https://www.tiktok.com/'}))
+        return r.status, r.read().decode('utf-8', 'replace')
+    except Exception as e:
+        return 'ERR', str(e)[:300]
 
-print('TOPKEYS', sorted((data or {}).keys()))
-print('IMAGEPOST', json.dumps(shorten((data or {}).get('imagePost')), indent=1))
-print('VIDEO', json.dumps(shorten((data or {}).get('video')), indent=1))
-for k in (data or {}):
-    if 'live' in k.lower() or 'photo' in k.lower() or 'image' in k.lower():
-        print('KEY', k, json.dumps(shorten(data[k]))[:3000])
-try:
-    app = ie._extract_aweme_app(vid)
-    print('APP formats', [f.get('format_id') for f in app.get('formats', [])])
-except Exception as e:
-    print('APP failed', e)
-try:
-    info = ydl.extract_info(final, download=False)
-    print('YTDLP formats', [(f.get('format_id'), f.get('vcodec'), f.get('acodec'), f.get('height')) for f in info.get('formats', [])])
-except Exception as e:
-    print('YTDLP failed', e)
+
+for name, url, ua in [
+    ('web page', f'https://www.tiktok.com/@{user}/photo/{vid}', UA_WEB),
+    ('mobile page', f'https://www.tiktok.com/@{user}/photo/{vid}', UA_MOB),
+    ('embed', f'https://www.tiktok.com/embed/v2/{vid}', UA_WEB),
+    ('oembed', f'https://www.tiktok.com/oembed?url=https://www.tiktok.com/@{user}/photo/{vid}', UA_WEB),
+]:
+    st, body = get(url, ua)
+    print(f'== {name}: status {st}, {len(body)} chars')
+    for pat in (r'live[_ ]?photo', r'video_mp4', r'video/tos', r'\.mp4', r'motion', r'"clip'):
+        for m in list(re.finditer(pat, body, re.I))[:3]:
+            print(f'  [{pat}] ...{body[max(0, m.start() - 200):m.start() + 300]!r}')
