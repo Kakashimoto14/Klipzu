@@ -13,6 +13,7 @@ class KlipzuApp : Application() {
         super.onCreate()
         Notifications.createChannels(this)
         History.load(this)
+        com.klipzu.app.data.SiteCookies.init(this)
         Engine.start(this)
         WorkManager.initialize(this, Configuration.Builder().build())
         UpdateWorker.schedule(this)

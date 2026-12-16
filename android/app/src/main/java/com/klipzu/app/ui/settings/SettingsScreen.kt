@@ -77,6 +77,9 @@ fun SettingsScreen(settings: Settings) {
 
         Toggle("Get around blocked sites", "If your internet provider blocks a site, Klipzu looks it up through secure DNS (Cloudflare, Google) instead.", s.secureDns) { v -> set { it.copy(secureDns = v) } }
 
+        Section("Signed-in sites")
+        SignedInSites()
+
         Section("Sharing")
         Choice("When you share a link to Klipzu", listOf(ShareAction.ASK to "Show me the options", ShareAction.VIDEO to "Download the video right away", ShareAction.AUDIO to "Download the audio right away"), s.shareAction) { v -> set { it.copy(shareAction = v) } }
         Toggle("Suggest copied links", "When you open Klipzu with a link in your clipboard, offer to use it.", s.clipboardSuggest) { v -> set { it.copy(clipboardSuggest = v) } }
@@ -157,6 +160,61 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
             CompactToggle("Keep the download engine updated", s.autoUpdateEngine) { v -> scope.launch { settings.update { it.copy(autoUpdateEngine = v) } } }
             CompactToggle("Use engine nightly builds (newest site fixes)", s.nightlyEngine) { v -> scope.launch { settings.update { it.copy(nightlyEngine = v) } } }
         }
+    }
+}
+
+/** Sign in to sites inside Klipzu so links use your own account (Bilibili HD, members-only posts). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SignedInSites() {
+    val context = LocalContext.current
+    val sites by com.klipzu.app.data.SiteCookies.sites.collectAsState()
+    var other by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Sign in to get what your own account can watch, like Bilibili's 1080p and higher, or members-only and age-restricted posts. Your sign-in stays on this phone. Paid films and shows with copy protection still can't be saved.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        sites.forEach { site ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(site, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text("Signed in", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                TextButton(onClick = { com.klipzu.app.data.SiteCookies.remove(site); Engine.forgetAll() }) { Text("Sign out") }
+            }
+        }
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
+            com.klipzu.app.data.SiteCookies.suggestions.map { it.first }.filter { it !in sites }.forEach { site ->
+                androidx.compose.material3.AssistChip(
+                    onClick = { com.klipzu.app.ui.browser.BrowserActivity.signIn(context, site) },
+                    label = { Text(site) },
+                )
+            }
+            androidx.compose.material3.AssistChip(onClick = { other = true }, label = { Text("Other site…") })
+        }
+    }
+    if (other) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { other = false },
+            title = { Text("Sign in to a site") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    placeholder = { Text("example.com") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val url = if (text.startsWith("http")) text.trim() else "https://${text.trim()}"
+                    Engine.siteKey(url)?.let { com.klipzu.app.ui.browser.BrowserActivity.signIn(context, it) }
+                    other = false
+                }) { Text("Open") }
+            },
+            dismissButton = { TextButton(onClick = { other = false }) { Text("Cancel") } },
+        )
     }
 }
 
