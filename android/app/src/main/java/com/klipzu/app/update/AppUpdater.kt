@@ -22,6 +22,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -130,11 +132,15 @@ object AppUpdater {
             val dir = File(context.cacheDir, "update").apply { mkdirs() }
             val apk = File(dir, "klipzu-${info.version}.apk")
             // Keep a partial file of this version to resume; drop anything else.
-            dir.listFiles()?.filter { it != apk }?.forEach { it.delete() }
-            val total = fetch(info, apk) { pct ->
+            dir.listFiles()?.filter { !it.name.startsWith(apk.name) }?.forEach { it.delete() }
+            val progress: (Int) -> Unit = { pct ->
                 _state.value = State.Downloading(info, pct)
                 if (background) Notifications.update(context, "Updating Klipzu", "Downloading ${info.version}…", progress = pct)
             }
+            // Several connections at once (much faster on most networks); one connection if the server says no.
+            val total = (if (info.size > 4L shl 20) runCatching { fetchParallel(info, apk, progress) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull() else null) ?: fetch(info, apk, progress)
             if (total > 0 && apk.length() != total) {
                 apk.delete()
                 error("The download was cut off. Try again.")
@@ -161,6 +167,71 @@ object AppUpdater {
         is java.net.UnknownHostException -> "Update failed: you're offline. Connect and try again."
         is java.io.IOException -> "Update failed: the connection kept dropping. Try again on Wi-Fi."
         else -> "Update failed. ${t.message.orEmpty()}".trim()
+    }
+
+    private const val PARTS = 8
+
+    /**
+     * Downloads [info]'s APK in [PARTS] pieces at once, each resuming on its own after a dropped
+     * connection, then joins them into [dest]. Throws if the server doesn't take byte ranges.
+     */
+    private suspend fun fetchParallel(info: UpdateInfo, dest: File, onPct: (Int) -> Unit): Long = kotlinx.coroutines.coroutineScope {
+        val total = info.size
+        if (dest.length() == total) return@coroutineScope total
+        dest.delete()
+        val chunk = (total + PARTS - 1) / PARTS
+        val parts = (0 until PARTS).map { i ->
+            val start = i * chunk
+            Triple(File(dest.path + ".part$i"), start, minOf(total, start + chunk) - 1)
+        }
+        val done = java.util.concurrent.atomic.AtomicLong(parts.sumOf { it.first.length() })
+        var lastPct = -1
+        val report = { synchronized(this@AppUpdater) {
+            val pct = (done.get() * 100 / total).toInt()
+            if (pct != lastPct) { lastPct = pct; onPct(pct) }
+        } }
+        parts.map { (file, start, end) ->
+            async(Dispatchers.IO) { fetchRange(info.apkUrl, file, start, end, done, report) }
+        }.awaitAll()
+        dest.outputStream().use { out -> parts.forEach { (f, _, _) -> f.inputStream().use { it.copyTo(out, 1 shl 16) } } }
+        parts.forEach { it.first.delete() }
+        total
+    }
+
+    private suspend fun fetchRange(url: String, file: File, start: Long, end: Long, done: java.util.concurrent.atomic.AtomicLong, report: () -> Unit) {
+        val size = end - start + 1
+        var lastError: Throwable? = null
+        for (attempt in 0 until 8) {
+            if (file.length() == size) return
+            if (file.length() > size) { done.addAndGet(-file.length()); file.delete() }
+            if (attempt > 0) kotlinx.coroutines.delay(1000L * attempt)
+            try {
+                val have = file.length()
+                val req = Request.Builder().url(url).header("User-Agent", "Klipzu-Android")
+                    .header("Range", "bytes=${start + have}-$end").build()
+                http.newCall(req).execute().use { r ->
+                    if (r.code != 206) throw IllegalStateException("No byte ranges (HTTP ${r.code}).")
+                    val body = r.body ?: throw java.io.IOException("Empty response")
+                    body.byteStream().use { input ->
+                        java.io.FileOutputStream(file, true).use { out ->
+                            val buf = ByteArray(1 shl 16)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                done.addAndGet(n.toLong())
+                                report()
+                            }
+                        }
+                    }
+                }
+            } catch (e: IllegalStateException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                lastError = e
+            }
+        }
+        if (file.length() != size) throw lastError ?: java.io.IOException("The connection kept dropping.")
     }
 
     /**
