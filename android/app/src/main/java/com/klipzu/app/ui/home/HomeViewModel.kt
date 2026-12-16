@@ -78,7 +78,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val link = Format.findLink(text) ?: return
         if (link == dismissedClip || link == _state.value.media?.url || link == _state.value.input) return
         viewModelScope.launch {
-            if (settings.current().clipboardSuggest) _state.update { it.copy(clipboardLink = link) }
+            val s = settings.current()
+            if (s.clipboardSuggest) {
+                _state.update { it.copy(clipboardLink = link) }
+                // Look it up already, so tapping the suggestion shows the result at once.
+                Engine.prefetch(link, s.allowHdr, s.preferH264, s.secureDns)
+            }
         }
     }
 
@@ -101,7 +106,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val action = settings.current().shareAction
             analyze(link) { media ->
                 when (action) {
-                    ShareAction.VIDEO -> if (media.hasVideo) download(Media.Kind.VIDEO) else if (media.photos.isNotEmpty()) download(Media.Kind.PHOTOS)
+                    ShareAction.VIDEO -> if (media.photos.isNotEmpty()) download(Media.Kind.PHOTOS) else if (media.hasVideo) download(Media.Kind.VIDEO)
                     ShareAction.AUDIO -> if (media.hasAudio) download(Media.Kind.AUDIO)
                     ShareAction.ASK -> Unit
                 }
@@ -114,6 +119,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (raw.isBlank()) { _state.update { it.copy(error = "Paste a link first.") }; return }
         if (link == null) { _state.update { it.copy(error = "That doesn't look like a link.") }; return }
         if (link == dismissedClip || link == _state.value.clipboardLink) dismissClipboard()
+        // Trying again after an error, or looking up the same link again: really ask the site.
+        if (_state.value.error != null || _state.value.media?.url == link) Engine.forget(link)
         job?.cancel()
         _state.update { it.copy(input = link, loading = true, error = null, media = null, loadingNote = null, errorDetail = null, canTryBrowser = false) }
         job = viewModelScope.launch {

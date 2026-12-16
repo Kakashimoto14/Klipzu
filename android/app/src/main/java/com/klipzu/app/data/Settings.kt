@@ -30,7 +30,7 @@ data class AppSettings(
     val allowHdr: Boolean = false,
     /** Look names up over HTTPS when the normal lookup fails or is blocked. */
     val secureDns: Boolean = true,
-    val turbo: Boolean = false,
+    val turbo: Boolean = true,
     val shareAction: ShareAction = ShareAction.ASK,
     val clipboardSuggest: Boolean = true,
     val autoUpdateApp: Boolean = true,
@@ -51,7 +51,8 @@ class Settings(private val context: Context) {
         val embed = booleanPreferencesKey("embed")
         val hdr = booleanPreferencesKey("hdr")
         val secureDns = booleanPreferencesKey("secure_dns")
-        val turbo = booleanPreferencesKey("turbo")
+        // v1.0.5 turned turbo on for everyone (a new key, so the old stored "off" doesn't stick).
+        val turbo = booleanPreferencesKey("turbo_v2")
         val share = stringPreferencesKey("share_action")
         val clip = booleanPreferencesKey("clipboard")
         val autoApp = booleanPreferencesKey("auto_app")
@@ -75,7 +76,7 @@ class Settings(private val context: Context) {
         embedMetadata = this[K.embed] ?: true,
         allowHdr = this[K.hdr] ?: false,
         secureDns = this[K.secureDns] ?: true,
-        turbo = this[K.turbo] ?: false,
+        turbo = this[K.turbo] ?: true,
         shareAction = this[K.share]?.let { runCatching { ShareAction.valueOf(it) }.getOrNull() } ?: ShareAction.ASK,
         clipboardSuggest = this[K.clip] ?: true,
         autoUpdateApp = this[K.autoApp] ?: true,

@@ -73,7 +73,7 @@ fun SettingsScreen(settings: Settings) {
             Choice("Audio quality", listOf("0" to "Best (VBR ~245 kbps)", "320K" to "320 kbps", "192K" to "192 kbps", "128K" to "128 kbps"), s.audioQuality) { v -> set { it.copy(audioQuality = v) } }
         }
         Toggle("Add title and cover art", "Writes the title, artist and thumbnail into the file.", s.embedMetadata) { v -> set { it.copy(embedMetadata = v) } }
-        Toggle("Turbo downloads", "Uses several connections at once (aria2). Faster on most sites.", s.turbo) { v -> set { it.copy(turbo = v) } }
+        Toggle("Turbo downloads", "Up to 16 connections per file at once. Much faster on most sites; turn off if a site acts up.", s.turbo) { v -> set { it.copy(turbo = v) } }
 
         Toggle("Get around blocked sites", "If your internet provider blocks a site, Klipzu looks it up through secure DNS (Cloudflare, Google) instead.", s.secureDns) { v -> set { it.copy(secureDns = v) } }
 

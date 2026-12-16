@@ -17,6 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
@@ -29,7 +32,7 @@ import java.util.concurrent.TimeUnit
 /** The download queue. Runs inside [DownloadService] so it survives leaving the app. */
 object Downloads {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val slots = Semaphore(2)
+    private val slots = Semaphore(3)
     private val jobs = ConcurrentHashMap<String, Job>()
     private val http by lazy {
         OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
@@ -37,20 +40,27 @@ object Downloads {
 
     fun enqueue(context: Context, media: Media, kind: Media.Kind, quality: com.klipzu.app.engine.Quality?, photoIndex: Int? = null): String {
         val id = UUID.randomUUID().toString()
-        val photos = when {
+        val photoItems = when {
             kind != Media.Kind.PHOTOS -> emptyList()
-            photoIndex != null -> listOfNotNull(media.photos.getOrNull(photoIndex)?.url)
-            else -> media.photos.map { it.url }
+            photoIndex != null -> listOfNotNull(media.photos.getOrNull(photoIndex))
+            else -> media.photos
         }
+        val photos = photoItems.map { it.url }
+        val live = photoItems.count { it.isLive }
         History.add(DownloadItem(
             id = id, url = media.url, title = media.title, thumbnail = media.thumbnail, site = media.site,
             kind = kind.name, maxHeight = quality?.height,
             formatId = quality?.formatId, formatHasAudio = quality?.hasAudio ?: false, qualityLabel = when (kind) {
                 Media.Kind.VIDEO -> quality?.label ?: "Best"
                 Media.Kind.AUDIO -> "Audio"
-                Media.Kind.PHOTOS -> if (photos.size == 1) "Photo ${(photoIndex ?: 0) + 1}" else "${photos.size} photos"
+                Media.Kind.PHOTOS -> when {
+                    photos.size == 1 -> (if (live > 0) "Live photo " else "Photo ") + "${(photoIndex ?: 0) + 1}"
+                    live > 0 -> "${photos.size} live photos"
+                    else -> "${photos.size} photos"
+                }
             },
-            isTikTok = media.isTikTok, photoUrls = photos, extras = media.extras,
+            isTikTok = media.isTikTok, photoUrls = photos, photoItems = photoItems, extras = media.extras,
+            infoFile = media.infoFile,
         ))
         start(context)
         return id
@@ -102,6 +112,7 @@ object Downloads {
                         options = Engine.Options(s.preferH264, s.audioFormat, s.audioQuality, s.embedMetadata, s.turbo),
                         secureDns = s.secureDns,
                         extras = item.extras,
+                        infoFile = item.infoFile,
                         outDir = work, processId = id,
                     ) { progress, eta ->
                         History.update(id) {
@@ -129,25 +140,56 @@ object Downloads {
         }
     }
 
-    private fun downloadPhotos(context: Context, item: DownloadItem, work: File): List<com.klipzu.app.data.SavedFile> {
-        val out = mutableListOf<com.klipzu.app.data.SavedFile>()
-        item.photoUrls.forEachIndexed { i, url ->
-            History.update(item.id) { it.copy(stage = "Saving photo ${i + 1} of ${item.photoUrls.size}", progress = i * 100f / item.photoUrls.size) }
-            val req = Request.Builder().url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
-                .header("Referer", "https://www.tiktok.com/")
-                .build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("The site refused photo ${i + 1} (HTTP ${resp.code}).")
-                val type = resp.header("Content-Type").orEmpty()
-                val ext = when {
-                    "png" in type -> "png"; "webp" in type -> "webp"; "heic" in type -> "heic"; else -> "jpg"
+    private val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+
+    /** Saves every photo at once (and each live photo's clip next to it). */
+    private suspend fun downloadPhotos(context: Context, item: DownloadItem, work: File): List<com.klipzu.app.data.SavedFile> = coroutineScope {
+        val photos = item.photoItems.ifEmpty { item.photoUrls.map { com.klipzu.app.engine.Photo(it, null, null) } }
+        val total = photos.size + photos.count { it.isLive }
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        val live = photos.any { it.isLive }
+        fun tick() {
+            val n = done.incrementAndGet()
+            History.update(item.id) { it.copy(stage = "Saved $n of $total", progress = n * 100f / total) }
+        }
+        History.update(item.id) { it.copy(stage = if (live) "Saving live photos" else "Saving photos", progress = 0f) }
+        val saves = photos.mapIndexed { i, p ->
+            async(Dispatchers.IO) {
+                val suffix = if (photos.size > 1) " (${i + 1})" else ""
+                val out = mutableListOf<com.klipzu.app.data.SavedFile>()
+                val photo = fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error("The site refused photo ${i + 1}.")
+                out += MediaSaver.save(context, photo, MediaFile.niceName(item.title, photo, suffix = suffix))
+                tick()
+                p.motionUrl?.let { m ->
+                    // The moving part of a live photo, saved as a short video next to the photo.
+                    runCatching { fetch(m, p.motionHeaders, File(work, "live-${i + 1}"), video = true) }.getOrNull()?.let { clip ->
+                        out += MediaSaver.save(context, clip, MediaFile.niceName(item.title, clip, suffix = "$suffix live"))
+                    }
+                    tick()
                 }
-                val f = File(work, "photo-${i + 1}.$ext")
-                f.outputStream().use { o -> resp.body!!.byteStream().copyTo(o) }
-                out += MediaSaver.save(context, f, MediaFile.niceName(item.title, f, suffix = " (${i + 1})"))
+                out
             }
         }
-        return out
+        saves.awaitAll().flatten()
+    }
+
+    /** Downloads [url] to [base] plus the right extension. Null if the site said no. */
+    private fun fetch(url: String, headers: Map<String, String>, base: File, video: Boolean = false): File? {
+        val req = Request.Builder().url(url).apply {
+            header("User-Agent", headers["User-Agent"] ?: UA)
+            header("Referer", headers["Referer"] ?: "https://www.tiktok.com/")
+            headers["Cookie"]?.let { header("Cookie", it) }
+        }.build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val type = resp.header("Content-Type").orEmpty()
+            val ext = when {
+                video || type.startsWith("video") -> if ("quicktime" in type) "mov" else "mp4"
+                "png" in type -> "png"; "webp" in type -> "webp"; "heic" in type -> "heic"; else -> "jpg"
+            }
+            val f = File(base.parentFile, "${base.name}.$ext")
+            f.outputStream().use { o -> resp.body!!.byteStream().copyTo(o, 256 * 1024) }
+            return f
+        }
     }
 }
