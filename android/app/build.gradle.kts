@@ -10,7 +10,7 @@ plugins {
 
 // One place to bump for a release: CI publishes a GitHub release for every
 // new versionName that lands on main, and the app updates itself from it.
-val appVersionName = "1.0.7"
+val appVersionName = "1.0.8"
 val appVersionCode = appVersionName.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
 
 // Release signing comes from CI (see .github/workflows/android.yml).

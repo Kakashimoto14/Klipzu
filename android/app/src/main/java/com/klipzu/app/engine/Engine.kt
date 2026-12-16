@@ -364,7 +364,7 @@ object Engine {
             if (options.turbo && dns != Dns.ALWAYS) {
                 // 16 connections per file; streams (HLS/DASH) keep yt-dlp's 16 parallel fragments.
                 addOption("--downloader", "http,https:libaria2c.so")
-                addOption("--external-downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --optimize-concurrent-downloads=true --max-tries=5 --retry-wait=1")
+                addOption("--external-downloader-args", "aria2c:-x 16 -s 16 -j 16 -k 1M --file-allocation=none --optimize-concurrent-downloads=true --max-tries=5 --retry-wait=1")
             }
             when (kind) {
                 Media.Kind.VIDEO -> {
