@@ -174,6 +174,7 @@ object Downloads {
     private suspend fun makeFromPhotos(context: Context, item: DownloadItem, work: File): List<com.klipzu.app.data.SavedFile> = coroutineScope {
         val photos = item.photoItems.ifEmpty { item.photoUrls.map { com.klipzu.app.engine.Photo(it, null, null) } }
         val live = item.saveAs == SaveAs.LIVE
+        if (live && photos.any { it.isLive }) return@coroutineScope realLivePhotos(context, item, photos, work)
         History.update(item.id) { it.copy(stage = "Getting the photos", progress = 5f) }
         val s = Settings(context).current()
         val sound = async(Dispatchers.IO) {
@@ -197,6 +198,22 @@ object Downloads {
         } else {
             listOf(MediaSaver.save(context, video, MediaFile.niceName(item.title, video)))
         }
+    }
+
+    /** The site gave each photo's own moving clip: save each as a live photo with its real motion. */
+    private suspend fun realLivePhotos(
+        context: Context, item: DownloadItem, photos: List<com.klipzu.app.engine.Photo>, work: File,
+    ): List<com.klipzu.app.data.SavedFile> = coroutineScope {
+        History.update(item.id) { it.copy(stage = "Saving live photos", progress = 5f) }
+        photos.mapIndexed { i, p ->
+            async(Dispatchers.IO) {
+                val suffix = if (photos.size > 1) " (${i + 1}) live" else " live"
+                val still = fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error("The site refused photo ${i + 1}.")
+                val clip = p.motionUrl?.let { fetch(it, p.motionHeaders, File(work, "clip-${i + 1}"), video = true) }
+                val out = if (clip != null) File(work, "live-${i + 1}.jpg").also { MotionPhoto.write(still, clip, it) } else still
+                MediaSaver.save(context, out, MediaFile.niceName(item.title, out, suffix = suffix))
+            }
+        }.awaitAll()
     }
 
     private val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"

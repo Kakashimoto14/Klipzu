@@ -184,7 +184,7 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
         if (s.batch.size > 1) BatchCard(s.batch.size, onAll = vm::downloadAll)
         if (s.batchLeft > 0) LoadingCard("Getting ${s.batchLeft} more link(s) ready. You can keep using the app.")
 
-        s.error?.let { ErrorCard(it, s.errorDetail, s.canTryBrowser, onRetry = { vm.analyze() }, onBrowser = { vm.openInBrowser() }) }
+        s.error?.let { ErrorCard(it, s.errorDetail, s.canTryBrowser, onRetry = { vm.analyze() }, onBrowser = { vm.openInBrowser() }, signInSite = s.signInSite) }
         if (s.loading) LoadingCard(s.loadingNote)
         s.media?.let { media ->
             MediaCard(media, s, vm, onDownloadStarted)
@@ -213,7 +213,8 @@ private fun ClipboardCard(link: String, onUse: () -> Unit, onDismiss: () -> Unit
 }
 
 @Composable
-private fun ErrorCard(message: String, detail: String?, canTryBrowser: Boolean, onRetry: () -> Unit, onBrowser: () -> Unit) {
+private fun ErrorCard(message: String, detail: String?, canTryBrowser: Boolean, onRetry: () -> Unit, onBrowser: () -> Unit, signInSite: String? = null) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var showDetail by remember(message, detail) { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
         Column(Modifier.padding(16.dp)) {
@@ -229,7 +230,14 @@ private fun ErrorCard(message: String, detail: String?, canTryBrowser: Boolean, 
                     color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
                 )
             }
+            signInSite?.let { site ->
+                Text(
+                    "This may need your $site account. Sign in once and Klipzu uses it for $site links.",
+                    Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                signInSite?.let { site -> TextButton(onClick = { com.klipzu.app.ui.browser.BrowserActivity.signIn(context, site) }) { Text("Sign in") } }
                 if (detail != null) TextButton(onClick = { showDetail = !showDetail }) { Text(if (showDetail) "Hide details" else "Details") }
                 if (canTryBrowser) TextButton(onClick = onBrowser) { Text("Browser mode") }
                 TextButton(onClick = onRetry) { Text("Retry") }

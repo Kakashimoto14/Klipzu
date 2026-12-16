@@ -35,6 +35,8 @@ data class HomeState(
     val errorDetail: String? = null,
     /** True when browser mode could get around the last error. */
     val canTryBrowser: Boolean = false,
+    /** Set when signing in to the link's site (Settings, Signed-in sites) could fix the last error. */
+    val signInSite: String? = null,
     /** Set when the pasted text holds several links (offer to download them all). */
     val batch: List<String> = emptyList(),
     /** How to save a photo post: as is, as a video with its sound, or as a live photo. */
@@ -165,7 +167,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // Trying again after an error, or looking up the same link again: really ask the site.
         if (_state.value.error != null || _state.value.media?.url == link) Engine.forget(link)
         job?.cancel()
-        _state.update { it.copy(input = link, loading = true, error = null, media = null, loadingNote = null, errorDetail = null, canTryBrowser = false) }
+        _state.update { it.copy(input = link, loading = true, error = null, media = null, loadingNote = null, errorDetail = null, canTryBrowser = false, signInSite = null) }
         job = viewModelScope.launch {
             try {
                 val s = settings.current()
@@ -198,10 +200,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         loading = false, loadingNote = null, error = t.message ?: "Something went wrong.",
                         errorDetail = Errors.detail(raw), canTryBrowser = browserHelps || raw != null,
+                        signInSite = Engine.siteKey(link)?.takeIf { Errors.signInMayHelp(raw) && !com.klipzu.app.data.SiteCookies.isSignedIn(link) },
                     )
                 }
                 // Sites that refuse apps but work in a browser: go straight to browser mode, like Snaptube.
-                if (browserHelps) _openBrowser.tryEmit(link)
+                if (browserHelps && _state.value.signInSite == null) _openBrowser.tryEmit(link)
             }
         }
     }

@@ -88,9 +88,19 @@ object BrowserBridge {
 class BrowserActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_URL = "url"
+        private const val EXTRA_SIGN_IN = "sign_in"
         private const val TAG = "KlipzuBrowser"
         fun open(context: Context, url: String) {
             context.startActivity(Intent(context, BrowserActivity::class.java).putExtra(EXTRA_URL, url))
+        }
+
+        /** Opens [site]'s sign-in page; "Done" keeps the cookies for the engine (see SiteCookies). */
+        fun signIn(context: Context, site: String) {
+            context.startActivity(
+                Intent(context, BrowserActivity::class.java)
+                    .putExtra(EXTRA_URL, com.klipzu.app.data.SiteCookies.loginUrlFor(site))
+                    .putExtra(EXTRA_SIGN_IN, site)
+            )
         }
 
         private val MEDIA = Regex("""\.(m3u8|mpd|mp4|webm|m4v|mov)(\?|#|$)""", RegexOption.IGNORE_CASE)
@@ -108,13 +118,20 @@ class BrowserActivity : ComponentActivity() {
     private var autoJob: Job? = null
     private var done = false
     private var proxied = false
+    /** Set in sign-in mode: the site (like "bilibili.com") whose cookies "Done" keeps. */
+    private var signInSite: String? = null
+    private val visited = mutableListOf<String>()
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pageUrl = intent.getStringExtra(EXTRA_URL) ?: return finish()
-        BrowserBridge.consumed()
+        signInSite = intent.getStringExtra(EXTRA_SIGN_IN)
+        if (signInSite != null) {
+            status = "Sign in as you normally would, then tap Done."
+            busy = false
+        } else BrowserBridge.consumed()
 
         lifecycleScope.launch {
             val s = Settings(applicationContext).current()
@@ -140,10 +157,13 @@ class BrowserActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { finish() }) { Icon(Icons.Rounded.Close, "Close browser mode") }
                     Column(Modifier.weight(1f)) {
-                        Text("Browser mode", style = MaterialTheme.typography.titleMedium)
+                        Text(signInSite?.let { "Sign in to $it" } ?: "Browser mode", style = MaterialTheme.typography.titleMedium)
                         Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    signInSite?.let { site ->
+                        androidx.compose.material3.Button(onClick = { finishSignIn(site) }) { Text("Done") }
+                    }
                 }
                 if (candidates.isNotEmpty()) {
                     Row(
@@ -197,7 +217,7 @@ class BrowserActivity : ComponentActivity() {
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val url = request?.url?.toString() ?: return null
-                if (url.startsWith("http") && MEDIA.containsMatchIn(url) && !SKIP.containsMatchIn(url)) {
+                if (signInSite == null && url.startsWith("http") && MEDIA.containsMatchIn(url) && !SKIP.containsMatchIn(url)) {
                     runOnUiThread { onMediaSeen(url) }
                 }
                 return null
@@ -208,7 +228,8 @@ class BrowserActivity : ComponentActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                url?.let { if (it.startsWith("http")) pageUrl = it }
+                url?.let { if (it.startsWith("http")) { pageUrl = it; if (it !in visited) visited += it } }
+                if (signInSite != null) return
                 // Give the page a moment (consent screens, players), then try with its cookies.
                 autoJob?.cancel()
                 autoJob = lifecycleScope.launch {
@@ -266,6 +287,17 @@ class BrowserActivity : ComponentActivity() {
             else "Play the video on this page. Klipzu will catch it."
             if (manual) status = "That one didn't work: ${t.message}"
         }
+    }
+
+    private fun finishSignIn(site: String) {
+        val n = com.klipzu.app.data.SiteCookies.save(site, visited + pageUrl, userAgent)
+        Engine.forgetAll()
+        android.widget.Toast.makeText(
+            this,
+            if (n > 0) "Signed in to $site. Links from it now use your account." else "Klipzu didn't get a sign-in from $site. Try again.",
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
+        if (n > 0) finish()
     }
 
     /** Writes the browser's cookies for these addresses as a Netscape cookies.txt for yt-dlp. */

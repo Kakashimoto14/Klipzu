@@ -158,8 +158,11 @@ object Engine {
         (if (loadInfo != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(url)).apply {
         loadInfo?.let { addOption("--load-info-json", it.absolutePath) }
         addOption("--no-playlist")
-        extras?.cookiesFile?.takeIf { File(it).exists() }?.let { addOption("--cookies", it) }
-        extras?.userAgent?.let { addOption("--user-agent", it) }
+        val browserCookies = extras?.cookiesFile?.takeIf { File(it).exists() }
+        // Sites you signed in to in Klipzu: use your account (better qualities, members-only posts).
+        val account = if (browserCookies == null) com.klipzu.app.data.SiteCookies.forRun(appContext, url) else null
+        (browserCookies ?: account?.first?.absolutePath)?.let { addOption("--cookies", it) }
+        (extras?.userAgent ?: account?.second)?.let { addOption("--user-agent", it) }
         extras?.referer?.let { addOption("--referer", it) }
         addOption("--plugin-dirs", pluginRoots.getValue(dns).absolutePath)
         addOption("--socket-timeout", 20)
@@ -208,6 +211,9 @@ object Engine {
     fun prefetch(url: String, allowHdr: Boolean, preferH264: Boolean, secureDns: Boolean) {
         scope.launch { runCatching { analyze(url, allowHdr, preferH264, secureDns) } }
     }
+
+    /** Forget every lookup (after signing in or out of a site). */
+    fun forgetAll() = lookups.clear()
 
     /** Forget a lookup (for "Retry", which should really ask the site again). */
     fun forget(url: String) {

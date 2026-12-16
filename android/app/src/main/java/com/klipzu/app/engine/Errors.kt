@@ -28,6 +28,13 @@ object Errors {
         RegexOption.IGNORE_CASE,
     ).containsMatchIn(raw.orEmpty())
 
+    /** True when signing in to the site would likely help (members-only, private, age-restricted, VIP quality). */
+    fun signInMayHelp(raw: String?): Boolean = !isNetwork(raw) && Regex(
+        "login|log in|sign in|logged.?in|cookies|members?.only|premium|\\bvip\\b|大会员|subscriber|private|" +
+            "age.?restrict|confirm your age|HTTP Error 401|account",
+        RegexOption.IGNORE_CASE,
+    ).containsMatchIn(raw.orEmpty())
+
     /** The site's actual error, shortened, for a "Details" view. */
     fun detail(raw: String?): String? {
         val text = raw?.trim().orEmpty()
