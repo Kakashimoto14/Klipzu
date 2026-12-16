@@ -39,6 +39,10 @@ data class DownloadItem(
     val qualityLabel: String? = null,
     val isTikTok: Boolean = false,
     val photoUrls: List<String> = emptyList(),
+    /** The same photos with their live-photo clips and request headers (newer items). */
+    val photoItems: List<com.klipzu.app.engine.Photo> = emptyList(),
+    /** yt-dlp's saved answer from the lookup, so the download needn't look the link up again. */
+    val infoFile: String? = null,
     val status: Status = Status.QUEUED,
     val progress: Float = 0f,
     val etaSec: Long = -1,

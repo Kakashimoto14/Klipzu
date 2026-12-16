@@ -245,7 +245,11 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.width(104.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
                 AsyncImage(model = media.thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                val badge = if (media.kind == Media.Kind.PHOTOS) "${media.photos.size} photos" else Format.duration(media.durationSec)
+                val badge = when {
+                    media.kind != Media.Kind.PHOTOS -> Format.duration(media.durationSec)
+                    media.livePhotos > 0 -> if (media.photos.size == 1) "Live" else "${media.photos.size} live"
+                    else -> "${media.photos.size} photos"
+                }
                 badge?.let {
                     Pill(it, Modifier.align(Alignment.BottomEnd).padding(6.dp), color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White)
                 }
@@ -326,14 +330,20 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                                     .clickable { vm.download(Media.Kind.PHOTOS, i) },
                             ) {
                                 AsyncImage(model = p.url, contentDescription = "Photo ${i + 1}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                if (p.isLive) Pill("LIVE", Modifier.align(Alignment.TopStart).padding(6.dp), color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White)
                                 Surface(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(30.dp), shape = CircleShape, color = Color.Black.copy(alpha = 0.7f)) {
                                     Icon(Icons.Rounded.Download, "Save photo ${i + 1}", tint = Color.White, modifier = Modifier.padding(6.dp))
                                 }
                             }
                         }
                     }
-                    Text("Tap a photo to save just that one.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    DownloadButton(if (media.photos.size > 1) "Save all ${media.photos.size} photos" else "Save photo") {
+                    Text(
+                        if (media.livePhotos > 0) "Live photos save as the photo plus its moving clip (MP4). Tap one to save just that one."
+                        else "Tap a photo to save just that one.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val noun = if (media.livePhotos > 0) "live photo" else "photo"
+                    DownloadButton(if (media.photos.size > 1) "Save all ${media.photos.size} ${noun}s" else "Save $noun") {
                         vm.download(Media.Kind.PHOTOS); onDownloadStarted()
                     }
                 }

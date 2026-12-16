@@ -9,6 +9,7 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -46,6 +47,12 @@ object Engine {
                 FFmpeg.init(context)
                 runCatching { Aria2c.init(context) }.onFailure { Log.w(TAG, "aria2c unavailable", it) }
                 installPlugins(context)
+                cacheDir = File(context.filesDir, "ytdlp-cache").apply { mkdirs() }
+                infoDir = File(context.cacheDir, "lookups").apply {
+                    mkdirs()
+                    listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 6 * 3600_000L }?.forEach { it.delete() }
+                }
+                WarmEngine.start(context)
                 _state.value = State.Ready
             } catch (t: Throwable) {
                 Log.e(TAG, "engine init failed", t)
@@ -61,6 +68,33 @@ object Engine {
 
     /** How yt-dlp looks up site names. See assets/plugins/.../klipzu_dns.py. */
     enum class Dns(val key: String) { OFF("off"), FALLBACK("fallback"), ALWAYS("always") }
+
+    /** yt-dlp's own cache (YouTube player code, signatures): saves a big download on every YouTube link. */
+    private lateinit var cacheDir: File
+    private lateinit var infoDir: File
+
+    private class Run(val out: String, val err: String)
+
+    /** Runs yt-dlp: in the warm engine when it's up (fast), otherwise as its own process. */
+    private suspend fun exec(request: YoutubeDLRequest, processId: String? = null, onProgress: ((Float, Long) -> Unit)? = null): Run {
+        request.addOption("--cache-dir", cacheDir.absolutePath)
+        val warm = WarmEngine.run(request.buildCommand(), processId, onProgress?.let { cb -> { line: String -> Progress.parse(line)?.let { cb(it.first, it.second) } } })
+        if (warm != null) {
+            if (warm.code != 0) {
+                val raw = warm.err.ifBlank { warm.out }.ifBlank { "yt-dlp stopped (code ${warm.code})" }
+                throw EngineException(Errors.friendly(raw), raw)
+            }
+            return Run(warm.out, warm.err)
+        }
+        return try {
+            val r = YoutubeDL.execute(request, processId, onProgress?.let { cb -> { p: Float, eta: Long, _: String -> cb(p, eta) } })
+            Run(r.out, r.err)
+        } catch (_: YoutubeDL.CanceledException) {
+            throw CancelledException()
+        } catch (t: Throwable) {
+            throw EngineException(Errors.friendly(t.message), t.message, t)
+        }
+    }
 
     private lateinit var pluginRoots: Map<Dns, File>
     private lateinit var dnsUsedLogs: List<File>
@@ -118,7 +152,11 @@ object Engine {
     private fun secureDnsWasUsed(): Boolean = dnsUsedLogs.any { it.exists() && it.length() > 0 }
     private fun clearDnsLogs() = dnsUsedLogs.forEach { it.delete() }
 
-    private fun baseRequest(url: String, dns: Dns, extras: RequestExtras? = null) = YoutubeDLRequest(url).apply {
+    private const val INFO_TTL_MS = 60 * 60 * 1000L
+
+    private fun baseRequest(url: String, dns: Dns, extras: RequestExtras? = null, loadInfo: File? = null) =
+        (if (loadInfo != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(url)).apply {
+        loadInfo?.let { addOption("--load-info-json", it.absolutePath) }
         addOption("--no-playlist")
         extras?.cookiesFile?.takeIf { File(it).exists() }?.let { addOption("--cookies", it) }
         extras?.userAgent?.let { addOption("--user-agent", it) }
@@ -134,9 +172,50 @@ object Engine {
      * with secure DNS for every name (gets around most internet-provider blocks) and remembers
      * that the site needs it.
      */
+    private data class LookupKey(val url: String, val allowHdr: Boolean, val preferH264: Boolean, val secureDns: Boolean)
+    private val lookups = java.util.concurrent.ConcurrentHashMap<LookupKey, Pair<Long, Media>>()
+    private val inFlight = java.util.concurrent.ConcurrentHashMap<LookupKey, kotlinx.coroutines.Deferred<Media>>()
+    private const val LOOKUP_TTL_MS = 20 * 60 * 1000L
+
+    /**
+     * Looks a link up. Answers from memory for links looked up in the last minutes, and joins a
+     * lookup already running for the same link (see [prefetch]), so most taps answer instantly.
+     */
     suspend fun analyze(
         url: String, allowHdr: Boolean = false, preferH264: Boolean = true, secureDns: Boolean = true,
         extras: RequestExtras? = null,
+    ): Media {
+        if (extras != null) return analyzeFresh(url, allowHdr, preferH264, secureDns, extras)
+        val key = LookupKey(url, allowHdr, preferH264, secureDns)
+        lookups[key]?.let { (at, media) ->
+            if (System.currentTimeMillis() - at < LOOKUP_TTL_MS && media.infoFile?.let { File(it).exists() } != false) return media
+            lookups.remove(key)
+        }
+        val running = inFlight[key] ?: scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            analyzeFresh(url, allowHdr, preferH264, secureDns, null).also { lookups[key] = System.currentTimeMillis() to it }
+        }.let { d ->
+            val other = inFlight.putIfAbsent(key, d)
+            if (other != null) { d.cancel(); other } else {
+                d.invokeOnCompletion { inFlight.remove(key, d) }
+                d.start()
+                d
+            }
+        }
+        return running.await()
+    }
+
+    /** Starts looking a link up in the background (a link on the clipboard), so the tap is instant. */
+    fun prefetch(url: String, allowHdr: Boolean, preferH264: Boolean, secureDns: Boolean) {
+        scope.launch { runCatching { analyze(url, allowHdr, preferH264, secureDns) } }
+    }
+
+    /** Forget a lookup (for "Retry", which should really ask the site again). */
+    fun forget(url: String) {
+        lookups.keys.removeAll { it.url == url }
+    }
+
+    private suspend fun analyzeFresh(
+        url: String, allowHdr: Boolean, preferH264: Boolean, secureDns: Boolean, extras: RequestExtras?,
     ): Media =
         withContext(Dispatchers.IO) {
             ready()
@@ -173,23 +252,24 @@ object Engine {
         caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }.getOrDefault(true)
 
-    private fun analyzeOnce(url: String, dns: Dns, allowHdr: Boolean, preferH264: Boolean, extras: RequestExtras?): Media {
+    private suspend fun analyzeOnce(url: String, dns: Dns, allowHdr: Boolean, preferH264: Boolean, extras: RequestExtras?): Media {
         val request = baseRequest(url, dns, extras).apply {
             addOption("--dump-single-json")
             addOption("--ignore-no-formats-error")
         }
-        val response = try {
-            YoutubeDL.execute(request, null, null)
-        } catch (t: Throwable) {
-            throw EngineException(Errors.friendly(t.message), t.message, t)
-        }
+        val response = exec(request)
+        val line = response.out.trim().lines().lastOrNull { it.startsWith("{") }
         val root: JsonObject = try {
-            json.parseToJsonElement(response.out.trim().lines().last { it.startsWith("{") }).jsonObject
+            json.parseToJsonElement(line!!).jsonObject
         } catch (t: Throwable) {
             val err = response.err.ifBlank { "No media found" }
             throw EngineException(Errors.friendly(err), err, t)
         }
-        val media = Media.fromJson(url, root, allowHdr, preferH264).let { m ->
+        // Saved so the download can start from it instead of asking the site again.
+        val infoFile = if (root.str("_type") == null || root.str("_type") == "video") runCatching {
+            File(infoDir, "${(url + System.nanoTime()).hashCode().toUInt()}.json").apply { writeText(line!!) }.absolutePath
+        }.getOrNull() else null
+        val media = Media.fromJson(url, root, allowHdr, preferH264).copy(infoFile = infoFile).let { m ->
             if (extras == null) m
             else m.copy(
                 extras = extras,
@@ -227,6 +307,7 @@ object Engine {
         options: Options,
         secureDns: Boolean,
         extras: RequestExtras? = null,
+        infoFile: String? = null,
         outDir: File,
         processId: String,
         onProgress: (Float, Long) -> Unit,
@@ -234,9 +315,25 @@ object Engine {
         ready()
         outDir.mkdirs()
         val mode = dnsFor(url, secureDns)
+        // Start straight from the lookup's answer when it's fresh: no second trip to the site.
+        val info = infoFile?.let(::File)?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() < INFO_TTL_MS }
+        if (info != null) {
+            try {
+                return@withContext runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, extras, outDir, processId, onProgress, info)
+            } catch (e: EngineException) {
+                Log.i(TAG, "download from saved lookup failed, asking the site again: ${e.raw?.take(200)}")
+                outDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+        }
         try {
             runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, extras, outDir, processId, onProgress)
         } catch (e: EngineException) {
+            if (options.turbo && !Errors.isNetwork(e.raw)) {
+                // Some servers refuse many connections at once: try once more the plain way.
+                Log.i(TAG, "turbo download failed, retrying without: ${e.raw?.take(200)}")
+                outDir.listFiles()?.forEach { it.deleteRecursively() }
+                return@withContext runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options.copy(turbo = false), mode, extras, outDir, processId, onProgress)
+            }
             if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e
             // Same as analyze: try again with secure DNS everywhere (aria2c can't use it, so no turbo).
             outDir.listFiles()?.forEach { it.deleteRecursively() }
@@ -245,20 +342,23 @@ object Engine {
         }
     }
 
-    private fun runDownload(
+    private suspend fun runDownload(
         url: String, kind: Media.Kind, maxHeight: Int?, formatId: String?, formatHasAudio: Boolean, isTikTok: Boolean,
         options: Options, dns: Dns, extras: RequestExtras?, outDir: File, processId: String, onProgress: (Float, Long) -> Unit,
+        info: File? = null,
     ): List<File> {
-        val request = baseRequest(url, dns, extras).apply {
+        val request = (if (info != null) baseRequest(url, dns, extras, loadInfo = info) else baseRequest(url, dns, extras)).apply {
             addOption("-o", File(outDir, "%(title).80B [%(id)s].%(ext)s").absolutePath)
             addOption("--no-mtime")
             addOption("--windows-filenames")
             addOption("--newline")
-            addOption("--concurrent-fragments", 8)
+            addOption("--concurrent-fragments", 16)
             addOption("--http-chunk-size", "10M")
+            addOption("--buffer-size", "1M")
             if (options.turbo && dns != Dns.ALWAYS) {
-                addOption("--downloader", "libaria2c.so")
-                addOption("--external-downloader-args", "aria2c:-x 8 -s 8 -k 1M")
+                // 16 connections per file; streams (HLS/DASH) keep yt-dlp's 16 parallel fragments.
+                addOption("--downloader", "http,https:libaria2c.so")
+                addOption("--external-downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --optimize-concurrent-downloads=true --max-tries=5 --retry-wait=1")
             }
             when (kind) {
                 Media.Kind.VIDEO -> {
@@ -289,11 +389,8 @@ object Engine {
             }
         }
         try {
-            YoutubeDL.execute(request, processId) { progress, eta, _ -> onProgress(progress, eta) }
-        } catch (_: YoutubeDL.CanceledException) {
-            throw CancelledException()
-        } catch (t: Throwable) {
-            val e = EngineException(Errors.friendly(t.message), t.message, t)
+            exec(request, processId, onProgress)
+        } catch (e: EngineException) {
             throw if (dns == Dns.ALWAYS) e.withBlockHint(dns) else e
         }
         return outDir.listFiles()
@@ -305,6 +402,7 @@ object Engine {
     }
 
     fun cancel(processId: String) {
+        if (WarmEngine.cancel(processId)) return
         runCatching { YoutubeDL.destroyProcessById(processId) }
     }
 
@@ -314,7 +412,27 @@ object Engine {
     suspend fun updateEngine(context: Context, nightly: Boolean): Boolean = withContext(Dispatchers.IO) {
         ready()
         val channel = if (nightly) YoutubeDL.UpdateChannel.NIGHTLY else YoutubeDL.UpdateChannel.STABLE
-        YoutubeDL.updateYoutubeDL(context, channel) == YoutubeDL.UpdateStatus.DONE
+        (YoutubeDL.updateYoutubeDL(context, channel) == YoutubeDL.UpdateStatus.DONE).also { if (it) WarmEngine.restart(context) }
+    }
+}
+
+/** Reads yt-dlp's and aria2c's progress lines: percent and seconds left. */
+object Progress {
+    private val YTDLP = Regex("\\[download\\]\\s+(\\d+(?:\\.\\d+)?)%.*?ETA (?:(\\d+):)?(\\d+):(\\d+)")
+    private val YTDLP_NO_ETA = Regex("\\[download\\]\\s+(\\d+(?:\\.\\d+)?)%")
+    private val ARIA = Regex("\\[#\\w{6}.*\\((\\d*\\.?\\d+)%\\).*?(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?]")
+
+    fun parse(line: String): Pair<Float, Long>? {
+        YTDLP.find(line)?.let { m ->
+            val (p, h, mi, se) = m.destructured
+            return p.toFloat() to ((h.toLongOrNull() ?: 0) * 3600 + mi.toLong() * 60 + se.toLong())
+        }
+        ARIA.find(line)?.let { m ->
+            val (p, h, mi, se) = m.destructured
+            return p.toFloat() to ((h.toLongOrNull() ?: 0) * 3600 + (mi.toLongOrNull() ?: 0) * 60 + (se.toLongOrNull() ?: 0))
+        }
+        YTDLP_NO_ETA.find(line)?.let { return it.groupValues[1].toFloat() to -1L }
+        return null
     }
 }
 

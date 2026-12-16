@@ -25,7 +25,18 @@ data class Quality(
     val short: Int = height,
 )
 
-data class Photo(val url: String, val width: Int?, val height: Int?)
+/** A photo of a post. [motionUrl] is set for a live photo (its short clip). */
+@kotlinx.serialization.Serializable
+data class Photo(
+    val url: String,
+    val width: Int?,
+    val height: Int?,
+    val motionUrl: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    val motionHeaders: Map<String, String> = emptyMap(),
+) {
+    val isLive get() = motionUrl != null
+}
 
 /** A looked-up link, trimmed to what the app shows. */
 data class Media(
@@ -46,9 +57,13 @@ data class Media(
     val skippedNote: String? = null,
     /** Set when the link was found in browser mode. */
     val extras: RequestExtras? = null,
+    /** yt-dlp's full answer, saved so the download can skip a second lookup. */
+    val infoFile: String? = null,
 ) {
+    val livePhotos get() = photos.count { it.isLive }
+
     val kind: Kind get() = when {
-        photos.isNotEmpty() && !hasVideo -> Kind.PHOTOS
+        photos.isNotEmpty() -> Kind.PHOTOS
         hasVideo -> Kind.VIDEO
         else -> Kind.AUDIO
     }
@@ -81,10 +96,17 @@ data class Media(
             val photos = (info["klipzu_images"] as? JsonArray)?.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
                 val u = o.str("url") ?: return@mapNotNull null
-                Photo(u, o.int("width"), o.int("height"))
+                Photo(
+                    u, o.int("width"), o.int("height"),
+                    motionUrl = o.str("motion"),
+                    headers = o.strMap("headers"),
+                    motionHeaders = o.strMap("motion_headers"),
+                )
             } ?: emptyList()
 
-            val hasVideo = video.isNotEmpty() && photos.isEmpty()
+            // A photo post can also have a real video (offered next to the photos).
+            if (photos.isNotEmpty()) video = video.filter { (it.str("vcodec") ?: "none") != "none" && (it.int("height") ?: 0) > 0 }
+            val hasVideo = video.isNotEmpty()
             val bestAudio = audio.filter { it.str("vcodec") == "none" }
             val aacSize = (bestAudio.filter { it.str("acodec")?.startsWith("mp4a") == true }.ifEmpty { bestAudio })
                 .maxByOrNull { it.dbl("abr") ?: it.dbl("tbr") ?: 0.0 }?.size()
@@ -187,6 +209,8 @@ data class Media(
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 internal fun JsonObject.dbl(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
 internal fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.doubleOrNull?.toInt()
+internal fun JsonObject.strMap(key: String): Map<String, String> =
+    (this[key] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty()
 internal fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
 internal fun JsonObject.size(): Long? =
     (this["filesize"] as? JsonPrimitive)?.longOrNull ?: (this["filesize_approx"] as? JsonPrimitive)?.doubleOrNull?.toLong()
