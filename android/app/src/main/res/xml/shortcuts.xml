@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the Klipzu icon. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="paste"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_paste"
+        android:shortcutShortLabel="@string/shortcut_paste"
+        android:shortcutLongLabel="@string/shortcut_paste_long">
+        <intent
+            android:action="com.klipzu.app.PASTE"
+            android:targetPackage="com.klipzu.app"
+            android:targetClass="com.klipzu.app.ui.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="downloads"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_downloads"
+        android:shortcutShortLabel="@string/shortcut_downloads">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.klipzu.app"
+            android:targetClass="com.klipzu.app.ui.MainActivity">
+            <extra android:name="tab" android:value="downloads" />
+        </intent>
+    </shortcut>
+</shortcuts>
