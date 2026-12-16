@@ -25,6 +25,9 @@ import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import com.klipzu.app.media.MotionPhoto
+import com.klipzu.app.media.Slideshow
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -38,7 +41,12 @@ object Downloads {
         OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     }
 
-    fun enqueue(context: Context, media: Media, kind: Media.Kind, quality: com.klipzu.app.engine.Quality?, photoIndex: Int? = null): String {
+    object SaveAs { const val AS_IS = ""; const val VIDEO = "VIDEO"; const val LIVE = "LIVE" }
+
+    fun enqueue(
+        context: Context, media: Media, kind: Media.Kind, quality: com.klipzu.app.engine.Quality?,
+        photoIndex: Int? = null, saveAs: String = SaveAs.AS_IS,
+    ): String {
         val id = UUID.randomUUID().toString()
         val photoItems = when {
             kind != Media.Kind.PHOTOS -> emptyList()
@@ -49,11 +57,13 @@ object Downloads {
         val live = photoItems.count { it.isLive }
         History.add(DownloadItem(
             id = id, url = media.url, title = media.title, thumbnail = media.thumbnail, site = media.site,
-            kind = kind.name, maxHeight = quality?.height,
+            kind = kind.name, maxHeight = quality?.height, saveAs = saveAs,
             formatId = quality?.formatId, formatHasAudio = quality?.hasAudio ?: false, qualityLabel = when (kind) {
-                Media.Kind.VIDEO -> quality?.label ?: "Best"
+                Media.Kind.VIDEO -> (quality?.label ?: "Best") + if (saveAs == SaveAs.LIVE) " · Live photo" else ""
                 Media.Kind.AUDIO -> "Audio"
                 Media.Kind.PHOTOS -> when {
+                    saveAs == SaveAs.VIDEO -> "Slideshow video"
+                    saveAs == SaveAs.LIVE -> "Live photo"
                     photos.size == 1 -> (if (live > 0) "Live photo " else "Photo ") + "${(photoIndex ?: 0) + 1}"
                     live > 0 -> "${photos.size} live photos"
                     else -> "${photos.size} photos"
@@ -102,7 +112,10 @@ object Downloads {
         val work = File(context.cacheDir, "dl/$id").apply { deleteRecursively(); mkdirs() }
         try {
             val saved = when (Media.Kind.valueOf(item.kind)) {
-                Media.Kind.PHOTOS -> downloadPhotos(context, item, work)
+                Media.Kind.PHOTOS -> when (item.saveAs) {
+                    SaveAs.VIDEO, SaveAs.LIVE -> makeFromPhotos(context, item, work)
+                    else -> downloadPhotos(context, item, work)
+                }
                 else -> {
                     val s = Settings(context).current()
                     val files = Engine.download(
@@ -122,8 +135,19 @@ object Downloads {
                             )
                         }
                     }
-                    History.update(id) { it.copy(stage = "Saving", progress = 100f) }
-                    files.map { MediaSaver.save(context, it, MediaFile.niceName(item.title, it)) }
+                    if (item.saveAs == SaveAs.LIVE && Media.Kind.valueOf(item.kind) == Media.Kind.VIDEO) {
+                        History.update(id) { it.copy(stage = "Making the live photo", progress = 100f) }
+                        val clip = File(work, "live-clip.mp4")
+                        val still = File(work, "live-still.jpg")
+                        MotionPhoto.clipFromVideo(context, files.first(), LIVE_SECONDS, clip)
+                        MotionPhoto.stillFromVideo(context, clip, still)
+                        val live = File(work, "live.jpg")
+                        MotionPhoto.write(still, clip, live)
+                        listOf(MediaSaver.save(context, live, MediaFile.niceName(item.title, live, suffix = " live")))
+                    } else {
+                        History.update(id) { it.copy(stage = "Saving", progress = 100f) }
+                        files.map { MediaSaver.save(context, it, MediaFile.niceName(item.title, it)) }
+                    }
                 }
             }
             History.update(id) { it.copy(status = Status.DONE, files = saved, stage = "Saved", progress = 100f, error = null) }
@@ -137,6 +161,41 @@ object Downloads {
             History.get(id)?.let { Notifications.finished(context, it) }
         } finally {
             work.deleteRecursively()
+        }
+    }
+
+    /** How long the moving part of a live photo made from a video is. */
+    private const val LIVE_SECONDS = 3.0
+
+    /** A live photo made from a photo post plays its photos in turn, up to this long. */
+    private const val LIVE_MAX_SECONDS = 15.0
+
+    /** A photo post made into one video (photos in turn, with the post's sound) or one live photo. */
+    private suspend fun makeFromPhotos(context: Context, item: DownloadItem, work: File): List<com.klipzu.app.data.SavedFile> = coroutineScope {
+        val photos = item.photoItems.ifEmpty { item.photoUrls.map { com.klipzu.app.engine.Photo(it, null, null) } }
+        val live = item.saveAs == SaveAs.LIVE
+        History.update(item.id) { it.copy(stage = "Getting the photos", progress = 5f) }
+        val s = Settings(context).current()
+        val sound = async(Dispatchers.IO) {
+            Engine.downloadSound(item.url, s.secureDns, item.extras, item.infoFile, File(work, "sound").apply { mkdirs() })
+        }
+        val files = photos.mapIndexed { i, p ->
+            async(Dispatchers.IO) { fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error("The site refused photo ${i + 1}.") }
+        }.awaitAll()
+        val music = sound.await()
+        History.update(item.id) { it.copy(stage = if (live) "Making the live photo" else "Making the video", progress = 40f) }
+        val first = photos.first()
+        val video = File(work, "slideshow.mp4")
+        withContext(Dispatchers.IO) {
+            Slideshow.make(context, files, music, first.width, first.height, video, maxSeconds = if (live) LIVE_MAX_SECONDS else null)
+        }
+        History.update(item.id) { it.copy(stage = "Saving", progress = 95f) }
+        if (live) {
+            val out = File(work, "live.jpg")
+            MotionPhoto.write(files.first(), video, out)
+            listOf(MediaSaver.save(context, out, MediaFile.niceName(item.title, out, suffix = " live")))
+        } else {
+            listOf(MediaSaver.save(context, video, MediaFile.niceName(item.title, video)))
         }
     }
 

@@ -401,6 +401,29 @@ object Engine {
             .ifEmpty { throw EngineException("No file came out. Try a lower quality.") }
     }
 
+    /** Downloads just the sound of a post (a photo post's music), as the site has it. Null if there's none. */
+    suspend fun downloadSound(url: String, secureDns: Boolean, extras: RequestExtras?, infoFile: String?, outDir: File): File? =
+        withContext(Dispatchers.IO) {
+            ready()
+            val mode = dnsFor(url, secureDns)
+            val info = infoFile?.let(::File)?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() < INFO_TTL_MS }
+            suspend fun attempt(useInfo: File?): File? {
+                val request = (if (useInfo != null) baseRequest(url, mode, extras, loadInfo = useInfo) else baseRequest(url, mode, extras)).apply {
+                    addOption("-f", "ba/b")
+                    addOption("-o", File(outDir, "sound.%(ext)s").absolutePath)
+                    addOption("--no-mtime")
+                }
+                return try {
+                    exec(request)
+                    outDir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("sound.") && !it.name.endsWith(".part") }
+                } catch (e: EngineException) {
+                    Log.i(TAG, "no sound: ${e.raw?.take(200)}")
+                    null
+                }
+            }
+            (if (info != null) attempt(info) else null) ?: attempt(null)
+        }
+
     fun cancel(processId: String) {
         if (WarmEngine.cancel(processId)) return
         runCatching { YoutubeDL.destroyProcessById(processId) }

@@ -35,6 +35,12 @@ data class HomeState(
     val errorDetail: String? = null,
     /** True when browser mode could get around the last error. */
     val canTryBrowser: Boolean = false,
+    /** Set when the pasted text holds several links (offer to download them all). */
+    val batch: List<String> = emptyList(),
+    /** How to save a photo post: as is, as a video with its sound, or as a live photo. */
+    val saveAs: String = Downloads.SaveAs.AS_IS,
+    /** Links of a batch still being looked up. */
+    val batchLeft: Int = 0,
 )
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -72,7 +78,44 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
     private var dismissedClip: String? = null
 
-    fun setInput(text: String) = _state.update { it.copy(input = text, error = null) }
+    fun setInput(text: String) = _state.update {
+        val links = Format.findLinks(text)
+        it.copy(input = text, error = null, batch = if (links.size > 1) links else emptyList())
+    }
+
+    fun setSaveAs(v: String) = _state.update { it.copy(saveAs = v) }
+
+    /**
+     * Several links pasted at once: look each one up and queue it (video in the chosen best
+     * quality, photos for photo posts). Runs on while you use the rest of the app.
+     */
+    fun downloadAll() {
+        val links = _state.value.batch.ifEmpty { return }
+        _state.update { it.copy(batch = emptyList(), input = "", batchLeft = links.size) }
+        _events.tryEmit("Getting ${links.size} downloads ready")
+        viewModelScope.launch {
+            val s = settings.current()
+            var queued = 0
+            var failed = 0
+            links.forEach { link ->
+                try {
+                    val media = Engine.analyze(link, s.allowHdr, s.preferH264, s.secureDns)
+                    val q = (if (s.maxHeight > 0) media.qualities.firstOrNull { it.short <= s.maxHeight } else null) ?: media.qualities.firstOrNull()
+                    when {
+                        media.photos.isNotEmpty() -> Downloads.enqueue(getApplication(), media, Media.Kind.PHOTOS, null)
+                        media.hasVideo -> Downloads.enqueue(getApplication(), media, Media.Kind.VIDEO, q)
+                        else -> Downloads.enqueue(getApplication(), media, Media.Kind.AUDIO, null)
+                    }
+                    queued++
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    failed++
+                }
+                _state.update { it.copy(batchLeft = (it.batchLeft - 1).coerceAtLeast(0)) }
+            }
+            _events.tryEmit(if (failed == 0) "Queued all $queued downloads" else "Queued $queued, $failed link(s) didn't work")
+        }
+    }
 
     fun offerClipboard(text: String?) {
         val link = Format.findLink(text) ?: return
@@ -141,7 +184,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 val pref = if (s.maxHeight > 0) media.qualities.firstOrNull { it.short <= s.maxHeight } else null
                 _state.update {
                     it.copy(
-                        loading = false, media = media, loadingNote = null,
+                        loading = false, media = media, loadingNote = null, saveAs = Downloads.SaveAs.AS_IS,
                         mode = media.kind,
                         quality = pref ?: media.qualities.firstOrNull(),
                     )
@@ -166,11 +209,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun setMode(mode: Media.Kind) = _state.update { it.copy(mode = mode) }
     fun setQuality(q: Quality) = _state.update { it.copy(quality = q) }
 
-    fun download(kind: Media.Kind = _state.value.mode, photoIndex: Int? = null) {
+    fun download(kind: Media.Kind = _state.value.mode, photoIndex: Int? = null, saveAs: String? = null) {
         val media = _state.value.media ?: return
-        Downloads.enqueue(getApplication(), media, kind, if (kind == Media.Kind.VIDEO) _state.value.quality else null, photoIndex)
+        val how = saveAs ?: if (kind == Media.Kind.PHOTOS) _state.value.saveAs else Downloads.SaveAs.AS_IS
+        Downloads.enqueue(getApplication(), media, kind, if (kind == Media.Kind.VIDEO) _state.value.quality else null, photoIndex, how)
         _events.tryEmit(
-            when (kind) {
+            when {
+                how == Downloads.SaveAs.LIVE -> "Making a live photo"
+                how == Downloads.SaveAs.VIDEO -> "Making a video of the photos"
+                else -> null
+            } ?: when (kind) {
                 Media.Kind.VIDEO -> "Downloading video"
                 Media.Kind.AUDIO -> "Downloading audio"
                 Media.Kind.PHOTOS -> if (photoIndex != null) "Saving photo ${photoIndex + 1}" else "Saving ${media.photos.size} photos"
