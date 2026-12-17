@@ -19,7 +19,7 @@ object MediaFile {
      * Every value is cleaned, so no field can add folders ("../"), bad characters or a huge name.
      */
     fun fromTemplate(template: String, values: Map<String, String?>, ext: String, suffix: String = ""): String {
-        val rendered = Regex("\\{(\\w+)}").replace(template.ifBlank { DEFAULT_TEMPLATE }) { m ->
+        val rendered = Regex("\\{(\\w+)\\}").replace(template.ifBlank { DEFAULT_TEMPLATE }) { m ->
             val key = m.groupValues[1].lowercase()
             if (key in FIELDS) clean(values[key].orEmpty(), max = 80) else ""
         }

@@ -122,7 +122,7 @@ object Errors {
         rules.firstOrNull { (re, _) -> re.containsMatchIn(errorLine) }?.let { return it.second }
         val detail = errorLine
             .removePrefix("ERROR:").trim()
-            .replace(Regex("^\\[[^]]+]\\s*[^:\\s]*:\\s*"), "")
+            .replace(Regex("^\\[[^\\]]+\\]\\s*[^:\\s]*:\\s*"), "")
             .replace(Regex("https?://\\S+"), "")
             .replace(Regex("\\s*(Use|See|Confirm you are on the latest|please report).*$", RegexOption.IGNORE_CASE), "")
             .trim(' ', '.', ';', ':')

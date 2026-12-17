@@ -38,7 +38,7 @@ data class MediaCollection(
 }
 
 object Collections {
-    private val UNAVAILABLE_TITLES = Regex("^\\[(private|deleted|unavailable)[^]]*]$", RegexOption.IGNORE_CASE)
+    private val UNAVAILABLE_TITLES = Regex("^\\[(private|deleted|unavailable)[^\\]]*\\]$", RegexOption.IGNORE_CASE)
 
     /**
      * Reads a playlist-shaped yt-dlp answer (from --flat-playlist). Null when [root] isn't a list.

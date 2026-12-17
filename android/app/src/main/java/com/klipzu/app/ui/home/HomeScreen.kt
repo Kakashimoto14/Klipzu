@@ -458,12 +458,13 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    MediaFacts(media)
-                    media.skippedNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    FormatsList(media.formats)
+                    // The main action comes before the details, so it's on screen without scrolling.
                     DownloadButton(stringResource(if (s.profile == Profile.AUDIO_ONLY) R.string.download_audio else R.string.download_video)) {
                         vm.download(Media.Kind.VIDEO); onDownloadStarted()
                     }
+                    MediaFacts(media)
+                    media.skippedNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    FormatsList(media.formats)
                     if (s.profile != Profile.AUDIO_ONLY) {
                         TextButton(onClick = { vm.download(Media.Kind.VIDEO, saveAs = Downloads.SaveAs.LIVE); onDownloadStarted() }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Rounded.MotionPhotosOn, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.save_as_live))
