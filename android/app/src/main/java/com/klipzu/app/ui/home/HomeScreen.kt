@@ -1,5 +1,6 @@
 package com.klipzu.app.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -22,36 +24,45 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MotionPhotosOn
-import com.klipzu.app.download.Downloads
-import com.klipzu.app.media.Slideshow
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
@@ -72,17 +83,33 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.klipzu.app.R
+import com.klipzu.app.data.Profile
+import com.klipzu.app.download.Downloads
+import com.klipzu.app.engine.Collections
 import com.klipzu.app.engine.Engine
+import com.klipzu.app.engine.ErrorKind
+import com.klipzu.app.engine.FormatInfo
 import com.klipzu.app.engine.Media
+import com.klipzu.app.engine.MediaCollection
+import com.klipzu.app.media.Slideshow
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.BrandRow
+import com.klipzu.app.ui.components.ConfirmDialog
 import com.klipzu.app.ui.components.Pill
+import com.klipzu.app.ui.components.Skeleton
+import com.klipzu.app.ui.theme.Space
 import com.klipzu.app.update.AppUpdater
 
 @Composable
@@ -92,106 +119,156 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
     val update by AppUpdater.state.collectAsState()
     val clipboard = LocalClipboardManager.current
     val focus = LocalFocusManager.current
+    var confirmBig by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    BackHandler(enabled = s.trail.isNotEmpty()) { vm.back() }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = Space.screen, end = Space.screen, bottom = Space.xxl),
+        verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
-        BrandRow(Modifier.padding(top = 12.dp)) {
-            if (update is AppUpdater.State.Available) {
-                FilledTonalButton(onClick = onOpenUpdate, contentPadding = ButtonDefaults.TextButtonContentPadding) {
-                    Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Update")
+        item("brand") {
+            BrandRow(Modifier.padding(top = Space.m)) {
+                if (update is AppUpdater.State.Available) {
+                    FilledTonalButton(onClick = onOpenUpdate, contentPadding = ButtonDefaults.TextButtonContentPadding) {
+                        Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.update))
+                    }
                 }
             }
         }
 
         val idle = s.media == null && !s.loading && s.error == null
-        // The welcome line steps aside once there's a result, so it sits right under the link box.
-        AnimatedVisibility(idle) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Save it clean.", style = MaterialTheme.typography.displaySmall)
-                Text(
-                    "No watermark, original quality. Videos, music, photos and live photos from 1,800+ sites.",
-                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        item("hero") {
+            // The welcome line steps aside once there's a result, so it sits right under the link box.
+            AnimatedVisibility(idle) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.home_title), style = MaterialTheme.typography.displaySmall)
+                    Text(stringResource(R.string.home_subtitle), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
 
-        AnimatedVisibility(s.clipboardLink != null, enter = fadeIn() + slideInVertically(), exit = fadeOut()) {
-            ClipboardCard(s.clipboardLink.orEmpty(), onUse = { vm.analyze(s.clipboardLink.orEmpty()) }, onDismiss = vm::dismissClipboard)
+        item("clip") {
+            AnimatedVisibility(s.clipboardLink != null, enter = fadeIn() + slideInVertically(), exit = fadeOut()) {
+                ClipboardCard(s.clipboardLink.orEmpty(), onUse = { vm.analyze(s.clipboardLink.orEmpty()) }, onDismiss = vm::dismissClipboard)
+            }
         }
 
-        // Link box
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = s.input,
-                    onValueChange = vm::setInput,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Paste a video or post link") },
-                    leadingIcon = { Icon(Icons.Rounded.Link, null) },
-                    trailingIcon = {
-                        if (s.input.isEmpty()) {
-                            IconButton(onClick = {
-                                val text = clipboard.getText()?.text
-                                if (!text.isNullOrBlank()) { vm.setInput(text); vm.analyze(text); focus.clearFocus() }
-                            }) { Icon(Icons.Rounded.ContentPaste, "Paste") }
-                        } else {
-                            IconButton(onClick = vm::clear) { Icon(Icons.Rounded.Close, "Clear") }
-                        }
-                    },
-                    singleLine = true,
-                    isError = s.error != null,
-                    shape = MaterialTheme.shapes.medium,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { focus.clearFocus(); vm.analyze() }),
-                    colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface),
+        item("box") {
+            LinkBox(
+                input = s.input, loading = s.loading, hasError = s.error != null, engine = engine,
+                onInput = vm::setInput,
+                onPaste = {
+                    val text = clipboard.getText()?.text
+                    if (!text.isNullOrBlank()) { vm.setInput(text); if (Format.findLinks(text).size <= 1) vm.analyze(text); focus.clearFocus() }
+                },
+                onClear = vm::clear,
+                onGo = { focus.clearFocus(); vm.analyze() },
+            )
+        }
+
+        if (s.batch.size > 1) item("batch") { BatchCard(s.batch.size, onAll = vm::downloadAll) }
+        if (s.batchLeft > 0) item("batchLeft") { LoadingCard(stringResource(R.string.batch_left, s.batchLeft)) }
+
+        if (s.trail.isNotEmpty()) item("back") {
+            TextButton(onClick = { vm.back() }) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.back))
+            }
+        }
+
+        s.error?.let { msg ->
+            item("error") { ErrorCard(msg, s.errorKind, s.errorDetail, s.canTryBrowser, onRetry = { vm.analyze() }, onBrowser = { vm.openInBrowser() }, signInSite = s.signInSite) }
+        }
+        if (s.loading) item("loading") { LoadingCard(s.loadingNote) }
+
+        val media = s.media
+        val pick = s.pick
+        if (media != null && !media.isOnlyCollection) {
+            item("media") { MediaCard(media, s, vm, onDownloadStarted) }
+        }
+        if (media != null && pick != null) {
+            item("colHead") {
+                CollectionHeader(
+                    pick, s.profile, onAll = vm::selectAll, onAudio = vm::setCollectionAudio, onProfile = vm::setProfile,
+                    onDownload = { if (pick.selected.size > 50) confirmBig = true else { vm.downloadSelected(); onDownloadStarted() } },
                 )
-                Button(
-                    onClick = {
-                        focus.clearFocus()
-                        if (s.input.isBlank()) {
-                            val text = clipboard.getText()?.text
-                            if (!text.isNullOrBlank()) { vm.setInput(text); if (Format.findLinks(text).size <= 1) vm.analyze(text) }
-                        } else vm.analyze()
-                    },
-                    enabled = !s.loading,
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    if (s.loading) {
+            }
+            items(pick.collection.entries, key = { "e${it.index}-${it.id ?: it.url}" }) { e ->
+                EntryRow(e, e.index in pick.selected, onToggle = { vm.toggle(e.index) }, onOpen = { vm.openEntry(e) })
+            }
+            if (pick.collection.hasMore) item("more") {
+                OutlinedButton(onClick = vm::loadMore, enabled = !pick.loadingMore, modifier = Modifier.fillMaxWidth()) {
+                    if (pick.loadingMore) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text(stringResource(R.string.collection_load_more))
+                }
+            }
+        }
+
+        if (idle) item("tips") { Tips() }
+    }
+
+    if (confirmBig) {
+        ConfirmDialog(
+            title = stringResource(R.string.collection_confirm_title, s.pick?.selected?.size ?: 0),
+            body = stringResource(R.string.collection_confirm_body),
+            confirm = stringResource(R.string.collection_confirm_go),
+            destructive = false,
+            onConfirm = { vm.downloadSelected(); onDownloadStarted() },
+            onDismiss = { confirmBig = false },
+        )
+    }
+}
+
+@Composable
+private fun LinkBox(
+    input: String, loading: Boolean, hasError: Boolean, engine: Engine.State,
+    onInput: (String) -> Unit, onPaste: () -> Unit, onClear: () -> Unit, onGo: () -> Unit,
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large) {
+        Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = onInput,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(stringResource(R.string.link_placeholder)) },
+                leadingIcon = { Icon(Icons.Rounded.Link, null) },
+                trailingIcon = {
+                    if (input.isEmpty()) IconButton(onClick = onPaste) { Icon(Icons.Rounded.ContentPaste, stringResource(R.string.paste)) }
+                    else IconButton(onClick = onClear) { Icon(Icons.Rounded.Close, stringResource(R.string.clear)) }
+                },
+                singleLine = true,
+                isError = hasError,
+                shape = MaterialTheme.shapes.medium,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { onGo() }),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface),
+            )
+            Button(
+                onClick = { if (input.isBlank()) onPaste() else onGo() },
+                enabled = !loading,
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                when {
+                    loading -> {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        Spacer(Modifier.width(10.dp)); Text("Looking it up…")
-                    } else if (s.input.isBlank()) {
-                        Icon(Icons.Rounded.ContentPaste, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Paste link")
-                    } else {
-                        Text("Get download"); Spacer(Modifier.width(8.dp)); Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp)); Text(stringResource(R.string.looking_up))
+                    }
+                    input.isBlank() -> {
+                        Icon(Icons.Rounded.ContentPaste, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.shortcut_paste))
+                    }
+                    else -> {
+                        Text(stringResource(R.string.get_download)); Spacer(Modifier.width(8.dp)); Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(20.dp))
                     }
                 }
-                if (engine == Engine.State.Starting) {
-                    Text("Setting up the download engine. First launch only, takes a few seconds.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                (engine as? Engine.State.Failed)?.let {
-                    Text("The download engine couldn't start: ${it.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
             }
-        }
-
-        if (s.batch.size > 1) BatchCard(s.batch.size, onAll = vm::downloadAll)
-        if (s.batchLeft > 0) LoadingCard("Getting ${s.batchLeft} more link(s) ready. You can keep using the app.")
-
-        s.error?.let { ErrorCard(it, s.errorDetail, s.canTryBrowser, onRetry = { vm.analyze() }, onBrowser = { vm.openInBrowser() }, signInSite = s.signInSite) }
-        if (s.loading) LoadingCard(s.loadingNote)
-        s.media?.let { media ->
-            MediaCard(media, s, vm, onDownloadStarted)
-        }
-
-        if (s.media == null && !s.loading && s.error == null) {
-            Tips()
+            if (engine == Engine.State.Starting) {
+                Text(stringResource(R.string.engine_starting), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            (engine as? Engine.State.Failed)?.let {
+                Text(stringResource(R.string.engine_failed, it.message), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -199,64 +276,113 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
 @Composable
 private fun ClipboardCard(link: String, onUse: () -> Unit, onDismiss: () -> Unit) {
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = Space.l, end = Space.xs, top = Space.s, bottom = Space.s), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.ContentPaste, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text("Link in your clipboard", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
+                Text(stringResource(R.string.clipboard_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                 Text(link, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f))
             }
-            TextButton(onClick = onUse) { Text("Use") }
-            IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Dismiss", tint = MaterialTheme.colorScheme.onSecondaryContainer) }
+            TextButton(onClick = onUse) { Text(stringResource(R.string.use)) }
+            IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, stringResource(R.string.dismiss), tint = MaterialTheme.colorScheme.onSecondaryContainer) }
         }
     }
 }
 
+/** What to do about an error of this kind (null = the message says it all). */
 @Composable
-private fun ErrorCard(message: String, detail: String?, canTryBrowser: Boolean, onRetry: () -> Unit, onBrowser: () -> Unit, signInSite: String? = null) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+private fun helpFor(kind: ErrorKind?): String? = when (kind) {
+    ErrorKind.AUTH, ErrorKind.PRIVATE -> stringResource(R.string.help_auth)
+    ErrorKind.AGE -> stringResource(R.string.help_age)
+    ErrorKind.RATE_LIMIT -> stringResource(R.string.help_rate_limit)
+    ErrorKind.NETWORK, ErrorKind.OFFLINE -> stringResource(R.string.help_network)
+    ErrorKind.EXTRACTOR -> stringResource(R.string.help_extractor)
+    ErrorKind.NO_FORMAT -> stringResource(R.string.help_no_format)
+    ErrorKind.UNSUPPORTED -> stringResource(R.string.help_unsupported)
+    ErrorKind.DRM -> stringResource(R.string.help_drm)
+    ErrorKind.GEO -> stringResource(R.string.help_geo)
+    else -> null
+}
+
+@Composable
+private fun ErrorCard(message: String, kind: ErrorKind?, detail: String?, canTryBrowser: Boolean, onRetry: () -> Unit, onBrowser: () -> Unit, signInSite: String? = null) {
+    val context = LocalContext.current
     var showDetail by remember(message, detail) { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                Text(message, Modifier.weight(1f).padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodyMedium)
+        Column(Modifier.padding(Space.l)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(if (kind == ErrorKind.DRM) Icons.Rounded.Block else Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                Column(Modifier.weight(1f).padding(horizontal = Space.m), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Text(message, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+                    helpFor(kind)?.let { Text(it, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall) }
+                }
             }
             if (showDetail && detail != null) {
-                Text(
-                    detail, Modifier.padding(top = 10.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
-                )
+                Text(detail, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f))
             }
             signInSite?.let { site ->
-                Text(
-                    "This may need your $site account. Sign in once and Klipzu uses it for $site links.",
-                    Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
-                )
+                Text(stringResource(R.string.sign_in_hint, site, site), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
             }
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
-                signInSite?.let { site -> TextButton(onClick = { com.klipzu.app.ui.browser.BrowserActivity.signIn(context, site) }) { Text("Sign in") } }
-                if (detail != null) TextButton(onClick = { showDetail = !showDetail }) { Text(if (showDetail) "Hide details" else "Details") }
-                if (canTryBrowser) TextButton(onClick = onBrowser) { Text("Browser mode") }
-                TextButton(onClick = onRetry) { Text("Retry") }
+            if (kind != ErrorKind.DRM) {
+                FlowRowEnd {
+                    signInSite?.let { site -> TextButton(onClick = { com.klipzu.app.ui.browser.BrowserActivity.signIn(context, site) }) { Text(stringResource(R.string.sign_in)) } }
+                    if (detail != null) TextButton(onClick = { showDetail = !showDetail }) { Text(stringResource(if (showDetail) R.string.hide_details else R.string.details)) }
+                    if (canTryBrowser) TextButton(onClick = onBrowser) { Text(stringResource(R.string.browser_mode)) }
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FlowRowEnd(content: @Composable () -> Unit) {
+    FlowRow(Modifier.fillMaxWidth().padding(top = Space.xs), horizontalArrangement = Arrangement.End) { content() }
 }
 
 @Composable
 private fun LoadingCard(note: String?) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large) {
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.width(96.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large,
+        modifier = Modifier.semantics { contentDescription = note ?: "" }) {
+        Row(Modifier.padding(Space.l), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+            Skeleton(Modifier.width(96.dp).aspectRatio(3f / 4f))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.fillMaxWidth(0.8f).height(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest))
-                Box(Modifier.fillMaxWidth(0.5f).height(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+                Skeleton(Modifier.fillMaxWidth(0.4f).height(18.dp))
+                Skeleton(Modifier.fillMaxWidth(0.9f).height(14.dp))
+                Skeleton(Modifier.fillMaxWidth(0.6f).height(14.dp))
                 note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
+    }
+}
+
+@Composable
+private fun profileName(p: Profile): String = stringResource(
+    when (p) {
+        Profile.BEST -> R.string.profile_best; Profile.DATA_SAVER -> R.string.profile_data_saver; Profile.AUDIO_ONLY -> R.string.profile_audio
+        Profile.COMPATIBLE -> R.string.profile_compatible; Profile.SUBTITLES -> R.string.profile_subtitles; Profile.CUSTOM -> R.string.profile_custom
+    }
+)
+
+@Composable
+private fun profileDesc(p: Profile): String = stringResource(
+    when (p) {
+        Profile.BEST -> R.string.profile_best_desc; Profile.DATA_SAVER -> R.string.profile_data_saver_desc; Profile.AUDIO_ONLY -> R.string.profile_audio_desc
+        Profile.COMPATIBLE -> R.string.profile_compatible_desc; Profile.SUBTITLES -> R.string.profile_subtitles_desc; Profile.CUSTOM -> R.string.profile_custom_desc
+    }
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileChooser(selected: Profile, onPick: (Profile) -> Unit, allowSubs: Boolean, allowCustom: Boolean) {
+    val options = Profile.entries.filter { (allowSubs || it != Profile.SUBTITLES) && (allowCustom || it != Profile.CUSTOM) }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text(stringResource(R.string.profile), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            options.forEach { p -> FilterChip(selected = selected == p, onClick = { onPick(p) }, label = { Text(profileName(p)) }) }
+        }
+        Text(profileDesc(selected), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -268,137 +394,262 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
         shape = MaterialTheme.shapes.large,
         modifier = Modifier.animateContentSize(),
     ) {
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.padding(Space.l), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
             Box(Modifier.width(104.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
                 AsyncImage(model = media.thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 val badge = when {
                     media.kind != Media.Kind.PHOTOS -> Format.duration(media.durationSec)
-                    media.livePhotos > 0 -> if (media.photos.size == 1) "Live" else "${media.photos.size} live"
-                    else -> "${media.photos.size} photos"
+                    media.livePhotos > 0 -> if (media.photos.size == 1) stringResource(R.string.live) else stringResource(R.string.n_live_photos, media.photos.size)
+                    else -> stringResource(R.string.n_photos, media.photos.size)
                 }
-                badge?.let {
-                    Pill(it, Modifier.align(Alignment.BottomEnd).padding(6.dp), color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White)
-                }
+                badge?.let { Pill(it, Modifier.align(Alignment.BottomEnd).padding(6.dp), color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White) }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Pill(media.site, color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
                 Text(media.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                media.uploader?.let { Text("by $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                val meta = listOfNotNull(media.uploader?.let { stringResource(R.string.by, it) }, Format.uploadDate(media.uploadDate)).joinToString(" · ")
+                if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             }
         }
 
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.padding(start = Space.l, end = Space.l, bottom = Space.l), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             val modes = buildList {
-                if (media.hasVideo) add(Media.Kind.VIDEO to "Video")
-                if (media.hasAudio) add(Media.Kind.AUDIO to "Audio")
-                if (media.photos.isNotEmpty()) add(Media.Kind.PHOTOS to "Photos")
+                if (media.hasVideo) add(Triple(Media.Kind.VIDEO, R.string.kind_video, Icons.Rounded.Movie))
+                if (media.hasAudio) add(Triple(Media.Kind.AUDIO, R.string.kind_audio, Icons.Rounded.AudioFile))
+                if (media.photos.isNotEmpty()) add(Triple(Media.Kind.PHOTOS, R.string.kind_photos, Icons.Rounded.Image))
             }
             if (modes.size > 1) {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { i, (kind, label) ->
+                    modes.forEachIndexed { i, (kind, label, icon) ->
                         SegmentedButton(
-                            selected = s.mode == kind,
-                            onClick = { vm.setMode(kind) },
+                            selected = s.mode == kind, onClick = { vm.setMode(kind) },
                             shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                            icon = {
-                                Icon(when (kind) {
-                                    Media.Kind.VIDEO -> Icons.Rounded.Movie
-                                    Media.Kind.AUDIO -> Icons.Rounded.AudioFile
-                                    Media.Kind.PHOTOS -> Icons.Rounded.Image
-                                }, null, Modifier.size(18.dp))
-                            },
-                        ) { Text(label) }
+                            icon = { Icon(icon, null, Modifier.size(18.dp)) },
+                        ) { Text(stringResource(label)) }
                     }
                 }
             }
 
             when (s.mode) {
                 Media.Kind.VIDEO -> {
-                    if (media.qualities.size > 1) {
-                        Text("Quality", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProfileChooser(s.profile, vm::setProfile, allowSubs = media.subtitleLangs.isNotEmpty() || media.autoCaptionLangs.isNotEmpty(), allowCustom = media.qualities.size > 1)
+                    if (s.profile == Profile.CUSTOM && media.qualities.size > 1) {
+                        Text(stringResource(R.string.quality), style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                             media.qualities.forEachIndexed { i, q ->
                                 FilterChip(
-                                    selected = s.quality == q,
-                                    onClick = { vm.setQuality(q) },
+                                    selected = s.quality == q, onClick = { vm.setQuality(q) },
                                     label = {
                                         Text(buildString {
                                             append(q.label)
-                                            if (i == 0) append(" · Best")
-                                            Format.size(q.sizeBytes)?.let { append(" · $it") }
+                                            if (i == 0) append(" · ").append(stringResource(R.string.quality_best))
+                                            // Sizes from the site are often estimates: "~" says so.
+                                            Format.size(q.sizeBytes)?.let { append(" · ~$it") }
                                         })
                                     },
                                 )
                             }
                         }
-                    } else {
+                    } else if (s.profile == Profile.BEST || s.profile == Profile.SUBTITLES) {
+                        val best = media.qualities.firstOrNull()
                         Text(
-                            "Best quality${media.qualities.firstOrNull()?.let { " (${it.label})" } ?: ""}, no watermark.",
+                            if (best != null) stringResource(R.string.best_is, best.label) + (Format.size(best.sizeBytes)?.let { " · ~$it" } ?: "")
+                            else stringResource(R.string.best_no_watermark),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    media.skippedNote?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MediaFacts(media)
+                    media.skippedNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    FormatsList(media.formats)
+                    DownloadButton(stringResource(if (s.profile == Profile.AUDIO_ONLY) R.string.download_audio else R.string.download_video)) {
+                        vm.download(Media.Kind.VIDEO); onDownloadStarted()
                     }
-                    DownloadButton("Download video") { vm.download(Media.Kind.VIDEO); onDownloadStarted() }
-                    TextButton(onClick = { vm.download(Media.Kind.VIDEO, saveAs = Downloads.SaveAs.LIVE); onDownloadStarted() }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Rounded.MotionPhotosOn, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Save as live photo (first 3 seconds)")
+                    if (s.profile != Profile.AUDIO_ONLY) {
+                        TextButton(onClick = { vm.download(Media.Kind.VIDEO, saveAs = Downloads.SaveAs.LIVE); onDownloadStarted() }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Rounded.MotionPhotosOn, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.save_as_live))
+                        }
                     }
                 }
                 Media.Kind.AUDIO -> {
-                    Text("Best audio in the post, saved in the format you picked in Settings (MP3 by default).",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    DownloadButton("Download audio") { vm.download(Media.Kind.AUDIO); onDownloadStarted() }
+                    Text(stringResource(R.string.audio_explainer), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Format.size(media.audioSizeBytes)?.let { Text(stringResource(R.string.about_size, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (media.audioLanguages.isNotEmpty()) Text(stringResource(R.string.audio_tracks, media.audioLanguages.joinToString()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    DownloadButton(stringResource(R.string.download_audio)) { vm.download(Media.Kind.AUDIO); onDownloadStarted() }
                 }
-                Media.Kind.PHOTOS -> {
-                    val options = listOf(
-                        Downloads.SaveAs.AS_IS to "Photos",
-                        Downloads.SaveAs.LIVE to "Live photo",
-                        Downloads.SaveAs.VIDEO to "Video",
-                    )
-                    Text("Save as", style = MaterialTheme.typography.labelLarge)
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        options.forEachIndexed { i, (key, label) ->
-                            SegmentedButton(
-                                selected = s.saveAs == key,
-                                onClick = { vm.setSaveAs(key) },
-                                shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                            ) { Text(label, maxLines = 1) }
-                        }
+                Media.Kind.PHOTOS -> PhotosSection(media, s, vm, onDownloadStarted)
+            }
+        }
+    }
+}
+
+/** Subtitles, chapters and audio tracks: only what the site actually provides. */
+@Composable
+private fun MediaFacts(media: Media) {
+    val facts = buildList {
+        if (media.subtitleLangs.isNotEmpty()) add(stringResource(R.string.fact_subtitles, media.subtitleLangs.take(6).joinToString() + if (media.subtitleLangs.size > 6) "…" else ""))
+        else if (media.autoCaptionLangs.isNotEmpty()) add(stringResource(R.string.fact_auto_captions))
+        if (media.chapters.isNotEmpty()) add(stringResource(R.string.fact_chapters, media.chapters.size))
+        if (media.audioLanguages.isNotEmpty()) add(stringResource(R.string.audio_tracks, media.audioLanguages.joinToString()))
+    }
+    if (facts.isEmpty()) return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Icon(Icons.Rounded.Subtitles, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Every stream the site offers, as it describes them. */
+@Composable
+private fun FormatsList(formats: List<FormatInfo>) {
+    if (formats.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    Column {
+        TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) {
+            Text(stringResource(R.string.all_formats, formats.size))
+            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+        }
+        if (open) {
+            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    formats.sortedWith(compareByDescending<FormatInfo> { it.height ?: 0 }.thenByDescending { it.bitrateKbps ?: 0.0 }).forEach { f ->
+                        val what = buildList {
+                            if (f.hasVideo) add(listOfNotNull(f.height?.let { h -> "${f.width ?: "?"}×$h" }, f.fps?.let { "${it.toInt()}fps" }, f.vcodec?.substringBefore('.'), f.hdr).joinToString(" "))
+                            if (f.hasAudio) add(listOfNotNull(f.acodec?.substringBefore('.'), f.language).joinToString(" "))
+                            f.ext?.let { add(it) }
+                            f.bitrateKbps?.let { add("${it.toInt()} kbps") }
+                            Format.size(f.sizeBytes)?.let { add(if (f.sizeIsEstimate) "~$it" else it) }
+                        }.filter { it.isNotBlank() }
+                        Text("${f.id}: ${what.joinToString(" · ")}", style = MaterialTheme.typography.bodySmall)
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        media.photos.forEachIndexed { i, p ->
-                            Box(
-                                Modifier.width(96.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                    .clickable { vm.download(Media.Kind.PHOTOS, i) },
-                            ) {
-                                AsyncImage(model = p.url, contentDescription = "Photo ${i + 1}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                if (p.isLive) Pill("LIVE", Modifier.align(Alignment.TopStart).padding(6.dp), color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White)
-                                Surface(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(30.dp), shape = CircleShape, color = Color.Black.copy(alpha = 0.7f)) {
-                                    Icon(Icons.Rounded.Download, "Save photo ${i + 1}", tint = Color.White, modifier = Modifier.padding(6.dp))
-                                }
-                            }
-                        }
-                    }
-                    Text(
-                        when (s.saveAs) {
-                            Downloads.SaveAs.LIVE -> "One live photo that plays the ${if (media.photos.size > 1) "photos in turn" else "photo"} with the post's sound, like TikTok's \"Save Live Photo\". Your Gallery plays it; set it as a live wallpaper."
-                            Downloads.SaveAs.VIDEO -> "One MP4: each photo for ${Slideshow.SECONDS_PER_PHOTO.toString().removeSuffix(".0")} seconds with a soft fade, and the post's sound."
-                            else -> "Full size, no watermark. Tap a photo to save just that one."
-                        },
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val label = when (s.saveAs) {
-                        Downloads.SaveAs.LIVE -> "Save live photo"
-                        Downloads.SaveAs.VIDEO -> "Save as video"
-                        else -> if (media.photos.size > 1) "Save all ${media.photos.size} photos" else "Save photo"
-                    }
-                    DownloadButton(label) {
-                        vm.download(Media.Kind.PHOTOS); onDownloadStarted()
-                    }
+                    Text(stringResource(R.string.formats_note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PhotosSection(media: Media, s: HomeState, vm: HomeViewModel, onDownloadStarted: () -> Unit) {
+    val options = listOf(
+        Downloads.SaveAs.AS_IS to R.string.kind_photos,
+        Downloads.SaveAs.LIVE to R.string.live_photo,
+        Downloads.SaveAs.VIDEO to R.string.kind_video,
+    )
+    Text(stringResource(R.string.save_as), style = MaterialTheme.typography.labelLarge)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, (key, label) ->
+            SegmentedButton(selected = s.saveAs == key, onClick = { vm.setSaveAs(key) }, shape = SegmentedButtonDefaults.itemShape(i, options.size)) {
+                Text(stringResource(label), maxLines = 1)
+            }
+        }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        media.photos.forEachIndexed { i, p ->
+            val desc = stringResource(R.string.save_photo_n, i + 1)
+            Box(
+                Modifier.width(96.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .clickable(onClickLabel = desc) { vm.download(Media.Kind.PHOTOS, i) },
+            ) {
+                AsyncImage(model = p.url, contentDescription = stringResource(R.string.photo_n, i + 1), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (p.isLive) Pill(stringResource(R.string.live).uppercase(), Modifier.align(Alignment.TopStart).padding(6.dp), color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White)
+                Surface(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(30.dp), shape = CircleShape, color = Color.Black.copy(alpha = 0.7f)) {
+                    Icon(Icons.Rounded.Download, desc, tint = Color.White, modifier = Modifier.padding(6.dp))
+                }
+            }
+        }
+    }
+    Text(
+        when (s.saveAs) {
+            Downloads.SaveAs.LIVE -> stringResource(if (media.photos.size > 1) R.string.live_explainer_many else R.string.live_explainer_one)
+            Downloads.SaveAs.VIDEO -> stringResource(R.string.slideshow_explainer, Slideshow.SECONDS_PER_PHOTO.toString().removeSuffix(".0"))
+            else -> stringResource(R.string.photos_explainer)
+        },
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val label = when (s.saveAs) {
+        Downloads.SaveAs.LIVE -> stringResource(R.string.save_live_photo)
+        Downloads.SaveAs.VIDEO -> stringResource(R.string.save_as_video)
+        else -> if (media.photos.size > 1) stringResource(R.string.save_all_photos, media.photos.size) else stringResource(R.string.save_photo)
+    }
+    DownloadButton(label) { vm.download(Media.Kind.PHOTOS); onDownloadStarted() }
+}
+
+@Composable
+private fun CollectionHeader(
+    pick: CollectionPick, profile: Profile, onAll: (Boolean) -> Unit, onAudio: (Boolean) -> Unit, onProfile: (Profile) -> Unit, onDownload: () -> Unit,
+) {
+    val c = pick.collection
+    val selectable = Collections.selectable(c)
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large) {
+        Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text(c.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOfNotNull(
+                            stringResource(when (c.kind) { MediaCollection.Kind.CHANNEL -> R.string.collection_channel; MediaCollection.Kind.POST -> R.string.collection_post; else -> R.string.collection_playlist }),
+                            c.uploader,
+                            if (c.hasMore) stringResource(R.string.collection_showing_first, c.entries.size) else stringResource(R.string.collection_items, c.totalCount ?: c.entries.size),
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (selectable.isEmpty()) {
+                Text(stringResource(R.string.collection_open_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                return@Column
+            }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(selected = !pick.audio, onClick = { onAudio(false) }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text(stringResource(R.string.kind_video)) }
+                SegmentedButton(selected = pick.audio, onClick = { onAudio(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text(stringResource(R.string.kind_audio)) }
+            }
+            if (!pick.audio) ProfileChooser(profile, onProfile, allowSubs = true, allowCustom = false)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.collection_selected, pick.selected.size, selectable.size), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onAll(true) }) { Text(stringResource(R.string.select_all)) }
+                TextButton(onClick = { onAll(false) }) { Text(stringResource(R.string.select_none)) }
+            }
+            Text(stringResource(R.string.collection_size_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onClick = onDownload, enabled = pick.selected.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(54.dp), shape = MaterialTheme.shapes.medium) {
+                Icon(Icons.Rounded.Download, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.collection_download, pick.selected.size))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntryRow(e: MediaCollection.Entry, checked: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+    val enabled = e.available && !e.isList
+    val rowMod = when {
+        e.isList -> Modifier.clickable(onClick = onOpen)
+        enabled -> Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggle() })
+        else -> Modifier
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(rowMod).padding(vertical = Space.xs),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        when {
+            e.isList -> Icon(Icons.Rounded.Folder, null, Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.primary)
+            else -> Checkbox(checked = checked && enabled, onCheckedChange = null, enabled = enabled)
+        }
+        Box(Modifier.width(96.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+            AsyncImage(model = e.thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Format.duration(e.durationSec)?.let { Pill(it, Modifier.align(Alignment.BottomEnd).padding(4.dp), color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White) }
+        }
+        Column(Modifier.weight(1f)) {
+            Text("${e.index}. ${e.title}", style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = if (enabled || e.isList) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            val sub = when {
+                e.isList -> stringResource(R.string.collection_open_list)
+                !e.available -> stringResource(R.string.collection_unavailable)
+                else -> e.uploader
+            }
+            sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
         }
     }
 }
@@ -413,13 +664,13 @@ private fun DownloadButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun BatchCard(count: Int, onAll: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), shape = MaterialTheme.shapes.large) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(Space.l), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             Icon(Icons.Rounded.Link, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
             Column(Modifier.weight(1f)) {
-                Text("$count links", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                Text("Download them all in the best quality.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text(stringResource(R.string.batch_title, count), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text(stringResource(R.string.batch_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
-            Button(onClick = onAll) { Text("Download all") }
+            Button(onClick = onAll) { Text(stringResource(R.string.download_all)) }
         }
     }
 }
@@ -427,21 +678,22 @@ private fun BatchCard(count: Int, onAll: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Tips() {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Works with", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("TikTok", "YouTube", "Instagram", "Facebook", "X", "Reddit", "Vimeo", "SoundCloud", "+1,800 more").forEach { Pill(it) }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
+        Text(stringResource(R.string.works_with), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            listOf("TikTok", "YouTube", "Instagram", "Facebook", "X", "Bilibili", "Reddit", "Vimeo", "SoundCloud").forEach { Pill(it) }
+            Pill(stringResource(R.string.more_sites))
         }
-        Spacer(Modifier.height(4.dp))
-        Tip("Share from any app", "In TikTok, YouTube or your browser, tap Share and pick Klipzu.")
-        Tip("Original quality", "Klipzu saves the best file the site has, without re-encoding.")
-        Tip("Runs on your phone", "Downloads use your own connection, so sites treat you like a normal viewer.")
+        Spacer(Modifier.height(Space.xs))
+        Tip(stringResource(R.string.tip_share_title), stringResource(R.string.tip_share_body))
+        Tip(stringResource(R.string.tip_playlist_title), stringResource(R.string.tip_playlist_body))
+        Tip(stringResource(R.string.tip_local_title), stringResource(R.string.tip_local_body))
     }
 }
 
 @Composable
 private fun Tip(title: String, body: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         Box(Modifier.padding(top = 7.dp).size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
         Column {
             Text(title, style = MaterialTheme.typography.titleSmall)
@@ -449,6 +701,3 @@ private fun Tip(title: String, body: String) {
         }
     }
 }
-
-@Suppress("unused")
-private val previewShape = RoundedCornerShape(16.dp)

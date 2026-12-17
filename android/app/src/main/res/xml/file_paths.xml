@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Only what Klipzu hands to other apps: the update file, and saved media on Android 9 and older. -->
 <paths>
-    <cache-path name="cache" path="." />
-    <files-path name="files" path="." />
-    <external-path name="external" path="." />
+    <cache-path name="update" path="update/" />
+    <cache-path name="share" path="share/" />
+    <external-path name="movies" path="Movies/Klipzu/" />
+    <external-path name="music" path="Music/Klipzu/" />
+    <external-path name="pictures" path="Pictures/Klipzu/" />
+    <external-path name="downloads" path="Download/Klipzu/" />
 </paths>

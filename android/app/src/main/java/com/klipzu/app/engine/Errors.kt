@@ -1,7 +1,42 @@
 package com.klipzu.app.engine
 
+/** What went wrong, so the app can say what to do next. */
+enum class ErrorKind {
+    INVALID_URL, UNSUPPORTED, UNAVAILABLE, PRIVATE, AUTH, AGE, DRM, GEO, LIVE, RATE_LIMIT, SERVER, NETWORK, OFFLINE,
+    BLOCKED, EXTRACTOR, NO_FORMAT, STORAGE, NO_SPACE, FFMPEG, CANCELLED, UNKNOWN,
+}
+
 /** Turns yt-dlp's stderr into one plain sentence. */
 object Errors {
+    /** The kind of a yt-dlp (or Klipzu) error, from its raw text. */
+    fun classify(raw: String?): ErrorKind {
+        val text = raw.orEmpty()
+        if (text.isBlank()) return ErrorKind.UNKNOWN
+        val line = text.lines().lastOrNull { it.startsWith("ERROR:") } ?: text
+        fun has(re: String) = Regex(re, RegexOption.IGNORE_CASE).containsMatchIn(line)
+        return when {
+            has("cancel") && !has("http error") -> ErrorKind.CANCELLED
+            has("no space left|enospc|not enough (free )?space") -> ErrorKind.NO_SPACE
+            has("\\bdrm\\b|widevine|playready|fairplay") -> ErrorKind.DRM
+            has("confirm you.?re not a bot|sign in to confirm|login required|log in|sign in to view|cookies|account") -> ErrorKind.AUTH
+            has("age.?restrict|confirm your age|inappropriate for some users") -> ErrorKind.AGE
+            has("private") -> ErrorKind.PRIVATE
+            has("geo|not available in your country") -> ErrorKind.GEO
+            has("live event will begin|is_live|live stream") -> ErrorKind.LIVE
+            has("HTTP Error 429|too many requests|rate.?limit") -> ErrorKind.RATE_LIMIT
+            has("HTTP Error 5\\d\\d") -> ErrorKind.SERVER
+            has("HTTP Error 404|HTTP Error 410|removed|deleted|does not exist|unavailable") -> ErrorKind.UNAVAILABLE
+            has("unsupported url") -> ErrorKind.UNSUPPORTED
+            has("is not a valid url|invalid url|no scheme") -> ErrorKind.INVALID_URL
+            has("requested format is not available|no video formats") -> ErrorKind.NO_FORMAT
+            has("ffmpeg|postprocess|conversion failed") -> ErrorKind.FFMPEG
+            has("permission denied|read-only file system|couldn.t save|eacces|erofs") -> ErrorKind.STORAGE
+            isNetwork(text) -> ErrorKind.NETWORK
+            looksOutdated(text) -> ErrorKind.EXTRACTOR
+            else -> ErrorKind.UNKNOWN
+        }
+    }
+
     /** Lookup, connection and TLS failures: the site couldn't be reached at all. */
     private const val NETWORK = "name or service not known|nodename nor servname|getaddrinfo|no address associated|" +
         "temporary failure in name resolution|failed to resolve|network is unreachable|connection refused|" +
