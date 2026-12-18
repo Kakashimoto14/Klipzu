@@ -119,10 +119,8 @@ jobs:
           if-no-files-found: ignore
 
   smoke:
-    # Runs the real app on an emulator: open it, share links, download, look for crashes.
-    # Only on pull requests (and by hand), so a merge to main releases right after the build.
+    # Runs the real app on an emulator for PRs and main pushes. A release must pass this too.
     needs: build
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -147,8 +145,8 @@ jobs:
           script: bash android/scripts/smoke.sh
 
   release:
-    # A new version number on main becomes a GitHub release; installed apps update from it.
-    needs: build
+    # Publish only after the signed APK build, unit tests/lint, and emulator smoke test all pass.
+    needs: [build, test, smoke]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'true'
     runs-on: ubuntu-latest
     permissions:
