@@ -108,7 +108,7 @@ class MixerTest {
         Presets.builtIn.forEach { preset ->
             assertEquals(preset.id, 10, preset.bands.size)
             assertTrue(preset.id, preset.bands.all { it in -6f..6f })
-            assertTrue(preset.id, MixerDsp.peakBoostDb(preset.applyTo(MixerParams())) <= 9.5)
+            assertTrue(preset.id, MixerDsp.peakBoostDb(preset.applyTo(MixerParams())) <= 8.5)
         }
     }
 

@@ -43,12 +43,21 @@ connection, so sites that block cloud servers (YouTube and others) work there.
 It runs the same yt-dlp engine with ffmpeg and aria2c built in.
 
 **Install:** open the [latest release](https://github.com/Kakashimoto14/Klipzu/releases/latest)
-on your phone, download the APK for your phone (`arm64-v8a` fits almost every modern phone),
-open it and allow "Install unknown apps" for your browser when asked.
+on your phone, download the APK for your phone (`arm64-v8a` fits almost every modern phone,
+including the Redmi Note 14 Pro 5G; `armeabi-v7a` is for older 32-bit phones; `x86_64` is for
+emulators and Chromebooks), open it and allow "Install unknown apps" for your browser when
+asked. There is no universal APK: each APK carries Python and ffmpeg for one CPU type, so one
+for all three would be about three times as big. `SHA256SUMS.txt` lists each APK's checksum.
+
+**Test builds:** every pull request's Android run has one unzipped artifact per APK (pick
+`klipzu-<version>-arm64-v8a.apk`) plus `SHA256SUMS.txt`, and a zipped bundle of all three.
 
 **Updates are automatic.** Klipzu checks the releases on launch and twice a day in the
 background, downloads the new APK and installs it (Android 12+ installs silently after the
 first update; older versions show one "Update" tap). The download engine updates itself too.
+Before installing, Klipzu checks the APK against the release's `SHA256SUMS.txt` and GitHub's
+own checksum (both must agree; a release with neither is refused), that it is Klipzu, newer,
+and signed with the same key.
 
 **What it does (1.1):**
 - A download queue that survives closing the app: pause, resume, retry, cancel, 1–6 at once,
@@ -59,6 +68,21 @@ first update; older versions show one "Update" tap). The download engine updates
 - Library, a video player (picture-in-picture, chapters, subtitles, gestures) and a music player
   that keeps playing in the background, with playlists.
 - Trim a video or song into a new file, a home screen widget, English and Filipino.
+
+**New in 1.2:**
+- **Audio mixer** for Klipzu Music (Music › equalizer icon, or Settings › Tools): a 10-band
+  equalizer, bass and treble boost, vocal clarity, preamp, balance and 14 presets, plus your
+  own. It shapes what Klipzu plays as you listen; your files are never changed and other apps
+  aren't affected. "Prevent clipping" lowers the overall level by the biggest boost, and a
+  limiter always catches peaks. Presets are starting points, not a promise of the best sound
+  for every pair of headphones.
+- **Watermark Studio** (a file's menu in Library or Downloads, or Settings › Tools): blur,
+  cover, put your own image over, smooth-fill (video) or crop an area of **your own** photo or
+  video, with a before/after preview. It always saves a new file and keeps the original.
+  Everything runs on the phone. It is for marks you own or may change: it doesn't detect or
+  target other people's watermarks, platform logos or credits, and it can't remove invisible
+  provenance such as SynthID or Content Credentials. What was under an opaque mark can't be
+  recovered; smooth fill is a best guess.
 
 **Known limits:** paid streaming with copy protection (Netflix, Disney+, iWant…) is not
 supported and never will be. Sign-ins made in Klipzu's browser carry only cookie names and

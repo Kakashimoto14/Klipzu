@@ -106,6 +106,12 @@ fun MediaDetails(item: LocalMedia, onDismiss: () -> Unit) {
                 row(R.string.d_location, item.folder)
                 row(R.string.d_added, item.dateAdded.takeIf { it > 0 }?.let { Format.dateTime(it * 1000) })
                 row(R.string.lib_type, item.mime)
+                if (item.kind != LocalMedia.Kind.AUDIO && Thumbs.failed(item.uri)) {
+                    Text(
+                        stringResource(R.string.lib_no_preview), Modifier.padding(top = Space.s),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },

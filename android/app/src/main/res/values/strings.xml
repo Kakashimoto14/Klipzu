@@ -575,4 +575,5 @@
     <string name="set_tools">Tools</string>
     <string name="set_studio_desc">Change your own watermark on your photos and videos</string>
     <string name="set_mixer_desc">Equalizer, bass and treble for Klipzu Music</string>
+    <string name="lib_no_preview">This phone couldn\'t make a preview picture for this file, usually because of its format. The file itself was saved normally; tap it to play, or use Open with.</string>
 </resources>

@@ -44,7 +44,7 @@ data class MixerState(
 }
 
 /**
- * Starting points, not "the best sound" for every pair of headphones. Each stays within ±6 dB so
+ * Starting points, not "the best sound" for every pair of headphones. Each band stays within ±6 dB and the whole curve within about 8 dB, so
  * nothing distorts, and the automatic level keeps the loudest part where it was.
  */
 object Presets {
@@ -56,7 +56,7 @@ object Presets {
     val builtIn = listOf(
         p(FLAT,          0f,  0f,  0f,  0f,  0f,  0f,  0f,  0f,  0f,  0f),
         p("bass",        5f,  4f,  3f,  1f,  0f,  0f,  0f,  0f,  0f,  0f),
-        p("deep_bass",   6f,  5f,  2f,  0f, -1f,  0f,  0f,  0f,  0f,  0f, bass = 3f),
+        p("deep_bass",   5f,  4f,  2f,  0f, -1f,  0f,  0f,  0f,  0f,  0f, bass = 2f),
         p("balanced",    2f,  1.5f, 1f, 0f, -0.5f, 0f, 0.5f, 1f, 1.5f, 1f),
         p("vocal",      -2f, -1f,  0f,  1f,  2f,  3f,  3f,  2f,  0f, -1f),
         p("speech",     -6f, -4f, -2f,  0f,  1f,  3f,  4f,  3f,  0f, -2f, vocal = 0.5f),

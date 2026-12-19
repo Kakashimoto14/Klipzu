@@ -27,6 +27,9 @@ object Thumbs {
     // A few at a time so scrolling a big grid doesn't flood the disk.
     private val gate = Semaphore(4)
 
+    /** True when no thumbnail could be made for [uri] (often a format the phone can't preview; the file can still be fine). */
+    fun failed(uri: Uri): Boolean = synchronized(missing) { missing.any { it.startsWith("$uri@") } }
+
     suspend fun load(context: Context, uri: Uri, kind: LocalMedia.Kind, px: Int = 320): Bitmap? {
         val key = "$uri@$px"
         cache.get(key)?.let { return it }

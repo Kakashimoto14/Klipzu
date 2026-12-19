@@ -572,3 +572,4 @@ studio_err_space	Not enough free space. Editing this needs about %1$s.	Kulang an
 set_tools	Tools	Mga tool
 set_studio_desc	Change your own watermark on your photos and videos	Baguhin ang sarili mong watermark sa mga litrato at video mo
 set_mixer_desc	Equalizer, bass and treble for Klipzu Music	Equalizer, bass at treble para sa Klipzu Music
+lib_no_preview	This phone couldn't make a preview picture for this file, usually because of its format. The file itself was saved normally; tap it to play, or use Open with.	Hindi makagawa ang teleponong ito ng preview na larawan para sa file na ito, kadalasan dahil sa format nito. Normal na na-save ang file; i-tap ito para i-play, o gamitin ang Buksan gamit ang.
