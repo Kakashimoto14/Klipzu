@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,10 +63,9 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -111,8 +112,9 @@ import kotlinx.coroutines.delay
 private enum class MusicTab(val label: Int) { SONGS(R.string.music_songs), ALBUMS(R.string.music_albums), ARTISTS(R.string.music_artists), PLAYLISTS(R.string.music_playlists), FAVORITES(R.string.lib_favorites) }
 
 /** Songs, albums, artists, your playlists and favorites; plays in the background with lock screen controls. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Boolean) -> Unit) {
+fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Boolean) -> Unit, embedded: Boolean = false, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { MusicPlayer.connect(context) }
     if (nowPlayingOpen) {
@@ -155,10 +157,14 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
         MusicPlayer.play(context, items.map(LibraryViewModel::track), start)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        ScreenTitle(group?.title ?: stringResource(R.string.tab_music)) {
+    Column(modifier.fillMaxSize()) {
+        if (!embedded) ScreenTitle(group?.title ?: stringResource(R.string.tab_music)) {
             if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
             IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
+        }
+        if (embedded) Row(Modifier.fillMaxWidth().padding(horizontal = Space.screen), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
         }
         if (searching) {
@@ -168,8 +174,14 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
             )
         }
         if (group == null) {
-            ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = Space.l, containerColor = Color.Transparent, divider = {}) {
-                MusicTab.entries.forEach { t -> Tab(selected = tab == t, onClick = { tab = t }, text = { Text(stringResource(t.label)) }) }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+                horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                MusicTab.entries.forEach { t ->
+                    FilterChip(selected = tab == t, onClick = { tab = t; openGroup = null }, label = { Text(stringResource(t.label)) })
+                }
             }
         }
         val showGroups = group == null && tab in setOf(MusicTab.ALBUMS, MusicTab.ARTISTS, MusicTab.PLAYLISTS)
