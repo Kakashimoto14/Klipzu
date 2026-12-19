@@ -477,7 +477,7 @@ private fun ListRow(item: LocalMedia, selected: Boolean, favorite: Boolean, onCl
             .padding(Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MediaThumb(item, Modifier.size(64.dp).clip(MaterialTheme.shapes.small), 192)
+        MediaThumb(item, Modifier.size(width = 112.dp, height = 64.dp).clip(MaterialTheme.shapes.small), 192)
         Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
