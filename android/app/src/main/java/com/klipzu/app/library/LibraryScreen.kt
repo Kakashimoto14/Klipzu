@@ -108,7 +108,7 @@ import kotlinx.coroutines.launch
 
 private enum class LibTab(val label: Int, val icon: ImageVector) {
     VIDEOS(R.string.lib_videos, Icons.Rounded.Videocam),
-    AUDIO(R.string.lib_music, Icons.Rounded.MusicNote),
+    AUDIO(R.string.kind_audio, Icons.Rounded.MusicNote),
     PHOTOS(R.string.lib_photos, Icons.Rounded.Image),
     FAVORITES(R.string.lib_favorites, Icons.Rounded.Favorite),
     COLLECTIONS(R.string.lib_collections, Icons.Rounded.Folder),
