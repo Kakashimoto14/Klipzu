@@ -117,7 +117,7 @@ private enum class LibTab(val label: Int, val icon: ImageVector) {
 /** Everything you downloaded (or, if you allow it, everything on the phone), sorted and searchable. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LibraryScreen(vm: LibraryViewModel, onNowPlaying: (Boolean) -> Unit = {}) {
+fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPlaying: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val all by vm.all.collectAsState()
@@ -177,7 +177,7 @@ fun LibraryScreen(vm: LibraryViewModel, onNowPlaying: (Boolean) -> Unit = {}) {
     val shown = LibraryViewModel.sort(LibraryViewModel.search(group?.items ?: byKind, query), sort)
     val selectedItems = shown.filter { it.uri in selected }
 
-    BackHandler(selected.isNotEmpty() || openGroup != null || searching) {
+    BackHandler(!nowPlayingOpen && (selected.isNotEmpty() || openGroup != null || searching)) {
         when {
             selected.isNotEmpty() -> selected = emptySet()
             searching -> { searching = false; query = "" }
@@ -193,6 +193,11 @@ fun LibraryScreen(vm: LibraryViewModel, onNowPlaying: (Boolean) -> Unit = {}) {
             }
             else -> Open.media(context, item.uri, item.mime, item.title, shown.map { it.uri to it.mime })
         }
+    }
+
+    if (nowPlayingOpen) {
+        MusicScreen(vm, nowPlayingOpen = true, onNowPlaying = onNowPlaying, embedded = true, modifier = Modifier.fillMaxSize())
+        return
     }
 
     Column(Modifier.fillMaxSize()) {
