@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
@@ -66,7 +67,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -95,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.klipzu.app.R
 import com.klipzu.app.music.MusicPlayer
+import com.klipzu.app.music.MusicScreen
 import com.klipzu.app.trim.TrimActivity
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.Open
@@ -106,7 +108,7 @@ import kotlinx.coroutines.launch
 
 private enum class LibTab(val label: Int, val icon: ImageVector) {
     VIDEOS(R.string.lib_videos, Icons.Rounded.Videocam),
-    MUSIC(R.string.lib_music, Icons.Rounded.MusicNote),
+    AUDIO(R.string.lib_music, Icons.Rounded.MusicNote),
     PHOTOS(R.string.lib_photos, Icons.Rounded.Image),
     FAVORITES(R.string.lib_favorites, Icons.Rounded.Favorite),
     COLLECTIONS(R.string.lib_collections, Icons.Rounded.Folder),
@@ -115,7 +117,7 @@ private enum class LibTab(val label: Int, val icon: ImageVector) {
 /** Everything you downloaded (or, if you allow it, everything on the phone), sorted and searchable. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LibraryScreen(vm: LibraryViewModel) {
+fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPlaying: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val all by vm.all.collectAsState()
@@ -123,6 +125,12 @@ fun LibraryScreen(vm: LibraryViewModel) {
     val klipzuOnly by vm.klipzuOnly.collectAsState()
     val favorites by vm.favorites.collectAsState()
     val playlists by vm.playlists.collectAsState()
+    var libraryMenuOpen by remember { mutableStateOf(false) }
+
+    if (nowPlayingOpen) {
+        MusicScreen(vm, nowPlayingOpen = true, onNowPlaying = onNowPlaying, embedded = true, modifier = Modifier.fillMaxSize())
+        return
+    }
 
     var tab by rememberSaveable { mutableStateOf(LibTab.VIDEOS) }
     var grid by rememberSaveable { mutableStateOf(true) }
@@ -164,7 +172,7 @@ fun LibraryScreen(vm: LibraryViewModel) {
 
     val byKind = when (tab) {
         LibTab.VIDEOS -> all.filter { it.kind == LocalMedia.Kind.VIDEO }
-        LibTab.MUSIC -> all.filter { it.kind == LocalMedia.Kind.AUDIO }
+        LibTab.AUDIO -> all.filter { it.kind == LocalMedia.Kind.AUDIO }
         LibTab.PHOTOS -> all.filter { it.kind == LocalMedia.Kind.IMAGE }
         LibTab.FAVORITES -> all.filter { it.uri.toString() in favorites }
         LibTab.COLLECTIONS -> all
@@ -206,14 +214,27 @@ fun LibraryScreen(vm: LibraryViewModel) {
                 onDelete = { deleting = selectedItems },
             )
         } else {
-            ScreenTitle(group?.title ?: stringResource(R.string.tab_library)) {
+            val pageTitle = group?.title ?: when (tab) {
+                LibTab.FAVORITES -> stringResource(R.string.lib_favorites)
+                LibTab.COLLECTIONS -> stringResource(R.string.lib_collections)
+                else -> stringResource(R.string.tab_library)
+            }
+            ScreenTitle(pageTitle) {
                 if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
                 IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
-                SortMenu(sort) { sort = it }
-                IconButton(onClick = { grid = !grid }) {
+                if (tab == LibTab.AUDIO) IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
+                if (tab != LibTab.AUDIO) SortMenu(sort) { sort = it }
+                if (tab != LibTab.AUDIO) IconButton(onClick = { grid = !grid }) {
                     Icon(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, stringResource(if (grid) R.string.lib_as_list else R.string.lib_as_grid))
                 }
                 IconButton(onClick = { pickFiles.launch(arrayOf("video/*", "audio/*", "image/*")) }) { Icon(Icons.Rounded.Add, stringResource(R.string.lib_add_files)) }
+                Box {
+                    IconButton(onClick = { libraryMenuOpen = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more)) }
+                    DropdownMenu(libraryMenuOpen, { libraryMenuOpen = false }) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.lib_favorites)) }, leadingIcon = { Icon(Icons.Rounded.Favorite, null) }, onClick = { tab = LibTab.FAVORITES; openGroup = null; selected = emptySet(); libraryMenuOpen = false })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.lib_collections)) }, leadingIcon = { Icon(Icons.Rounded.Folder, null) }, onClick = { tab = LibTab.COLLECTIONS; openGroup = null; selected = emptySet(); libraryMenuOpen = false })
+                    }
+                }
             }
         }
         if (searching) {
@@ -225,8 +246,8 @@ fun LibraryScreen(vm: LibraryViewModel) {
             )
         }
         if (group == null) {
-            ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = Space.l, containerColor = Color.Transparent, divider = {}) {
-                LibTab.entries.forEach { t ->
+            if (tab in listOf(LibTab.VIDEOS, LibTab.AUDIO, LibTab.PHOTOS)) TabRow(selectedTabIndex = tab.ordinal, containerColor = Color.Transparent, divider = {}) {
+                LibTab.entries.take(3).forEach { t ->
                     Tab(
                         selected = tab == t,
                         onClick = { tab = t; selected = emptySet() },
@@ -252,6 +273,11 @@ fun LibraryScreen(vm: LibraryViewModel) {
                     TextButton(onClick = { notice = null }) { Text(stringResource(R.string.dismiss)) }
                 }
             }
+        }
+
+        if (tab == LibTab.AUDIO) {
+            MusicScreen(vm, nowPlayingOpen = false, onNowPlaying = onNowPlaying, embedded = true, modifier = Modifier.weight(1f))
+            return@Column
         }
 
         val emptyList = if (tab == LibTab.COLLECTIONS && group == null) groups.isEmpty() else shown.isEmpty()
