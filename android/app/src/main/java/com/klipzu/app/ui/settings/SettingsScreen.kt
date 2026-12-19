@@ -109,6 +109,8 @@ fun SettingsScreen(settings: Settings) {
         "about" to stringResource(R.string.set_about),
     )
     fun show(category: String) = selectedCategory == "all" || selectedCategory == category
+    val settingsScroll = rememberScrollState()
+    LaunchedEffect(selectedCategory) { settingsScroll.scrollTo(0) }
 
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
@@ -130,7 +132,7 @@ fun SettingsScreen(settings: Settings) {
                 )
             }
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = Space.xxl)) {
+        Column(Modifier.weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
         if (show("queue")) {
             UpdatesCard(s, settings)
 
