@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +32,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -91,19 +93,57 @@ fun SettingsScreen(settings: Settings) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     fun set(block: (AppSettings) -> AppSettings) = scope.launch { settings.update(block) }
+    var selectedCategory by remember { mutableStateOf("all") }
+    val categories = listOf(
+        "all" to "All",
+        "queue" to stringResource(R.string.set_queue),
+        "quality" to stringResource(R.string.set_quality),
+        "files" to stringResource(R.string.set_files),
+        "network" to stringResource(R.string.set_network),
+        "sharing" to stringResource(R.string.set_sharing),
+        "player" to stringResource(R.string.set_player),
+        "tools" to stringResource(R.string.set_tools),
+        "look" to stringResource(R.string.set_look),
+        "privacy" to stringResource(R.string.set_privacy),
+        "storage" to stringResource(R.string.set_storage),
+        "about" to stringResource(R.string.set_about),
+    )
+    fun show(category: String) = selectedCategory == "all" || selectedCategory == category
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = Space.xxl)) {
+    Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
+        Text(
+            "Personalize downloads, playback, storage and privacy.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = Space.screen, end = Space.screen, bottom = Space.m),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.screen),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            categories.forEach { (key, label) ->
+                FilterChip(
+                    selected = selectedCategory == key,
+                    onClick = { selectedCategory = key },
+                    label = { Text(label) },
+                )
+            }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = Space.xxl)) {
+        if (show("queue")) {
+            UpdatesCard(s, settings)
 
-        UpdatesCard(s, settings)
-
-        // Queue
+            // Queue
         Section(stringResource(R.string.set_queue))
         Choice(stringResource(R.string.set_parallel), (1..6).map { it to it.toString() }, s.maxConcurrent) { v -> set { it.copy(maxConcurrent = v) } }
         Toggle(stringResource(R.string.set_wifi_only), stringResource(R.string.set_wifi_only_desc), s.wifiOnly) { v -> set { it.copy(wifiOnly = v) } }
         Toggle(stringResource(R.string.set_notify_done), stringResource(R.string.set_notify_done_desc), s.notifyFinished) { v -> set { it.copy(notifyFinished = v) } }
         Choice(stringResource(R.string.set_max_collection), listOf(50, 100, 200, 500, 1000, 2000).map { it to Format.number(it.toLong()) }, s.maxCollection) { v -> set { it.copy(maxCollection = v) } }
 
+        }
+
+        if (show("quality")) {
         // Quality
         Section(stringResource(R.string.set_quality))
         Choice(stringResource(R.string.set_default_profile), Profile.entries.map { it to Downloads.profileLabel(context, it) }, s.defaultProfile) { v -> set { it.copy(defaultProfile = v) } }
@@ -139,6 +179,9 @@ fun SettingsScreen(settings: Settings) {
         Toggle(stringResource(R.string.set_sponsor), stringResource(R.string.set_sponsor_desc), s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } }
         Toggle(stringResource(R.string.set_turbo), stringResource(R.string.set_turbo_desc), s.turbo) { v -> set { it.copy(turbo = v) } }
 
+        }
+
+        if (show("files")) {
         // Files and folders
         Section(stringResource(R.string.set_files))
         FileNameSetting(s.filenameTemplate) { v -> set { it.copy(filenameTemplate = v) } }
@@ -155,10 +198,16 @@ fun SettingsScreen(settings: Settings) {
         FolderSetting(stringResource(R.string.set_folder_music), MediaSaver.Category.MUSIC, s.folderMusic) { v -> set { it.copy(folderMusic = v) } }
         FolderSetting(stringResource(R.string.set_folder_photo), MediaSaver.Category.PHOTO, s.folderPhoto) { v -> set { it.copy(folderPhoto = v) } }
 
+        }
+
+        if (show("network")) {
         // Network
         Section(stringResource(R.string.set_network))
         Toggle(stringResource(R.string.set_secure_dns), stringResource(R.string.set_secure_dns_desc), s.secureDns) { v -> set { it.copy(secureDns = v) } }
 
+        }
+
+        if (show("sharing")) {
         // Sharing and clipboard
         Section(stringResource(R.string.set_sharing))
         Choice(
@@ -178,15 +227,24 @@ fun SettingsScreen(settings: Settings) {
             Toggle(stringResource(R.string.set_clip_download), stringResource(R.string.set_clip_download_desc), s.clipboardAutoDownload) { v -> set { it.copy(clipboardAutoDownload = v) } }
         }
 
+        }
+
+        if (show("player")) {
         // Player
         Section(stringResource(R.string.set_player))
         Toggle(stringResource(R.string.set_resume), stringResource(R.string.set_resume_desc), s.resumePlayback) { v -> set { it.copy(resumePlayback = v) } }
 
+        }
+
+        if (show("tools")) {
         // Tools
         Section(stringResource(R.string.set_tools))
         Info(stringResource(R.string.mix_title), stringResource(R.string.set_mixer_desc)) { com.klipzu.app.audio.MixerActivity.start(context) }
         Info(stringResource(R.string.studio_title), stringResource(R.string.set_studio_desc)) { com.klipzu.app.studio.StudioActivity.start(context) }
 
+        }
+
+        if (show("look")) {
         // Look
         Section(stringResource(R.string.set_look))
         Choice(
@@ -210,15 +268,24 @@ fun SettingsScreen(settings: Settings) {
             }
         }
 
+        }
+
+        if (show("privacy")) {
         // Privacy
         Section(stringResource(R.string.set_privacy))
         SignedInSites()
 
+        }
+
+        if (show("storage")) {
         // Storage and diagnostics
         Section(stringResource(R.string.set_storage))
         StorageSetting()
         DiagnosticsSetting()
 
+        }
+
+        if (show("about")) {
         // About
         Section(stringResource(R.string.set_about))
         Info(stringResource(R.string.set_where), stringResource(R.string.set_where_desc))
@@ -234,6 +301,8 @@ fun SettingsScreen(settings: Settings) {
                 Text("Klipzu ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.set_about_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        }
         }
     }
 }
