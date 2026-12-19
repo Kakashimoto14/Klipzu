@@ -80,8 +80,20 @@ fun Pill(text: String, modifier: Modifier = Modifier, color: Color = MaterialThe
 /** A screen's title. */
 @Composable
 fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
-    Row(modifier.fillMaxWidth().padding(start = Space.screen, end = Space.s, top = Space.m, bottom = Space.xs), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f).semantics { heading() })
+    Row(
+        modifier.fillMaxWidth().padding(
+            start = Space.screen,
+            end = Space.screen,
+            top = Space.l,
+            bottom = Space.s,
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
         trailing()
     }
 }
