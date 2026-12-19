@@ -225,7 +225,11 @@ private fun LinkBox(
     input: String, loading: Boolean, hasError: Boolean, engine: Engine.State,
     onInput: (String) -> Unit, onPaste: () -> Unit, onClear: () -> Unit, onGo: () -> Unit,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.animateContentSize(),
+    ) {
         Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
             OutlinedTextField(
                 value = input,
