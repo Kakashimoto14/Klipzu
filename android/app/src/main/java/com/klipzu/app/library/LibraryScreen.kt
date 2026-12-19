@@ -117,7 +117,7 @@ private enum class LibTab(val label: Int, val icon: ImageVector) {
 /** Everything you downloaded (or, if you allow it, everything on the phone), sorted and searchable. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPlaying: (Boolean) -> Unit = {}) {
+fun LibraryScreen(vm: LibraryViewModel, onNowPlaying: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val all by vm.all.collectAsState()
@@ -126,11 +126,6 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
     val favorites by vm.favorites.collectAsState()
     val playlists by vm.playlists.collectAsState()
     var libraryMenuOpen by remember { mutableStateOf(false) }
-
-    if (nowPlayingOpen) {
-        MusicScreen(vm, nowPlayingOpen = true, onNowPlaying = onNowPlaying, embedded = true, modifier = Modifier.fillMaxSize())
-        return
-    }
 
     var tab by rememberSaveable { mutableStateOf(LibTab.VIDEOS) }
     var grid by rememberSaveable { mutableStateOf(true) }
@@ -221,7 +216,7 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
             }
             ScreenTitle(pageTitle) {
                 if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
-                IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
+                if (tab != LibTab.AUDIO) IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
                 if (tab == LibTab.AUDIO) IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
                 if (tab != LibTab.AUDIO) SortMenu(sort) { sort = it }
                 if (tab != LibTab.AUDIO) IconButton(onClick = { grid = !grid }) {
