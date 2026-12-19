@@ -142,7 +142,7 @@ fun DownloadsScreen() {
             return@Column
         }
 
-        LazyColumn(contentPadding = PaddingValues(start = Space.l, end = Space.l, bottom = Space.xxl), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(contentPadding = PaddingValues(horizontal = Space.screen, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             if (pending.isNotEmpty()) {
                 item("qh") { SectionHeader(stringResource(R.string.in_progress, pending.size), Modifier.padding(start = 0.dp)) }
                 items(pending, key = { it.id }) { item ->
