@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -61,10 +65,9 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -111,8 +114,9 @@ import kotlinx.coroutines.delay
 private enum class MusicTab(val label: Int) { SONGS(R.string.music_songs), ALBUMS(R.string.music_albums), ARTISTS(R.string.music_artists), PLAYLISTS(R.string.music_playlists), FAVORITES(R.string.lib_favorites) }
 
 /** Songs, albums, artists, your playlists and favorites; plays in the background with lock screen controls. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Boolean) -> Unit) {
+fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Boolean) -> Unit, embedded: Boolean = false, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { MusicPlayer.connect(context) }
     if (nowPlayingOpen) {
@@ -122,7 +126,8 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
     val all by vm.all.collectAsState()
     val favorites by vm.favorites.collectAsState()
     val playlists by vm.playlists.collectAsState()
-    val songs = remember(all) { LibraryViewModel.sort(all.filter { it.kind == LocalMedia.Kind.AUDIO }, SortBy.NAME) }
+    var sort by rememberSaveable { mutableStateOf(SortBy.NEWEST) }
+    val songs = remember(all, sort) { LibraryViewModel.sort(all.filter { it.kind == LocalMedia.Kind.AUDIO }, sort) }
     var tab by rememberSaveable { mutableStateOf(MusicTab.SONGS) }
     var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -155,10 +160,16 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
         MusicPlayer.play(context, items.map(LibraryViewModel::track), start)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        ScreenTitle(group?.title ?: stringResource(R.string.tab_music)) {
+    Column(modifier.fillMaxSize()) {
+        if (!embedded) ScreenTitle(group?.title ?: stringResource(R.string.tab_music)) {
             if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
+            AudioSortMenu(sort) { sort = it }
             IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
+        }
+        if (embedded) Row(Modifier.fillMaxWidth().padding(horizontal = Space.screen), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            AudioSortMenu(sort) { sort = it }
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
         }
         if (searching) {
@@ -168,8 +179,14 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
             )
         }
         if (group == null) {
-            ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = Space.l, containerColor = Color.Transparent, divider = {}) {
-                MusicTab.entries.forEach { t -> Tab(selected = tab == t, onClick = { tab = t }, text = { Text(stringResource(t.label)) }) }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+                horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                MusicTab.entries.forEach { t ->
+                    FilterChip(selected = tab == t, onClick = { tab = t; openGroup = null }, label = { Text(stringResource(t.label)) })
+                }
             }
         }
         val showGroups = group == null && tab in setOf(MusicTab.ALBUMS, MusicTab.ARTISTS, MusicTab.PLAYLISTS)
@@ -197,8 +214,9 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
                         trailingContent = {
                             if (g.playlistId != null) PlaylistMenu(onRename = { renamingPlaylist = g }, onDelete = { deletingPlaylist = g })
                         },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable { openGroup = g.key },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.xs)
+                            .clip(MaterialTheme.shapes.medium).clickable { openGroup = g.key },
                     )
                 }
             } else {
@@ -239,6 +257,32 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
             stringResource(R.string.playlist_delete_title, g.title), stringResource(R.string.playlist_delete_body), stringResource(R.string.delete),
             onConfirm = { vm.deletePlaylist(g.playlistId!!); if (openGroup == g.key) openGroup = null }, onDismiss = { deletingPlaylist = null },
         )
+    }
+}
+
+@Composable
+private fun AudioSortMenu(current: SortBy, onPick: (SortBy) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, stringResource(R.string.lib_sort)) }
+        DropdownMenu(open, { open = false }) {
+            SortBy.entries.forEach { option ->
+                val label = stringResource(
+                    when (option) {
+                        SortBy.NEWEST -> R.string.sort_newest
+                        SortBy.OLDEST -> R.string.sort_oldest
+                        SortBy.NAME -> R.string.sort_name
+                        SortBy.SIZE -> R.string.sort_size
+                        SortBy.LENGTH -> R.string.sort_length
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = { onPick(option); open = false },
+                    trailingIcon = { if (option == current) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary) },
+                )
+            }
+        }
     }
 }
 
@@ -285,8 +329,9 @@ private fun SongRow(
                 }
             }
         },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.xs)
+            .clip(MaterialTheme.shapes.medium).clickable(onClick = onClick),
     )
 }
 

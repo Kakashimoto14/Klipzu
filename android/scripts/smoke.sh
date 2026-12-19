@@ -42,6 +42,16 @@ try_link soundcloud "https://soundcloud.com/forss/flickermood" "Download audio"
 $UI tap "Settings"; sleep 3; echo "--- settings:"; $UI texts; $UI shot settings
 
 # 1.2 tools open from Settings > Tools without crashing.
+# Settings now uses a category selector instead of showing every category in one long page.
+if $UI tap "All"; then
+  if $UI tap "Tools"; then
+    sleep 2
+  else
+    echo "Could not open the Settings Tools category"; $UI texts; fail=1
+  fi
+else
+  echo "Could not open the Settings category selector"; $UI texts; fail=1
+fi
 if $UI tap "Audio mixer"; then
   if $UI wait "Presets" 20; then echo "--- mixer:"; $UI texts; $UI shot mixer; else echo "Audio mixer didn't open"; $UI texts; fail=1; fi
   adb shell input keyevent KEYCODE_BACK; sleep 2

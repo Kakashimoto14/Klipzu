@@ -9,7 +9,10 @@ import android.provider.Settings as AndroidSettings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -24,12 +27,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -90,19 +96,62 @@ fun SettingsScreen(settings: Settings) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     fun set(block: (AppSettings) -> AppSettings) = scope.launch { settings.update(block) }
+    var selectedCategory by remember { mutableStateOf("all") }
+    var categoryMenuOpen by remember { mutableStateOf(false) }
+    val categories = listOf(
+        "all" to "All",
+        "queue" to stringResource(R.string.set_queue),
+        "quality" to stringResource(R.string.set_quality),
+        "files" to stringResource(R.string.set_files),
+        "network" to stringResource(R.string.set_network),
+        "sharing" to stringResource(R.string.set_sharing),
+        "player" to stringResource(R.string.set_player),
+        "tools" to stringResource(R.string.set_tools),
+        "look" to stringResource(R.string.set_look),
+        "privacy" to stringResource(R.string.set_privacy),
+        "storage" to stringResource(R.string.set_storage),
+        "about" to stringResource(R.string.set_about),
+    )
+    fun show(category: String) = selectedCategory == "all" || selectedCategory == category
+    val settingsScroll = rememberScrollState()
+    LaunchedEffect(selectedCategory) { settingsScroll.scrollTo(0) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = Space.xxl)) {
+    Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
+        Text(
+            "Choose a category to manage downloads, playback, storage and privacy.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = Space.screen, end = Space.screen, bottom = Space.m),
+        )
+        Box(Modifier.fillMaxWidth().padding(horizontal = Space.screen)) {
+            OutlinedButton(onClick = { categoryMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(categories.first { it.first == selectedCategory }.second, modifier = Modifier.weight(1f))
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+            }
+            DropdownMenu(expanded = categoryMenuOpen, onDismissRequest = { categoryMenuOpen = false }) {
+                categories.forEach { (key, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        onClick = { selectedCategory = key; categoryMenuOpen = false },
+                    )
+                }
+            }
+        }
+        Column(Modifier.animateContentSize().weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
+        if (show("queue")) {
+            UpdatesCard(s, settings)
 
-        UpdatesCard(s, settings)
-
-        // Queue
+            // Queue
         Section(stringResource(R.string.set_queue))
         Choice(stringResource(R.string.set_parallel), (1..6).map { it to it.toString() }, s.maxConcurrent) { v -> set { it.copy(maxConcurrent = v) } }
         Toggle(stringResource(R.string.set_wifi_only), stringResource(R.string.set_wifi_only_desc), s.wifiOnly) { v -> set { it.copy(wifiOnly = v) } }
         Toggle(stringResource(R.string.set_notify_done), stringResource(R.string.set_notify_done_desc), s.notifyFinished) { v -> set { it.copy(notifyFinished = v) } }
         Choice(stringResource(R.string.set_max_collection), listOf(50, 100, 200, 500, 1000, 2000).map { it to Format.number(it.toLong()) }, s.maxCollection) { v -> set { it.copy(maxCollection = v) } }
 
+        }
+
+        if (show("quality")) {
         // Quality
         Section(stringResource(R.string.set_quality))
         Choice(stringResource(R.string.set_default_profile), Profile.entries.map { it to Downloads.profileLabel(context, it) }, s.defaultProfile) { v -> set { it.copy(defaultProfile = v) } }
@@ -138,6 +187,9 @@ fun SettingsScreen(settings: Settings) {
         Toggle(stringResource(R.string.set_sponsor), stringResource(R.string.set_sponsor_desc), s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } }
         Toggle(stringResource(R.string.set_turbo), stringResource(R.string.set_turbo_desc), s.turbo) { v -> set { it.copy(turbo = v) } }
 
+        }
+
+        if (show("files")) {
         // Files and folders
         Section(stringResource(R.string.set_files))
         FileNameSetting(s.filenameTemplate) { v -> set { it.copy(filenameTemplate = v) } }
@@ -154,10 +206,16 @@ fun SettingsScreen(settings: Settings) {
         FolderSetting(stringResource(R.string.set_folder_music), MediaSaver.Category.MUSIC, s.folderMusic) { v -> set { it.copy(folderMusic = v) } }
         FolderSetting(stringResource(R.string.set_folder_photo), MediaSaver.Category.PHOTO, s.folderPhoto) { v -> set { it.copy(folderPhoto = v) } }
 
+        }
+
+        if (show("network")) {
         // Network
         Section(stringResource(R.string.set_network))
         Toggle(stringResource(R.string.set_secure_dns), stringResource(R.string.set_secure_dns_desc), s.secureDns) { v -> set { it.copy(secureDns = v) } }
 
+        }
+
+        if (show("sharing")) {
         // Sharing and clipboard
         Section(stringResource(R.string.set_sharing))
         Choice(
@@ -177,15 +235,24 @@ fun SettingsScreen(settings: Settings) {
             Toggle(stringResource(R.string.set_clip_download), stringResource(R.string.set_clip_download_desc), s.clipboardAutoDownload) { v -> set { it.copy(clipboardAutoDownload = v) } }
         }
 
+        }
+
+        if (show("player")) {
         // Player
         Section(stringResource(R.string.set_player))
         Toggle(stringResource(R.string.set_resume), stringResource(R.string.set_resume_desc), s.resumePlayback) { v -> set { it.copy(resumePlayback = v) } }
 
+        }
+
+        if (show("tools")) {
         // Tools
         Section(stringResource(R.string.set_tools))
         Info(stringResource(R.string.mix_title), stringResource(R.string.set_mixer_desc)) { com.klipzu.app.audio.MixerActivity.start(context) }
         Info(stringResource(R.string.studio_title), stringResource(R.string.set_studio_desc)) { com.klipzu.app.studio.StudioActivity.start(context) }
 
+        }
+
+        if (show("look")) {
         // Look
         Section(stringResource(R.string.set_look))
         Choice(
@@ -209,15 +276,24 @@ fun SettingsScreen(settings: Settings) {
             }
         }
 
+        }
+
+        if (show("privacy")) {
         // Privacy
         Section(stringResource(R.string.set_privacy))
         SignedInSites()
 
+        }
+
+        if (show("storage")) {
         // Storage and diagnostics
         Section(stringResource(R.string.set_storage))
         StorageSetting()
         DiagnosticsSetting()
 
+        }
+
+        if (show("about")) {
         // About
         Section(stringResource(R.string.set_about))
         Info(stringResource(R.string.set_where), stringResource(R.string.set_where_desc))
@@ -234,6 +310,8 @@ fun SettingsScreen(settings: Settings) {
                 Text(stringResource(R.string.set_about_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        }
+        }
     }
 }
 
@@ -244,7 +322,7 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
     val scope = rememberCoroutineScope()
     var engineBusy by remember { mutableStateOf(false) }
 
-    Surface(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary)
@@ -343,12 +421,18 @@ private fun FolderSetting(title: String, category: MediaSaver.Category, tree: St
         usable -> MediaSaver.folderLabel(context, tree) ?: tree
         else -> stringResource(R.string.set_folder_gone, MediaSaver.defaultFolder(category))
     }
-    Row(Modifier.fillMaxWidth().clickable { pick.launch(null) }.padding(horizontal = Space.screen, vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(label, style = MaterialTheme.typography.bodySmall, color = if (tree != null && !usable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(Modifier.fillMaxWidth().clickable { pick.launch(null) }.padding(horizontal = Space.m, vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(label, style = MaterialTheme.typography.bodySmall, color = if (tree != null && !usable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (tree != null) TextButton(onClick = { MediaSaver.releaseAccess(context, tree); onChange(null) }) { Text(stringResource(R.string.set_reset)) }
         }
-        if (tree != null) TextButton(onClick = { MediaSaver.releaseAccess(context, tree); onChange(null) }) { Text(stringResource(R.string.set_reset)) }
     }
 }
 
@@ -462,29 +546,49 @@ private fun SignedInSites() {
 
 @Composable
 private fun Section(title: String) {
-    Text(
-        title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = Space.screen, top = Space.xl, bottom = Space.xs).semantics { heading() },
-    )
+    Column(
+        Modifier.fillMaxWidth().padding(start = Space.screen, end = Space.screen, top = Space.xl, bottom = Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { heading() },
+        )
+    }
 }
 
 @Composable
 private fun Toggle(title: String, body: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!value) }.padding(horizontal = Space.screen, vertical = Space.m),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(Modifier.weight(1f).padding(end = Space.m)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 68.dp)
+                .toggleable(value = value, role = Role.Switch, onValueChange = onChange)
+                .padding(horizontal = Space.m, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = Space.m), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = value, onCheckedChange = null)
         }
-        Switch(checked = value, onCheckedChange = null)
     }
 }
 
 @Composable
 private fun CompactToggle(title: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!value) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = value, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(checked = value, onCheckedChange = null)
     }
@@ -493,9 +597,26 @@ private fun CompactToggle(title: String, value: Boolean, onChange: (Boolean) -> 
 @Composable
 private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, onChange: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = Space.screen, vertical = Space.m)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(options.firstOrNull { it.first == value }?.second ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 68.dp).clickable { open = true }
+                .padding(horizontal = Space.m, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    options.firstOrNull { it.first == value }?.second ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
     if (open) {
         AlertDialog(
@@ -521,11 +642,25 @@ private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, 
 
 @Composable
 private fun Info(title: String, body: String, onClick: (() -> Unit)? = null) {
-    Column(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = Space.screen, vertical = Space.m),
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .heightIn(min = 68.dp)
+                .padding(horizontal = Space.m, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (onClick != null) {
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
