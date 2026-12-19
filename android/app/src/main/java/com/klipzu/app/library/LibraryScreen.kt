@@ -293,7 +293,7 @@ fun LibraryScreen(vm: LibraryViewModel, onNowPlaying: (Boolean) -> Unit = {}) {
         }
 
         LazyVerticalGrid(
-            columns = if (grid) GridCells.Adaptive(112.dp) else GridCells.Fixed(1),
+            columns = if (grid) GridCells.Adaptive(if (tab == LibTab.VIDEOS) 156.dp else 112.dp) else GridCells.Fixed(1),
             contentPadding = PaddingValues(horizontal = Space.screen, vertical = Space.s),
             horizontalArrangement = Arrangement.spacedBy(Space.s),
             verticalArrangement = Arrangement.spacedBy(Space.s),
@@ -428,25 +428,41 @@ fun MediaThumb(item: LocalMedia, modifier: Modifier, px: Int = 320) {
 @Composable
 private fun GridTile(item: LocalMedia, selected: Boolean, favorite: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
     val desc = listOfNotNull(item.title, item.durationMs.takeIf { it > 0 }?.let { Format.durationMs(it) }).joinToString(", ")
-    Box(
-        Modifier.aspectRatio(1f).clip(MaterialTheme.shapes.medium)
-            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier)
+    val video = item.kind == LocalMedia.Kind.VIDEO
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f) else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLong)
-            .semantics { contentDescription = desc; this.selected = selected },
+            .semantics { contentDescription = desc; this.selected = selected }
+            .padding(Space.xs),
     ) {
-        MediaThumb(item, Modifier.fillMaxSize())
-        if (item.durationMs > 0) {
-            Text(
-                Format.durationMs(item.durationMs),
-                Modifier.align(Alignment.BottomEnd).padding(Space.xs).background(Color.Black.copy(alpha = 0.6f), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.labelSmall, color = Color.White,
-            )
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(if (video) 16f / 9f else 1f)
+                .clip(MaterialTheme.shapes.medium)
+                .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier),
+        ) {
+            MediaThumb(item, Modifier.fillMaxSize())
+            if (item.durationMs > 0) {
+                Text(
+                    Format.durationMs(item.durationMs),
+                    Modifier.align(Alignment.BottomEnd).padding(Space.xs).background(Color.Black.copy(alpha = 0.72f), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall, color = Color.White,
+                )
+            }
+            if (favorite) Icon(Icons.Rounded.Favorite, null, Modifier.align(Alignment.TopStart).padding(Space.xs).size(18.dp), tint = Color.White)
+            if (selected) Icon(Icons.Rounded.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(Space.xs), tint = MaterialTheme.colorScheme.primary)
+            if (video && !selected) {
+                Icon(Icons.Rounded.PlayArrow, null, Modifier.align(Alignment.Center).size(32.dp).background(Color.Black.copy(alpha = 0.48f), CircleShape).padding(4.dp), tint = Color.White)
+            }
         }
-        if (favorite) Icon(Icons.Rounded.Favorite, null, Modifier.align(Alignment.TopStart).padding(Space.xs).size(18.dp), tint = Color.White)
-        if (selected) Icon(Icons.Rounded.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(Space.xs), tint = MaterialTheme.colorScheme.primary)
-        if (item.kind == LocalMedia.Kind.VIDEO && !selected) {
-            Icon(Icons.Rounded.PlayArrow, null, Modifier.align(Alignment.Center).size(32.dp).background(Color.Black.copy(alpha = 0.4f), CircleShape).padding(4.dp), tint = Color.White)
-        }
+        Spacer(Modifier.size(Space.xs))
+        Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+        val meta = listOfNotNull(
+            item.site ?: item.folder?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
+            Format.size(item.size),
+        ).joinToString(" · ")
+        if (meta.isNotBlank()) Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
