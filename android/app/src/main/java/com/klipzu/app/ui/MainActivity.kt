@@ -36,6 +36,7 @@ import com.klipzu.app.R
 import com.klipzu.app.download.Downloads
 import com.klipzu.app.library.LibraryScreen
 import com.klipzu.app.library.LibraryViewModel
+import com.klipzu.app.music.MusicScreen
 import com.klipzu.app.music.MiniPlayer
 import com.klipzu.app.music.MusicPlayer
 import androidx.compose.material3.Badge
@@ -281,7 +282,7 @@ private fun Root(
                             onDownloadStarted = { askNotifications() },
                         )
                         Tab.DOWNLOADS -> DownloadsScreen()
-                        Tab.LIBRARY -> LibraryScreen(library, nowPlaying, onNowPlaying)
+                        Tab.LIBRARY -> if (nowPlaying) MusicScreen(library, true, onNowPlaying) else LibraryScreen(library, onNowPlaying)
                         Tab.SETTINGS -> SettingsScreen(settings)
                     }
                 }
