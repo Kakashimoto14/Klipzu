@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -124,7 +125,8 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
     val all by vm.all.collectAsState()
     val favorites by vm.favorites.collectAsState()
     val playlists by vm.playlists.collectAsState()
-    val songs = remember(all) { LibraryViewModel.sort(all.filter { it.kind == LocalMedia.Kind.AUDIO }, SortBy.NAME) }
+    var sort by rememberSaveable { mutableStateOf(SortBy.NEWEST) }
+    val songs = remember(all, sort) { LibraryViewModel.sort(all.filter { it.kind == LocalMedia.Kind.AUDIO }, sort) }
     var tab by rememberSaveable { mutableStateOf(MusicTab.SONGS) }
     var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -160,11 +162,13 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
     Column(modifier.fillMaxSize()) {
         if (!embedded) ScreenTitle(group?.title ?: stringResource(R.string.tab_music)) {
             if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
+            AudioSortMenu(sort) { sort = it }
             IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
         }
         if (embedded) Row(Modifier.fillMaxWidth().padding(horizontal = Space.screen), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
+            AudioSortMenu(sort) { sort = it }
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
         }
         if (searching) {
@@ -252,6 +256,32 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
             stringResource(R.string.playlist_delete_title, g.title), stringResource(R.string.playlist_delete_body), stringResource(R.string.delete),
             onConfirm = { vm.deletePlaylist(g.playlistId!!); if (openGroup == g.key) openGroup = null }, onDismiss = { deletingPlaylist = null },
         )
+    }
+}
+
+@Composable
+private fun AudioSortMenu(current: SortBy, onPick: (SortBy) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, stringResource(R.string.lib_sort)) }
+        DropdownMenu(open, { open = false }) {
+            SortBy.entries.forEach { option ->
+                val label = stringResource(
+                    when (option) {
+                        SortBy.NEWEST -> R.string.sort_newest
+                        SortBy.OLDEST -> R.string.sort_oldest
+                        SortBy.NAME -> R.string.sort_name
+                        SortBy.SIZE -> R.string.sort_size
+                        SortBy.LENGTH -> R.string.sort_length
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = { onPick(option); open = false },
+                    trailingIcon = { if (option == current) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary) },
+                )
+            }
+        }
     }
 }
 
