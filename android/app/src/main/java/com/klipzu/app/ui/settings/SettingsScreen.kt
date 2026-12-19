@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -462,29 +463,48 @@ private fun SignedInSites() {
 
 @Composable
 private fun Section(title: String) {
-    Text(
-        title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = Space.screen, top = Space.xl, bottom = Space.xs).semantics { heading() },
-    )
+    Column(
+        Modifier.fillMaxWidth().padding(start = Space.screen, end = Space.screen, top = Space.xl, bottom = Space.xs),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { heading() },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+    }
 }
 
 @Composable
 private fun Toggle(title: String, body: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!value) }.padding(horizontal = Space.screen, vertical = Space.m),
+        Modifier.fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(role = Role.Switch) { onChange(!value) }
+            .padding(horizontal = Space.screen, vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = Space.m)) {
+        Column(Modifier.weight(1f).padding(end = Space.m), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = value, onCheckedChange = null)
     }
+    HorizontalDivider(
+        Modifier.padding(start = Space.screen, end = Space.screen),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    )
 }
 
 @Composable
 private fun CompactToggle(title: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!value) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(role = Role.Switch) { onChange(!value) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(checked = value, onCheckedChange = null)
     }
@@ -493,10 +513,25 @@ private fun CompactToggle(title: String, value: Boolean, onChange: (Boolean) -> 
 @Composable
 private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, onChange: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = Space.screen, vertical = Space.m)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(options.firstOrNull { it.first == value }?.second ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { open = true }
+            .padding(horizontal = Space.screen, vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                options.firstOrNull { it.first == value }?.second ?: "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    HorizontalDivider(
+        Modifier.padding(start = Space.screen, end = Space.screen),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    )
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
@@ -521,11 +556,23 @@ private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, 
 
 @Composable
 private fun Info(title: String, body: String, onClick: (() -> Unit)? = null) {
-    Column(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = Space.screen, vertical = Space.m),
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = Space.screen, vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onClick != null) {
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
+    HorizontalDivider(
+        Modifier.padding(start = Space.screen, end = Space.screen),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    )
 }
