@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -34,7 +33,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -96,6 +96,7 @@ fun SettingsScreen(settings: Settings) {
     val context = LocalContext.current
     fun set(block: (AppSettings) -> AppSettings) = scope.launch { settings.update(block) }
     var selectedCategory by remember { mutableStateOf("all") }
+    var categoryMenuOpen by remember { mutableStateOf(false) }
     val categories = listOf(
         "all" to "All",
         "queue" to stringResource(R.string.set_queue),
@@ -117,21 +118,23 @@ fun SettingsScreen(settings: Settings) {
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
         Text(
-            "Personalize downloads, playback, storage and privacy.",
+            "Choose a category to manage downloads, playback, storage and privacy.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = Space.screen, end = Space.screen, bottom = Space.m),
         )
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.screen),
-            horizontalArrangement = Arrangement.spacedBy(Space.s),
-        ) {
-            categories.forEach { (key, label) ->
-                FilterChip(
-                    selected = selectedCategory == key,
-                    onClick = { selectedCategory = key },
-                    label = { Text(label) },
-                )
+        Box(Modifier.fillMaxWidth().padding(horizontal = Space.screen)) {
+            OutlinedButton(onClick = { categoryMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(categories.first { it.first == selectedCategory }.second, modifier = Modifier.weight(1f))
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+            }
+            DropdownMenu(expanded = categoryMenuOpen, onDismissRequest = { categoryMenuOpen = false }) {
+                categories.forEach { (key, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        onClick = { selectedCategory = key; categoryMenuOpen = false },
+                    )
+                }
             }
         }
         Column(Modifier.animateContentSize().weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
