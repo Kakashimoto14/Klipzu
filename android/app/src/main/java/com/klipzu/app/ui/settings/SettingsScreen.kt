@@ -416,12 +416,18 @@ private fun FolderSetting(title: String, category: MediaSaver.Category, tree: St
         usable -> MediaSaver.folderLabel(context, tree) ?: tree
         else -> stringResource(R.string.set_folder_gone, MediaSaver.defaultFolder(category))
     }
-    Row(Modifier.fillMaxWidth().clickable { pick.launch(null) }.padding(horizontal = Space.screen, vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(label, style = MaterialTheme.typography.bodySmall, color = if (tree != null && !usable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(Modifier.fillMaxWidth().clickable { pick.launch(null) }.padding(horizontal = Space.m, vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(label, style = MaterialTheme.typography.bodySmall, color = if (tree != null && !usable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (tree != null) TextButton(onClick = { MediaSaver.releaseAccess(context, tree); onChange(null) }) { Text(stringResource(R.string.set_reset)) }
         }
-        if (tree != null) TextButton(onClick = { MediaSaver.releaseAccess(context, tree); onChange(null) }) { Text(stringResource(R.string.set_reset)) }
     }
 }
 
@@ -536,7 +542,7 @@ private fun SignedInSites() {
 @Composable
 private fun Section(title: String) {
     Column(
-        Modifier.fillMaxWidth().padding(start = Space.screen, end = Space.screen, top = Space.xl, bottom = Space.xs),
+        Modifier.fillMaxWidth().padding(start = Space.screen, end = Space.screen, top = Space.xl, bottom = Space.s),
         verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         Text(
@@ -545,29 +551,30 @@ private fun Section(title: String) {
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.semantics { heading() },
         )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     }
 }
 
 @Composable
 private fun Toggle(title: String, body: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .toggleable(value = value, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = Space.screen, vertical = Space.s),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(Modifier.weight(1f).padding(end = Space.m), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 68.dp)
+                .toggleable(value = value, role = Role.Switch, onValueChange = onChange)
+                .padding(horizontal = Space.m, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = Space.m), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = value, onCheckedChange = null)
         }
-        Switch(checked = value, onCheckedChange = null)
     }
-    HorizontalDivider(
-        Modifier.padding(start = Space.screen, end = Space.screen),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-    )
 }
 
 @Composable
@@ -585,25 +592,27 @@ private fun CompactToggle(title: String, value: Boolean, onChange: (Boolean) -> 
 @Composable
 private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, onChange: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { open = true }
-            .padding(horizontal = Space.screen, vertical = Space.s),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                options.firstOrNull { it.first == value }?.second ?: "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 68.dp).clickable { open = true }
+                .padding(horizontal = Space.m, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    options.firstOrNull { it.first == value }?.second ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    HorizontalDivider(
-        Modifier.padding(start = Space.screen, end = Space.screen),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-    )
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
@@ -628,23 +637,25 @@ private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, 
 
 @Composable
 private fun Info(title: String, body: String, onClick: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .heightIn(min = 64.dp)
-            .padding(horizontal = Space.screen, vertical = Space.s),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (onClick != null) {
-            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .heightIn(min = 68.dp)
+                .padding(horizontal = Space.m, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (onClick != null) {
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
-    HorizontalDivider(
-        Modifier.padding(start = Space.screen, end = Space.screen),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-    )
 }
