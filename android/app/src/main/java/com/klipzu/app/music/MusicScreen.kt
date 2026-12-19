@@ -197,8 +197,9 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
                         trailingContent = {
                             if (g.playlistId != null) PlaylistMenu(onRename = { renamingPlaylist = g }, onDelete = { deletingPlaylist = g })
                         },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable { openGroup = g.key },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.xs)
+                            .clip(MaterialTheme.shapes.medium).clickable { openGroup = g.key },
                     )
                 }
             } else {
@@ -285,8 +286,9 @@ private fun SongRow(
                 }
             }
         },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.xs)
+            .clip(MaterialTheme.shapes.medium).clickable(onClick = onClick),
     )
 }
 
