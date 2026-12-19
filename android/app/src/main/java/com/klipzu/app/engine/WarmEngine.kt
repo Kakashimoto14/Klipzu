@@ -57,7 +57,7 @@ object WarmEngine {
     fun start(context: Context) {
         appContext = context.applicationContext
         synchronized(lock) {
-            if (process?.isAlive == true || failures >= 3) return
+            if (process?.let { !com.klipzu.app.media.Ffmpeg.ended(it) } == true || failures >= 3) return
             val r = CompletableDeferred<Boolean>()
             ready = r
             try {
@@ -76,8 +76,13 @@ object WarmEngine {
                     this["TMPDIR"] = appContext.cacheDir.absolutePath
                     this["PYTHONDONTWRITEBYTECODE"] = "1"
                 }
-                pb.redirectError(File(appContext.cacheDir, "engine-server.log"))
+                val log = File(appContext.cacheDir, "engine-server.log")
+                if (android.os.Build.VERSION.SDK_INT >= 26) pb.redirectError(log)
                 val p = pb.start()
+                if (android.os.Build.VERSION.SDK_INT < 26) {
+                    // Android 7 can't redirect to a file: drain stderr so the process never blocks on it.
+                    Thread { runCatching { p.errorStream.use { e -> log.outputStream().use { e.copyTo(it) } } } }.apply { isDaemon = true; start() }
+                }
                 process = p
                 stdin = p.outputStream.bufferedWriter()
                 Thread({ readLoop(p, r) }, "klipzu-warm-engine").apply { isDaemon = true }.start()
@@ -133,7 +138,7 @@ object WarmEngine {
     /** True once the warm process answered; waits up to [waitMs] for it to come up. */
     suspend fun isReady(waitMs: Long = 4000): Boolean {
         if (!::appContext.isInitialized) return false
-        if (process?.isAlive != true) start(appContext)
+        if (process?.let { !com.klipzu.app.media.Ffmpeg.ended(it) } != true) start(appContext)
         val r = ready ?: return false
         return withTimeoutOrNull(waitMs) { r.await() } ?: false
     }

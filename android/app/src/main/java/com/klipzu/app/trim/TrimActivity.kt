@@ -81,6 +81,7 @@ import java.io.File
  * Fast mode copies the streams (instant, but starts on the nearest keyframe);
  * precise mode re-encodes so the cut lands exactly where you set it.
  */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class TrimActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_MIME = "mime"

@@ -89,6 +89,7 @@ import kotlinx.coroutines.withContext
  * On top: chapters, your own subtitle file, picture-in-picture, rotation, and gestures
  * (double-tap the sides to skip 10 s, swipe up/down on the left for brightness, right for volume).
  */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlayerActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_TITLE = "title"

@@ -56,8 +56,8 @@ object Ffmpeg {
             }
         }.apply { start() }
         try {
-            if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
-                p.destroyForcibly()
+            if (!waitFor(p, timeoutSec)) {
+                p.destroy()
                 throw Failed("Making the file took too long.")
             }
             reader.join(2000)
@@ -69,6 +69,19 @@ object Ffmpeg {
         } finally {
             handle?.process = null
         }
+    }
+
+    /** True when the process has ended (Process.isAlive needs Android 8). */
+    fun ended(p: Process): Boolean = try { p.exitValue(); true } catch (e: IllegalThreadStateException) { false }
+
+    /** Process.waitFor(timeout) needs Android 8, and Klipzu runs on 7 too. */
+    private fun waitFor(p: Process, timeoutSec: Long): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
+        while (!ended(p)) {
+            if (System.nanoTime() > deadline) return false
+            Thread.sleep(100)
+        }
+        return true
     }
 
     private val PROGRESS_KEYS = setOf(
