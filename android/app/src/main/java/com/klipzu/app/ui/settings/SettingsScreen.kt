@@ -9,6 +9,7 @@ import android.provider.Settings as AndroidSettings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -133,7 +134,7 @@ fun SettingsScreen(settings: Settings) {
                 )
             }
         }
-        Column(Modifier.weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
+        Column(Modifier.animateContentSize().weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
         if (show("queue")) {
             UpdatesCard(s, settings)
 
@@ -317,7 +318,7 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
     val scope = rememberCoroutineScope()
     var engineBusy by remember { mutableStateOf(false) }
 
-    Surface(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary)
