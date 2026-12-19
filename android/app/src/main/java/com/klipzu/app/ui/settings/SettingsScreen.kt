@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -553,7 +554,7 @@ private fun Toggle(title: String, body: String, value: Boolean, onChange: (Boole
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = 64.dp)
-            .clickable(role = Role.Switch) { onChange(!value) }
+            .toggleable(value = value, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = Space.screen, vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -573,7 +574,7 @@ private fun Toggle(title: String, body: String, value: Boolean, onChange: (Boole
 private fun CompactToggle(title: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clickable(role = Role.Switch) { onChange(!value) },
+            .toggleable(value = value, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
