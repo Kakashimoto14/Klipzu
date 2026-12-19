@@ -434,7 +434,7 @@ private fun GridTile(item: LocalMedia, selected: Boolean, favorite: Boolean, onC
 private fun ListRow(item: LocalMedia, selected: Boolean, favorite: Boolean, onClick: () -> Unit, onLong: () -> Unit, menu: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
             .combinedClickable(onClick = onClick, onLongClick = onLong)
             .semantics { this.selected = selected }
             .padding(Space.xs),
@@ -484,7 +484,7 @@ private fun ItemMenu(
 
 @Composable
 private fun GroupCard(g: Group, onClick: () -> Unit) {
-    Column(Modifier.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick).padding(Space.s)) {
+    Column(Modifier.clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick).padding(Space.m)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(MaterialTheme.shapes.small)) {
             g.items.firstOrNull()?.let { MediaThumb(it, Modifier.fillMaxSize()) }
         }
