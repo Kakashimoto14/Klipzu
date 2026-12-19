@@ -575,4 +575,5 @@
     <string name="set_studio_desc">Baguhin ang sarili mong watermark sa mga litrato at video mo</string>
     <string name="set_mixer_desc">Equalizer, bass at treble para sa Klipzu Music</string>
     <string name="lib_no_preview">Hindi makagawa ang teleponong ito ng preview na larawan para sa file na ito, kadalasan dahil sa format nito. Normal na na-save ang file; i-tap ito para i-play, o gamitin ang Buksan gamit ang.</string>
+    <string name="mix_turn_on">I-on ang mixer, o pumili ng preset, para baguhin ang tunog ng Klipzu Music. Hindi nagbabago ang mga file mo.</string>
 </resources>

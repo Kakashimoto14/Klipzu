@@ -139,7 +139,7 @@ private fun MixerScreen(onBack: () -> Unit) {
             )
         }
         Text(
-            stringResource(if (now.hasMedia) R.string.mix_only_klipzu else R.string.mix_play_something),
+            stringResource(if (!p.enabled) R.string.mix_turn_on else if (now.hasMedia) R.string.mix_only_klipzu else R.string.mix_play_something),
             Modifier.padding(horizontal = Space.screen),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -273,12 +273,11 @@ private fun LabeledSlider(
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Text(valueText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
-        val steps = ((range.endInclusive - range.start) / step).roundToInt() - 1
+        // Continuous track (no tick marks, which crowd a small screen); values still snap to [step].
         Slider(
             value = value,
             onValueChange = { v -> onChange((v / step).roundToInt() * step) },
             valueRange = range,
-            steps = steps.coerceAtLeast(0),
             enabled = enabled,
             modifier = Modifier.semantics { contentDescription = label; stateDescription = valueText },
         )
