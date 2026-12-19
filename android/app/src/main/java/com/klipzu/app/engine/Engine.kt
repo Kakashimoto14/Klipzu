@@ -76,9 +76,25 @@ object Engine {
     private class Run(val out: String, val err: String)
 
     /** Runs yt-dlp: in the warm engine when it's up (fast), otherwise as its own process. */
-    private suspend fun exec(request: YoutubeDLRequest, processId: String? = null, onProgress: ((Float, Long) -> Unit)? = null): Run {
+    private suspend fun exec(request: YoutubeDLRequest, processId: String? = null, onProgress: ((Tick) -> Unit)? = null): Run {
         request.addOption("--cache-dir", cacheDir.absolutePath)
-        val warm = WarmEngine.run(request.buildCommand(), processId, onProgress?.let { cb -> { line: String -> Progress.parse(line)?.let { cb(it.first, it.second) } } })
+        if (onProgress != null) {
+            request.addOption("--progress-template", Progress.TEMPLATE)
+            request.addOption("--progress-delta", "0.5")
+        }
+        try {
+            return execInner(request, processId, onProgress)
+        } finally {
+            // The signed-in site's cookies were decrypted to a temporary file for this run only.
+            tempCookies.remove(request)?.delete()
+        }
+    }
+
+    /** Temporary cookie files made for a request (see baseRequest), deleted after the run. */
+    private val tempCookies = java.util.concurrent.ConcurrentHashMap<YoutubeDLRequest, File>()
+
+    private suspend fun execInner(request: YoutubeDLRequest, processId: String?, onProgress: ((Tick) -> Unit)?): Run {
+        val warm = WarmEngine.run(request.buildCommand(), processId, onProgress?.let { cb -> { line: String -> Progress.parse(line)?.let(cb) } })
         if (warm != null) {
             if (warm.code != 0) {
                 val raw = warm.err.ifBlank { warm.out }.ifBlank { "yt-dlp stopped (code ${warm.code})" }
@@ -87,7 +103,7 @@ object Engine {
             return Run(warm.out, warm.err)
         }
         return try {
-            val r = YoutubeDL.execute(request, processId, onProgress?.let { cb -> { p: Float, eta: Long, _: String -> cb(p, eta) } })
+            val r = YoutubeDL.execute(request, processId, onProgress?.let { cb -> { p: Float, eta: Long, line: String -> cb(Progress.parse(line) ?: Tick(p, eta)) } })
             Run(r.out, r.err)
         } catch (_: YoutubeDL.CanceledException) {
             throw CancelledException()
@@ -154,13 +170,24 @@ object Engine {
 
     private const val INFO_TTL_MS = 60 * 60 * 1000L
 
-    private fun baseRequest(url: String, dns: Dns, extras: RequestExtras? = null, loadInfo: File? = null) =
-        (if (loadInfo != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(url)).apply {
+    /**
+     * The options every yt-dlp run gets. [playlistIndex] picks one item of a playlist or
+     * multi-video post; without it a link that is a whole list only ever gives its first item.
+     */
+    private fun baseRequest(
+        url: String, dns: Dns, extras: RequestExtras? = null, loadInfo: File? = null, playlistIndex: Int? = null,
+    ) = (if (loadInfo != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(url)).apply {
         loadInfo?.let { addOption("--load-info-json", it.absolutePath) }
-        addOption("--no-playlist")
+        if (playlistIndex != null && loadInfo == null) {
+            addOption("--yes-playlist")
+            addOption("--playlist-items", playlistIndex)
+        } else {
+            addOption("--no-playlist")
+        }
         val browserCookies = extras?.cookiesFile?.takeIf { File(it).exists() }
         // Sites you signed in to in Klipzu: use your account (better qualities, members-only posts).
         val account = if (browserCookies == null) com.klipzu.app.data.SiteCookies.forRun(appContext, url) else null
+        account?.first?.let { tempCookies[this] = it }
         (browserCookies ?: account?.first?.absolutePath)?.let { addOption("--cookies", it) }
         (extras?.userAgent ?: account?.second)?.let { addOption("--user-agent", it) }
         extras?.referer?.let { addOption("--referer", it) }
@@ -262,6 +289,9 @@ object Engine {
         val request = baseRequest(url, dns, extras).apply {
             addOption("--dump-single-json")
             addOption("--ignore-no-formats-error")
+            // Playlists and channels: list their items without looking each one up (fast, bounded).
+            addOption("--flat-playlist")
+            addOption("--playlist-end", collectionLimit.coerceAtLeast(1))
         }
         val response = exec(request)
         val line = response.out.trim().lines().lastOrNull { it.startsWith("{") }
@@ -283,12 +313,34 @@ object Engine {
                 title = extras.pageTitle?.takeIf { it.isNotBlank() && m.site.equals("generic", true) } ?: m.title,
             )
         }
-        Log.i(TAG, "${media.site}: ${media.qualities.joinToString { "${it.label}=${it.formatId}" }} note=${media.skippedNote}")
-        if (!media.hasVideo && !media.hasAudio && media.photos.isEmpty()) {
+        Log.i(TAG, "${media.site}: ${media.qualities.joinToString { "${it.label}=${it.formatId}" }} note=${media.skippedNote} collection=${media.collection?.entries?.size}")
+        if (!media.hasVideo && !media.hasAudio && media.photos.isEmpty() && media.collection == null) {
             val err = response.err.ifBlank { "No video formats found" }
             throw EngineException(Errors.friendly(err), err)
         }
         return media
+    }
+
+    /** Most items a playlist or channel lists at once (Settings); more come with [collectionPage]. */
+    @Volatile var collectionLimit: Int = 200
+
+    /**
+     * The next items of a playlist or channel: items [start] to [start] + [count] - 1 (1-based),
+     * so a huge channel is listed a page at a time instead of all at once.
+     */
+    suspend fun collectionPage(url: String, start: Int, count: Int, secureDns: Boolean): MediaCollection? = withContext(Dispatchers.IO) {
+        ready()
+        val request = baseRequest(url, dnsFor(url, secureDns)).apply {
+            addOption("--dump-single-json")
+            addOption("--ignore-no-formats-error")
+            addOption("--flat-playlist")
+            addOption("--playlist-start", start)
+            addOption("--playlist-end", start + count - 1)
+        }
+        val response = exec(request)
+        val line = response.out.trim().lines().lastOrNull { it.startsWith("{") } ?: return@withContext null
+        val root = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return@withContext null
+        Collections.parse(url, root, limit = count, offset = start - 1)
     }
 
     data class Options(
@@ -300,6 +352,7 @@ object Engine {
         val embedSubs: Boolean = false,
         val sponsorBlock: Boolean = false,
         val embedChapters: Boolean = true,
+        val subLangs: String = "en.*,fil,tl",
     )
 
     /**
@@ -319,44 +372,47 @@ object Engine {
         infoFile: String? = null,
         outDir: File,
         processId: String,
-        onProgress: (Float, Long) -> Unit,
+        playlistIndex: Int? = null,
+        onProgress: (Tick) -> Unit,
     ): List<File> = withContext(Dispatchers.IO) {
         ready()
         outDir.mkdirs()
         val mode = dnsFor(url, secureDns)
         // Start straight from the lookup's answer when it's fresh: no second trip to the site.
-        val info = infoFile?.let(::File)?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() < INFO_TTL_MS }
+        val info = infoFile?.let(::File)?.takeIf { playlistIndex == null && it.exists() && System.currentTimeMillis() - it.lastModified() < INFO_TTL_MS }
         if (info != null) {
             try {
-                return@withContext runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, extras, outDir, processId, onProgress, info)
+                return@withContext runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, extras, outDir, processId, onProgress, info, playlistIndex)
             } catch (e: EngineException) {
                 Log.i(TAG, "download from saved lookup failed, asking the site again: ${e.raw?.take(200)}")
                 outDir.listFiles()?.forEach { it.deleteRecursively() }
             }
         }
         try {
-            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, extras, outDir, processId, onProgress)
+            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, extras, outDir, processId, onProgress, null, playlistIndex)
         } catch (e: EngineException) {
             if (options.turbo && !Errors.isNetwork(e.raw)) {
                 // Some servers refuse many connections at once: try once more the plain way.
                 Log.i(TAG, "turbo download failed, retrying without: ${e.raw?.take(200)}")
                 outDir.listFiles()?.forEach { it.deleteRecursively() }
-                return@withContext runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options.copy(turbo = false), mode, extras, outDir, processId, onProgress)
+                return@withContext runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options.copy(turbo = false), mode, extras, outDir, processId, onProgress, null, playlistIndex)
             }
             if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e
             // Same as analyze: try again with secure DNS everywhere (aria2c can't use it, so no turbo).
             outDir.listFiles()?.forEach { it.deleteRecursively() }
-            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options.copy(turbo = false), Dns.ALWAYS, extras, outDir, processId, onProgress)
+            runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options.copy(turbo = false), Dns.ALWAYS, extras, outDir, processId, onProgress, null, playlistIndex)
                 .also { rememberSecureDns(url) }
         }
     }
 
     private suspend fun runDownload(
         url: String, kind: Media.Kind, maxHeight: Int?, formatId: String?, formatHasAudio: Boolean, isTikTok: Boolean,
-        options: Options, dns: Dns, extras: RequestExtras?, outDir: File, processId: String, onProgress: (Float, Long) -> Unit,
-        info: File? = null,
+        options: Options, dns: Dns, extras: RequestExtras?, outDir: File, processId: String, onProgress: (Tick) -> Unit,
+        info: File? = null, playlistIndex: Int? = null,
     ): List<File> {
-        val request = (if (info != null) baseRequest(url, dns, extras, loadInfo = info) else baseRequest(url, dns, extras)).apply {
+        val request = baseRequest(url, dns, extras, loadInfo = info, playlistIndex = playlistIndex).apply {
+            // A link that is a whole playlist, queued as one item, saves only its first video.
+            if (playlistIndex == null) addOption("--playlist-items", 1)
             addOption("-o", File(outDir, "%(title).80B [%(id)s].%(ext)s").absolutePath)
             addOption("--no-mtime")
             addOption("--windows-filenames")
@@ -381,7 +437,7 @@ object Engine {
                     if (options.embedChapters) addOption("--embed-chapters")
                     if (options.embedSubs) {
                         addOption("--write-subs")
-                        addOption("--sub-langs", "en.*,fil,tl,-live_chat")
+                        addOption("--sub-langs", options.subLangs.ifBlank { "en.*" } + ",-live_chat")
                         addOption("--embed-subs")
                         // A missing subtitle shouldn't stop the video (the file is still checked below).
                         addOption("--ignore-errors")
@@ -457,22 +513,65 @@ object Engine {
     }
 }
 
-/** Reads yt-dlp's and aria2c's progress lines: percent and seconds left. */
+/** One progress report: percent (null = unknown), seconds left (-1 = unknown), bytes and speed (0 = unknown). */
+data class Tick(val percent: Float?, val etaSec: Long, val downloaded: Long = 0, val total: Long = 0, val speedBps: Long = 0)
+
+/** Reads yt-dlp's and aria2c's progress lines. Pure, so it's unit tested. */
 object Progress {
+    /**
+     * Klipzu's progress line: yt-dlp's usual "[download] 45.3% ... ETA 00:05" (which the engine
+     * library also reads) followed by exact numbers for bytes and speed.
+     */
+    const val TEMPLATE = "download:[download] %(progress._percent_str)s of %(progress._total_bytes_str)s at " +
+        "%(progress._speed_str)s ETA %(progress._eta_str)s KLIPZU %(progress.downloaded_bytes)s " +
+        "%(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s"
+
     private val YTDLP = Regex("\\[download\\]\\s+(\\d+(?:\\.\\d+)?)%.*?ETA (?:(\\d+):)?(\\d+):(\\d+)")
     private val YTDLP_NO_ETA = Regex("\\[download\\]\\s+(\\d+(?:\\.\\d+)?)%")
+    private val EXACT = Regex("KLIPZU (\\S+) (\\S+) (\\S+) (\\S+)")
     private val ARIA = Regex("\\[#\\w{6}.*\\((\\d*\\.?\\d+)%\\).*?(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?]")
+    private val ARIA_BYTES = Regex("\\[#\\w{6}\\s+([\\d.]+)([KMG]?i?B)/([\\d.]+)([KMG]?i?B)")
+    private val ARIA_SPEED = Regex("DL:([\\d.]+)([KMG]?i?B)")
 
-    fun parse(line: String): Pair<Float, Long>? {
+    private fun num(s: String): Double? = s.toDoubleOrNull()
+
+    fun bytes(value: String, unit: String): Long {
+        val v = value.toDoubleOrNull() ?: return 0
+        val mult = when (unit.uppercase().removeSuffix("B").removeSuffix("I")) {
+            "K" -> 1024.0; "M" -> 1024.0 * 1024; "G" -> 1024.0 * 1024 * 1024; else -> 1.0
+        }
+        return (v * mult).toLong()
+    }
+
+    fun parse(line: String): Tick? {
+        EXACT.find(line)?.let { m ->
+            val (done, total, estimate, speed) = m.destructured
+            val d = num(done)?.toLong() ?: 0
+            val t = (num(total) ?: num(estimate))?.toLong() ?: 0
+            val pct = if (t > 0) (d * 100f / t).coerceIn(0f, 100f) else YTDLP_NO_ETA.find(line)?.groupValues?.get(1)?.toFloatOrNull()
+            val eta = YTDLP.find(line)?.let { e ->
+                val (_, h, mi, se) = e.destructured
+                (h.toLongOrNull() ?: 0) * 3600 + mi.toLong() * 60 + se.toLong()
+            } ?: -1L
+            return Tick(pct, eta, d, t, num(speed)?.toLong() ?: 0)
+        }
         YTDLP.find(line)?.let { m ->
             val (p, h, mi, se) = m.destructured
-            return p.toFloat() to ((h.toLongOrNull() ?: 0) * 3600 + mi.toLong() * 60 + se.toLong())
+            return Tick(p.toFloat(), (h.toLongOrNull() ?: 0) * 3600 + mi.toLong() * 60 + se.toLong())
         }
         ARIA.find(line)?.let { m ->
             val (p, h, mi, se) = m.destructured
-            return p.toFloat() to ((h.toLongOrNull() ?: 0) * 3600 + (mi.toLongOrNull() ?: 0) * 60 + (se.toLongOrNull() ?: 0))
+            val b = ARIA_BYTES.find(line)
+            val sp = ARIA_SPEED.find(line)
+            return Tick(
+                p.toFloat(),
+                (h.toLongOrNull() ?: 0) * 3600 + (mi.toLongOrNull() ?: 0) * 60 + (se.toLongOrNull() ?: 0),
+                b?.let { bytes(it.groupValues[1], it.groupValues[2]) } ?: 0,
+                b?.let { bytes(it.groupValues[3], it.groupValues[4]) } ?: 0,
+                sp?.let { bytes(it.groupValues[1], it.groupValues[2]) } ?: 0,
+            )
         }
-        YTDLP_NO_ETA.find(line)?.let { return it.groupValues[1].toFloat() to -1L }
+        YTDLP_NO_ETA.find(line)?.let { return Tick(it.groupValues[1].toFloat(), -1L) }
         return null
     }
 }

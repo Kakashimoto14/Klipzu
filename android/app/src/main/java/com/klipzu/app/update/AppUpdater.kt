@@ -29,7 +29,8 @@ import okhttp3.Request
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-data class UpdateInfo(val version: String, val notes: String, val apkUrl: String, val size: Long)
+/** [sha256] is the release's own checksum of the APK (lowercase hex), when the release has one. */
+data class UpdateInfo(val version: String, val notes: String, val apkUrl: String, val size: Long, val sha256: String? = null)
 
 /**
  * Updates Klipzu from the GitHub releases of the Klipzu repo.
@@ -73,16 +74,22 @@ object AppUpdater {
             val tag = (release["tag_name"] as? JsonPrimitive)?.contentOrNull.orEmpty().removePrefix("v")
             if (!isNewer(tag, currentVersion())) { _state.value = State.UpToDate; return@withContext null }
             val assets = (release["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-                .filter { (it["name"] as? JsonPrimitive)?.contentOrNull?.endsWith(".apk") == true }
-            val asset = Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
-                assets.firstOrNull { (it["name"] as JsonPrimitive).content.contains(abi) }
-            } ?: assets.firstOrNull { (it["name"] as JsonPrimitive).content.contains("universal") }
+            fun JsonObject.name() = (this["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val apkName = UpdateCheck.pickAsset(assets.map { it.name() }, Build.SUPPORTED_ABIS.toList())
                 ?: error("This release has no APK for your phone.")
+            val asset = assets.first { it.name() == apkName }
+            // The release's SHA256SUMS.txt (written by CI) and GitHub's own digest of the file.
+            val sums = assets.firstOrNull { it.name() == "SHA256SUMS.txt" }
+                ?.let { (it["browser_download_url"] as? JsonPrimitive)?.contentOrNull }
+                ?.let { url -> runCatching { fetchText(url) }.getOrNull() }
+                ?.let { UpdateCheck.fromSums(it, apkName) }
+            val digest = UpdateCheck.expectedChecksum(UpdateCheck.digestField((asset["digest"] as? JsonPrimitive)?.contentOrNull), sums)
             val info = UpdateInfo(
                 version = tag,
                 notes = (release["body"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
                 apkUrl = (asset["browser_download_url"] as JsonPrimitive).content,
                 size = (asset["size"] as? JsonPrimitive)?.longOrNull ?: 0,
+                sha256 = digest,
             )
             _state.value = State.Available(info)
             info
@@ -94,11 +101,14 @@ object AppUpdater {
         }
     }
 
-    fun isNewer(candidate: String, current: String): Boolean {
-        fun parts(v: String) = v.split(".", "-").mapNotNull { it.toIntOrNull() }.let { it + List(3 - it.size.coerceAtMost(3)) { 0 } }
-        val a = parts(candidate); val b = parts(current)
-        for (i in 0 until 3) if (a[i] != b[i]) return a[i] > b[i]
-        return false
+    fun isNewer(candidate: String, current: String): Boolean = UpdateCheck.isNewer(candidate, current)
+
+    private fun fetchText(url: String): String {
+        val req = Request.Builder().url(url).header("User-Agent", "Klipzu-Android").build()
+        return http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            r.body!!.string().take(64 * 1024)
+        }
     }
 
     fun canInstall(context: Context): Boolean =
@@ -286,17 +296,36 @@ object AppUpdater {
         throw lastError ?: java.io.IOException("The connection kept dropping.")
     }
 
-    /** Refuse a broken file or one that isn't a newer Klipzu, before Android shows a vague error. */
+    /**
+     * Before Android's installer sees the file: it must match the release's checksum, be Klipzu,
+     * be newer, and be signed by the same key as this app (so a swapped file is refused here,
+     * with a clear message, not only by Android later).
+     */
     @Suppress("DEPRECATION")
     private fun verify(context: Context, apk: File, info: UpdateInfo) {
+        val expected = info.sha256 ?: error("This release has no checksum, so Klipzu won't install it.")
+        if (!UpdateCheck.sha256(apk).equals(expected, ignoreCase = true)) error("The download doesn't match the release's checksum. Try again.")
         val pm = context.packageManager
-        val archive = pm.getPackageArchiveInfo(apk.absolutePath, 0)
+        val flags = if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
+        val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)
             ?: error("The downloaded file isn't a valid app. Try again.")
         if (archive.packageName != context.packageName) error("The release file is for a different app (${archive.packageName}).")
-        val mine = pm.getPackageInfo(context.packageName, 0)
+        val mine = pm.getPackageInfo(context.packageName, flags)
         val newCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
         val myCode = if (Build.VERSION.SDK_INT >= 28) mine.longVersionCode else mine.versionCode.toLong()
         if (newCode <= myCode) error("Release ${info.version} isn't newer than this app.")
+        val theirs = signerDigests(archive)
+        val ours = signerDigests(mine)
+        // Some phones don't report an archive's signer; Android's installer still checks it then.
+        if (theirs.isNotEmpty() && ours.isNotEmpty() && !UpdateCheck.sameSigner(ours, theirs)) error("The update isn't signed by Klipzu's key, so it wasn't installed.")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signerDigests(info: android.content.pm.PackageInfo): Set<String> {
+        val sigs = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.let { si -> if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory }
+        } else info.signatures
+        return sigs.orEmpty().map { UpdateCheck.sha256(it.toByteArray()) }.toSet()
     }
 
     /**

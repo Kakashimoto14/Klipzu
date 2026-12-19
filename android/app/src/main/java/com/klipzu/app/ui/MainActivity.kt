@@ -27,12 +27,24 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.ui.res.stringResource
+import com.klipzu.app.R
+import com.klipzu.app.download.Downloads
+import com.klipzu.app.library.LibraryScreen
+import com.klipzu.app.library.LibraryViewModel
+import com.klipzu.app.music.MiniPlayer
+import com.klipzu.app.music.MusicPlayer
+import com.klipzu.app.music.MusicScreen
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -54,7 +66,6 @@ import androidx.lifecycle.lifecycleScope
 import com.klipzu.app.data.AppSettings
 import com.klipzu.app.data.History
 import com.klipzu.app.data.Settings
-import com.klipzu.app.data.Status
 import com.klipzu.app.engine.Engine
 import com.klipzu.app.ui.downloads.DownloadsScreen
 import com.klipzu.app.ui.home.HomeScreen
@@ -66,10 +77,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
-enum class Tab(val key: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
-    HOME("home", "Home", Icons.Outlined.Home, Icons.Rounded.Home),
-    DOWNLOADS("downloads", "Downloads", Icons.Outlined.Download, Icons.Rounded.Download),
-    SETTINGS("settings", "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings);
+enum class Tab(val key: String, val label: Int, val icon: ImageVector, val selectedIcon: ImageVector) {
+    HOME("home", R.string.tab_home, Icons.Outlined.Home, Icons.Rounded.Home),
+    DOWNLOADS("downloads", R.string.tab_downloads, Icons.Outlined.Download, Icons.Rounded.Download),
+    LIBRARY("library", R.string.tab_library, Icons.Outlined.VideoLibrary, Icons.Rounded.VideoLibrary),
+    MUSIC("music", R.string.tab_music, Icons.Outlined.LibraryMusic, Icons.Rounded.LibraryMusic),
+    SETTINGS("settings", R.string.tab_settings, Icons.Outlined.Settings, Icons.Rounded.Settings);
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key }
@@ -84,7 +97,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private val vm: HomeViewModel by viewModels()
+    private val library: LibraryViewModel by viewModels()
     private val tab = mutableStateOf(Tab.HOME)
+    private val nowPlaying = mutableStateOf(false)
     private var pasteOnFocus = false
     private lateinit var settings: Settings
 
@@ -99,8 +114,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val s by settings.flow.collectAsState(initial = AppSettings())
-            KlipzuTheme(s.theme, s.dynamicColor) {
-                Root(vm = vm, settings = settings, tab = tab.value, onTab = { tab.value = it })
+            KlipzuTheme(s.theme, s.dynamicColor, s.accent) {
+                Root(vm = vm, library = library, settings = settings, tab = tab.value, onTab = { tab.value = it }, nowPlaying = nowPlaying.value, onNowPlaying = { nowPlaying.value = it })
             }
         }
         backgroundChecks()
@@ -132,13 +147,19 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) {
             val cm = getSystemService(ClipboardManager::class.java)
             val text = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
-            vm.offerClipboard(text)
+            vm.onClipboard(text)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Downloads left waiting (after a reboot, or Android stopped the service) carry on.
+        Downloads.resumeIfNeeded(applicationContext)
     }
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
-        Tab.of(intent.getStringExtra(EXTRA_TAB))?.let { tab.value = it }
+        Tab.of(intent.getStringExtra(EXTRA_TAB))?.let { tab.value = it; if (it == Tab.MUSIC) nowPlaying.value = true }
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
@@ -179,12 +200,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Root(vm: HomeViewModel, settings: Settings, tab: Tab, onTab: (Tab) -> Unit) {
+private fun Root(
+    vm: HomeViewModel, library: LibraryViewModel, settings: Settings, tab: Tab, onTab: (Tab) -> Unit,
+    nowPlaying: Boolean, onNowPlaying: (Boolean) -> Unit,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val items by History.items.collectAsState()
-    val active = items.count { it.status == Status.QUEUED || it.status == Status.RUNNING }
+    val active = items.count { it.isActive }
+    val view = stringResource(R.string.view)
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     fun askNotifications() {
@@ -197,18 +222,18 @@ private fun Root(vm: HomeViewModel, settings: Settings, tab: Tab, onTab: (Tab) -
     }
     // Ask up front too: a shared link can start downloading before any button is tapped.
     LaunchedEffect(Unit) { askNotifications() }
+    LaunchedEffect(Unit) { MusicPlayer.connect(context) }
 
     LaunchedEffect(vm) {
         vm.openBrowser.collect { link -> com.klipzu.app.ui.browser.BrowserActivity.open(context, link) }
     }
 
     LaunchedEffect(vm) {
-        vm.events.collect { message ->
+        vm.events.collect { event ->
             scope.launch {
-                val started = message.startsWith("Downloading") || message.startsWith("Added")
                 val result = snackbar.showSnackbar(
-                    message = message,
-                    actionLabel = if (started) "View" else null,
+                    message = event.message,
+                    actionLabel = if (event.toDownloads) view else null,
                     duration = SnackbarDuration.Short,
                 )
                 if (result == SnackbarResult.ActionPerformed) onTab(Tab.DOWNLOADS)
@@ -216,45 +241,60 @@ private fun Root(vm: HomeViewModel, settings: Settings, tab: Tab, onTab: (Tab) -
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                Tab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = t == tab,
-                        onClick = { onTab(t) },
-                        label = { Text(t.label) },
-                        icon = {
-                            if (t == Tab.DOWNLOADS && active > 0) {
-                                BadgedBox(badge = { Badge { Text("$active") } }) {
-                                    Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = t.label)
-                                }
-                            } else {
-                                Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = t.label)
+    NavigationSuiteScaffold(
+        navigationSuiteItems = {
+            Tab.entries.forEach { t ->
+                val label = context.getString(t.label)
+                item(
+                    selected = t == tab,
+                    onClick = { if (t == Tab.MUSIC && tab == Tab.MUSIC) onNowPlaying(false); onTab(t) },
+                    label = { Text(label, maxLines = 1) },
+                    icon = {
+                        if (t == Tab.DOWNLOADS && active > 0) {
+                            BadgedBox(badge = { Badge { Text("$active") } }) {
+                                Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = label)
                             }
-                        },
-                    )
-                }
+                        } else {
+                            Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = label)
+                        }
+                    },
+                )
             }
         },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            AnimatedContent(
-                targetState = tab,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                label = "tab",
-            ) { current ->
-                when (current) {
-                    Tab.HOME -> HomeScreen(
-                        vm = vm,
-                        onOpenUpdate = { onTab(Tab.SETTINGS) },
-                        onDownloadStarted = { askNotifications() },
-                    )
-                    Tab.DOWNLOADS -> DownloadsScreen()
-                    Tab.SETTINGS -> SettingsScreen(settings)
+        navigationSuiteColors = NavigationSuiteDefaults.colors(navigationBarContainerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                if (!(tab == Tab.MUSIC && nowPlaying)) MiniPlayer(onOpen = { onNowPlaying(true); onTab(Tab.MUSIC) })
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        if (reducedMotionStatic(context)) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                    },
+                    label = "tab",
+                ) { current ->
+                    when (current) {
+                        Tab.HOME -> HomeScreen(
+                            vm = vm,
+                            onOpenUpdate = { onTab(Tab.SETTINGS) },
+                            onDownloadStarted = { askNotifications() },
+                        )
+                        Tab.DOWNLOADS -> DownloadsScreen()
+                        Tab.LIBRARY -> LibraryScreen(library)
+                        Tab.MUSIC -> MusicScreen(library, nowPlaying, onNowPlaying)
+                        Tab.SETTINGS -> SettingsScreen(settings)
+                    }
                 }
             }
         }
     }
 }
+
+private fun reducedMotionStatic(context: android.content.Context): Boolean = runCatching {
+    android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+}.getOrDefault(false)

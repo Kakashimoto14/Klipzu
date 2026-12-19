@@ -59,7 +59,22 @@ data class Media(
     val extras: RequestExtras? = null,
     /** yt-dlp's full answer, saved so the download can skip a second lookup. */
     val infoFile: String? = null,
+    /** Set when the link is a playlist, channel, album or a post with several videos. */
+    val collection: MediaCollection? = null,
+    val chapters: List<com.klipzu.app.data.Chapter> = emptyList(),
+    /** "20250131" as the site gives it. */
+    val uploadDate: String? = null,
+    /** Every stream the site offers, for the "All formats" list (only what the site actually says). */
+    val formats: List<FormatInfo> = emptyList(),
+    /** Subtitle languages the site has (own and automatic). */
+    val subtitleLangs: List<String> = emptyList(),
+    val autoCaptionLangs: List<String> = emptyList(),
+    /** Languages of separate audio tracks (dubbed versions), when there are several. */
+    val audioLanguages: List<String> = emptyList(),
 ) {
+    /** Nothing to download from this link itself: it's a list to pick from. */
+    val isOnlyCollection get() = collection != null && !hasVideo && !hasAudio && photos.isEmpty()
+
     val livePhotos get() = photos.count { it.isLive }
 
     val kind: Kind get() = when {
@@ -74,10 +89,13 @@ data class Media(
         private val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "weba")
 
         fun fromJson(url: String, root: JsonObject, allowHdr: Boolean = false, preferH264: Boolean = true): Media {
-            // A playlist-shaped answer (carousels, multi-video posts): use the first item.
-            val info = if (root.str("_type") == "playlist") {
-                root["entries"]?.let { it as? JsonArray }?.firstOrNull { it is JsonObject }?.jsonObject ?: root
-            } else root
+            // A playlist-shaped answer: a list of links (playlist, channel) is offered as a list;
+            // a post with its videos inline (carousels, multi-video posts) opens on its first one.
+            val collection = Collections.parse(url, root)
+            val firstInline = if (root.str("_type") == "playlist") {
+                root["entries"]?.let { it as? JsonArray }?.firstOrNull { it is JsonObject && it.jsonObject["formats"] != null }?.jsonObject
+            } else null
+            val info = firstInline ?: root
 
             val formats = (info["formats"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
             val extractor = (info.str("extractor_key") ?: info.str("extractor") ?: "").lowercase()
@@ -111,8 +129,15 @@ data class Media(
             val aacSize = (bestAudio.filter { it.str("acodec")?.startsWith("mp4a") == true }.ifEmpty { bestAudio })
                 .maxByOrNull { it.dbl("abr") ?: it.dbl("tbr") ?: 0.0 }?.size()
             val picks = if (hasVideo) qualityOptions(video, aacSize, allowHdr, preferH264) else Picks(emptyList(), null)
-            val title = (info.str("title") ?: info.str("description") ?: "Untitled")
+            val title = (info.str("title") ?: info.str("description") ?: root.str("title") ?: "Untitled")
                 .replace(Regex("\\s+"), " ").trim().take(200)
+            val chapters = (info["chapters"] as? JsonArray)?.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val start = o.dbl("start_time") ?: return@mapNotNull null
+                com.klipzu.app.data.Chapter(start, o.dbl("end_time") ?: start, o.str("title").orEmpty())
+            }.orEmpty()
+            fun langs(key: String) = (info[key] as? JsonObject)?.keys?.filter { it != "live_chat" }?.sorted().orEmpty()
+            val audioLangs = audio.filter { it.str("vcodec") == "none" }.mapNotNull { it.str("language") }.distinct()
 
             return Media(
                 url = url,
@@ -130,6 +155,13 @@ data class Media(
                 photos = photos,
                 audioSizeBytes = audio.maxByOrNull { it.dbl("abr") ?: 0.0 }?.size(),
                 skippedNote = picks.skippedNote,
+                collection = collection?.takeIf { firstInline == null || it.entries.size > 1 },
+                chapters = chapters,
+                uploadDate = info.str("upload_date"),
+                formats = formats.mapNotNull { FormatInfo.from(it) },
+                subtitleLangs = langs("subtitles"),
+                autoCaptionLangs = langs("automatic_captions"),
+                audioLanguages = audioLangs.takeIf { it.size > 1 }.orEmpty(),
             )
         }
 
@@ -202,6 +234,43 @@ data class Media(
                     "This video also comes in $what, which this phone can't play. Klipzu only lists versions that play here."
             } else null
             return Picks(out, note)
+        }
+    }
+}
+
+/** One stream as the site describes it. Missing values stay null: nothing is guessed. */
+data class FormatInfo(
+    val id: String,
+    val ext: String?,
+    val width: Int?,
+    val height: Int?,
+    val fps: Double?,
+    val vcodec: String?,
+    val acodec: String?,
+    val sizeBytes: Long?,
+    /** True when [sizeBytes] is the site's estimate (filesize_approx), not the exact size. */
+    val sizeIsEstimate: Boolean,
+    val bitrateKbps: Double?,
+    val hdr: String?,
+    val language: String?,
+    val note: String?,
+) {
+    val hasVideo get() = vcodec != null && vcodec != "none"
+    val hasAudio get() = acodec != null && acodec != "none"
+
+    companion object {
+        fun from(f: JsonObject): FormatInfo? {
+            val id = f.str("format_id") ?: return null
+            if (f.str("ext") == "mhtml") return null
+            val exact = (f["filesize"] as? JsonPrimitive)?.longOrNull
+            return FormatInfo(
+                id = id, ext = f.str("ext"), width = f.int("width"), height = f.int("height"), fps = f.dbl("fps"),
+                vcodec = f.str("vcodec"), acodec = f.str("acodec"),
+                sizeBytes = exact ?: (f["filesize_approx"] as? JsonPrimitive)?.doubleOrNull?.toLong(),
+                sizeIsEstimate = exact == null,
+                bitrateKbps = f.dbl("tbr"), hdr = f.str("dynamic_range")?.takeIf { it != "SDR" },
+                language = f.str("language"), note = f.str("format_note"),
+            )
         }
     }
 }

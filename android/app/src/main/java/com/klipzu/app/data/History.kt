@@ -2,25 +2,35 @@ package com.klipzu.app.data
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
+import com.klipzu.app.db.DownloadEntity
+import com.klipzu.app.db.KlipzuDb
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 
-enum class Status { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
+/**
+ * Where a download is. QUEUED -> PREPARING -> RUNNING -> DONE, or FAILED / CANCELLED / PAUSED.
+ * PAUSED keeps the partial file so Resume carries on from it. (DONE is "completed".)
+ */
+enum class Status { QUEUED, PREPARING, RUNNING, PAUSED, DONE, FAILED, CANCELLED }
 
 @Serializable
 data class SavedFile(val uri: String, val name: String, val mime: String, val size: Long)
+
+/** A chapter of a video, from the site (shown in the player). */
+@Serializable
+data class Chapter(val startSec: Double, val endSec: Double, val title: String)
 
 @Serializable
 data class DownloadItem(
@@ -52,41 +62,164 @@ data class DownloadItem(
     val error: String? = null,
     val files: List<SavedFile> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
+    // --- v1.1 ---
+    /** Item N of a playlist or multi-video post (yt-dlp --playlist-items), when the link is the whole list. */
+    val playlistIndex: Int? = null,
+    /** The download profile (see Profiles). */
+    val profile: String = "",
+    /** Per-download overrides from the profile (null = use Settings). */
+    val subsOverride: Boolean? = null,
+    val h264Override: Boolean? = null,
+    val audioQualityOverride: String? = null,
+    val creator: String? = null,
+    val mediaId: String? = null,
+    val uploadDate: String? = null,
+    val chapters: List<Chapter> = emptyList(),
+    /** Bytes so far, total bytes (0 = unknown) and speed in bytes per second (0 = unknown). */
+    val downloadedBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val speedBps: Long = 0,
+    /** How many times this download was tried automatically after a network error. */
+    val attempts: Int = 0,
+    /** Why a queued item isn't starting yet (Wi-Fi only, storage...). Null = it's next in line. */
+    val waiting: String? = null,
+    /** Something worth knowing about a finished item (e.g. saved to the default folder instead). */
+    val notice: String? = null,
+    /** The kind of error (see ErrorKind), for help text. */
+    val errorKind: String? = null,
+    /** The engine's own words for the error, redacted, for Details. */
+    val errorDetail: String? = null,
+    val updatedAt: Long = System.currentTimeMillis(),
 ) {
-    val isActive get() = status == Status.QUEUED || status == Status.RUNNING
+    /** Still to do: the service keeps running for these. */
+    val isActive get() = status == Status.QUEUED || status == Status.PREPARING || status == Status.RUNNING
+    val isPending get() = isActive || status == Status.PAUSED
     val firstUri: Uri? get() = files.firstOrNull()?.uri?.let(Uri::parse)
+
+    /** Same link, same choice: queuing it again would make a duplicate. */
+    val dedupeKey get() = Queue.dedupeKey(url, kind, formatId, saveAs, playlistIndex, photoUrls.size)
 }
 
-/** Download list, kept in a small JSON file. */
-@OptIn(FlowPreview::class)
+/**
+ * The download list. Kept in memory for the UI (progress changes many times a second) and written
+ * to the database shortly after every change, so the queue survives the app being closed or killed.
+ */
 object History {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private const val TAG = "KlipzuHistory"
+    internal val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _items = MutableStateFlow<List<DownloadItem>>(emptyList())
     val items: StateFlow<List<DownloadItem>> = _items
-    private var file: File? = null
+    private val loaded = CompletableDeferred<Unit>()
+    private var db: KlipzuDb? = null
+    private val dirty = Channel<String>(Channel.UNLIMITED)
+    private val deleted = Channel<List<String>>(Channel.UNLIMITED)
+    @Volatile private var started = false
 
+    /** Loads the list (moving an old history.json into the database once). Returns at once. */
     fun load(context: Context) {
-        if (file != null) return
-        val f = File(context.filesDir, "history.json").also { file = it }
-        val loaded = runCatching { json.decodeFromString<List<DownloadItem>>(f.readText()) }.getOrDefault(emptyList())
-        // Anything that was mid-download when the app died is shown as failed.
-        _items.value = loaded.map {
-            if (it.isActive) it.copy(status = Status.FAILED, error = "Interrupted. Tap retry.") else it
+        if (started) return
+        started = true
+        val app = context.applicationContext
+        scope.launch {
+            try {
+                val database = KlipzuDb.get(app).also { db = it }
+                val dao = database.downloads()
+                if (dao.count() == 0) migrateLegacy(app, database)
+                val restored = dao.all().mapNotNull { e -> runCatching { json.decodeFromString<DownloadItem>(e.payload) }.getOrNull() }
+                _items.value = Queue.recoverAfterRestart(restored)
+                dao.upsert(_items.value.filter { it.status != restored.firstOrNull { r -> r.id == it.id }?.status }.map(::entity))
+            } catch (t: Throwable) {
+                Log.e(TAG, "couldn't load history", t)
+            } finally {
+                loaded.complete(Unit)
+            }
+            writer()
         }
-        _items.drop(1).debounce(500).onEach { list ->
-            runCatching { f.writeText(json.encodeToString(list.take(500))) }
-        }.launchIn(scope)
     }
 
-    fun add(item: DownloadItem) = _items.update { listOf(item) + it }
+    /** Waits for [load] to finish (the queue must know what's saved before it starts anything). */
+    suspend fun awaitLoaded() = loaded.await()
+
+    private suspend fun migrateLegacy(context: Context, database: KlipzuDb) {
+        val f = File(context.filesDir, "history.json")
+        if (!f.exists()) return
+        val result = LegacyHistory.parse(f.readText())
+        // Keep the old file next to the database (a backup you can recover from), never in the way.
+        val backup = File(context.filesDir, if (result.corrupt) "history.json.corrupt-${System.currentTimeMillis()}" else "history.json.migrated")
+        if (result.items.isNotEmpty()) database.downloads().upsert(result.items.map(::entity))
+        if (!f.renameTo(backup)) f.copyTo(backup, overwrite = true).also { f.delete() }
+        Log.i(TAG, "moved ${result.items.size} downloads from history.json (corrupt=${result.corrupt})")
+    }
+
+    /** Writes changed items in batches: at most a few writes a second however fast progress moves. */
+    private suspend fun writer() {
+        val dao = db?.downloads() ?: return
+        val pending = LinkedHashSet<String>()
+        while (true) {
+            pending += dirty.receive()
+            delay(400)
+            while (true) pending += dirty.tryReceive().getOrNull() ?: break
+            val gone = buildList { while (true) addAll(deleted.tryReceive().getOrNull() ?: break) }
+            runCatching {
+                if (gone.isNotEmpty()) dao.delete(gone)
+                val byId = _items.value.associateBy { it.id }
+                val rows = pending.mapNotNull { byId[it] }.map(::entity)
+                if (rows.isNotEmpty()) dao.upsert(rows)
+            }.onFailure { Log.w(TAG, "history write failed", it) }
+            pending.clear()
+        }
+    }
+
+    internal fun entity(item: DownloadItem) = DownloadEntity(
+        id = item.id, url = item.url, title = item.title, kind = item.kind, status = item.status.name,
+        createdAt = item.createdAt, updatedAt = item.updatedAt, payload = json.encodeToString(item),
+    )
+
+    private fun touched(id: String) { dirty.trySend(id) }
+
+    fun add(item: DownloadItem) {
+        _items.update { listOf(item) + it }
+        touched(item.id)
+    }
 
     fun get(id: String): DownloadItem? = _items.value.firstOrNull { it.id == id }
 
-    fun update(id: String, block: (DownloadItem) -> DownloadItem) =
-        _items.update { list -> list.map { if (it.id == id) block(it) else it } }
+    fun update(id: String, block: (DownloadItem) -> DownloadItem) {
+        var changed = false
+        _items.update { list ->
+            list.map {
+                if (it.id == id) block(it).let { n -> if (n != it) { changed = true; n.copy(updatedAt = System.currentTimeMillis()) } else it } else it
+            }
+        }
+        if (changed) touched(id)
+    }
 
-    fun remove(ids: Set<String>) = _items.update { list -> list.filterNot { it.id in ids } }
+    /** Takes items off the list. Their files stay on the phone. */
+    fun remove(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        _items.update { list -> list.filterNot { it.id in ids } }
+        deleted.trySend(ids.toList())
+        ids.forEach(::touched)
+    }
 
-    fun clearFinished() = _items.update { list -> list.filter { it.isActive } }
+    /** Clears finished, failed and cancelled items from the list (not the files). */
+    fun clearFinished() = remove(_items.value.filter { !it.isPending }.map { it.id }.toSet())
+}
+
+/** Reads the history.json of Klipzu 1.0.x. Safe on any input: a broken file gives [Result.corrupt]. */
+object LegacyHistory {
+    class Result(val items: List<DownloadItem>, val corrupt: Boolean)
+
+    fun parse(text: String): Result {
+        if (text.isBlank()) return Result(emptyList(), false)
+        return try {
+            val items = History.json.decodeFromString<List<DownloadItem>>(text)
+                .distinctBy { it.id }
+                .map { if (it.isActive) it.copy(status = Status.FAILED, error = "Interrupted. Tap retry.", stage = "Failed") else it }
+            Result(items, false)
+        } catch (t: Throwable) {
+            Result(emptyList(), true)
+        }
+    }
 }

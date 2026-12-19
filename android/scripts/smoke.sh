@@ -10,7 +10,7 @@ adb logcat -c
 adb install -r dist/klipzu-*-x86_64.apk || exit 1
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
 adb shell am start -W -n $PKG/.ui.MainActivity
-$UI wait "Paste link" 60 || fail=1
+$UI wait "Paste" 60 || fail=1
 sleep 8
 echo "--- home screen:"; $UI texts; $UI shot home
 

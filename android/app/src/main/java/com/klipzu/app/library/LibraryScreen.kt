@@ -1,0 +1,495 @@
+package com.klipzu.app.library
+
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.klipzu.app.R
+import com.klipzu.app.music.MusicPlayer
+import com.klipzu.app.trim.TrimActivity
+import com.klipzu.app.ui.Format
+import com.klipzu.app.ui.Open
+import com.klipzu.app.ui.components.ConfirmDialog
+import com.klipzu.app.ui.components.EmptyState
+import com.klipzu.app.ui.components.ScreenTitle
+import com.klipzu.app.ui.theme.Space
+import kotlinx.coroutines.launch
+
+private enum class LibTab(val label: Int, val icon: ImageVector) {
+    VIDEOS(R.string.lib_videos, Icons.Rounded.Videocam),
+    MUSIC(R.string.lib_music, Icons.Rounded.MusicNote),
+    PHOTOS(R.string.lib_photos, Icons.Rounded.Image),
+    FAVORITES(R.string.lib_favorites, Icons.Rounded.Favorite),
+    COLLECTIONS(R.string.lib_collections, Icons.Rounded.Folder),
+}
+
+/** Everything you downloaded (or, if you allow it, everything on the phone), sorted and searchable. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun LibraryScreen(vm: LibraryViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val all by vm.all.collectAsState()
+    val loading by vm.loading.collectAsState()
+    val klipzuOnly by vm.klipzuOnly.collectAsState()
+    val favorites by vm.favorites.collectAsState()
+    val playlists by vm.playlists.collectAsState()
+
+    var tab by rememberSaveable { mutableStateOf(LibTab.VIDEOS) }
+    var grid by rememberSaveable { mutableStateOf(true) }
+    var sort by rememberSaveable { mutableStateOf(SortBy.NEWEST) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf(setOf<Uri>()) }
+    var renaming by remember { mutableStateOf<LocalMedia?>(null) }
+    var deleting by remember { mutableStateOf<List<LocalMedia>?>(null) }
+    var details by remember { mutableStateOf<LocalMedia?>(null) }
+    var addingToPlaylist by remember { mutableStateOf<List<LocalMedia>?>(null) }
+    var pendingRename by remember { mutableStateOf<Pair<LocalMedia, String>?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    val unknown = stringResource(R.string.lib_unknown)
+    val other = stringResource(R.string.lib_other)
+
+    val approve = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            pendingRename?.let { (item, name) -> scope.launch { vm.rename(item, name) } }
+            vm.refresh(300)
+        }
+        pendingRename = null
+    }
+    fun handle(change: MediaRepo.Change, failed: String) {
+        when (change) {
+            is MediaRepo.Change.NeedsApproval -> approve.launch(IntentSenderRequest.Builder(change.sender).build())
+            is MediaRepo.Change.Failed -> notice = change.message ?: failed
+            MediaRepo.Change.Done -> Unit
+        }
+    }
+    val askAll = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) vm.setKlipzuOnly(false)
+    }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.import(uris)
+    }
+
+    val byKind = when (tab) {
+        LibTab.VIDEOS -> all.filter { it.kind == LocalMedia.Kind.VIDEO }
+        LibTab.MUSIC -> all.filter { it.kind == LocalMedia.Kind.AUDIO }
+        LibTab.PHOTOS -> all.filter { it.kind == LocalMedia.Kind.IMAGE }
+        LibTab.FAVORITES -> all.filter { it.uri.toString() in favorites }
+        LibTab.COLLECTIONS -> all
+    }
+    val groups = if (tab == LibTab.COLLECTIONS) LibraryViewModel.bySource(LibraryViewModel.search(all, query), other) else emptyList()
+    val group = groups.firstOrNull { it.key == openGroup }
+    val shown = LibraryViewModel.sort(LibraryViewModel.search(group?.items ?: byKind, query), sort)
+    val selectedItems = shown.filter { it.uri in selected }
+
+    BackHandler(selected.isNotEmpty() || openGroup != null || searching) {
+        when {
+            selected.isNotEmpty() -> selected = emptySet()
+            searching -> { searching = false; query = "" }
+            else -> openGroup = null
+        }
+    }
+
+    fun open(item: LocalMedia) {
+        when (item.kind) {
+            LocalMedia.Kind.AUDIO -> {
+                val songs = shown.filter { it.kind == LocalMedia.Kind.AUDIO }
+                MusicPlayer.play(context, songs.map(LibraryViewModel::track), songs.indexOf(item).coerceAtLeast(0))
+            }
+            else -> Open.media(context, item.uri, item.mime, item.title, shown.map { it.uri to it.mime })
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (selected.isNotEmpty()) {
+            SelectionBar(
+                count = selected.size,
+                allAudio = selectedItems.isNotEmpty() && selectedItems.all { it.kind == LocalMedia.Kind.AUDIO },
+                allFav = selectedItems.isNotEmpty() && selectedItems.all { it.uri.toString() in favorites },
+                onClose = { selected = emptySet() },
+                onSelectAll = { selected = shown.map { it.uri }.toSet() },
+                onShare = { Open.share(context, selectedItems.map { it.uri }, selectedItems.map { it.mime }) },
+                onFavorite = { vm.toggleFavorite(selectedItems) },
+                onPlaylist = { addingToPlaylist = selectedItems },
+                onDelete = { deleting = selectedItems },
+            )
+        } else {
+            ScreenTitle(group?.title ?: stringResource(R.string.tab_library)) {
+                if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
+                IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
+                SortMenu(sort) { sort = it }
+                IconButton(onClick = { grid = !grid }) {
+                    Icon(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, stringResource(if (grid) R.string.lib_as_list else R.string.lib_as_grid))
+                }
+                IconButton(onClick = { pickFiles.launch(arrayOf("video/*", "audio/*", "image/*")) }) { Icon(Icons.Rounded.Add, stringResource(R.string.lib_add_files)) }
+            }
+        }
+        if (searching) {
+            OutlinedTextField(
+                query, { query = it }, singleLine = true,
+                placeholder = { Text(stringResource(R.string.lib_search)) },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+            )
+        }
+        if (group == null) {
+            ScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = Space.l, containerColor = Color.Transparent, divider = {}) {
+                LibTab.entries.forEach { t ->
+                    Tab(
+                        selected = tab == t,
+                        onClick = { tab = t; selected = emptySet() },
+                        text = { Text(stringResource(t.label)) },
+                        icon = { Icon(t.icon, null) },
+                    )
+                }
+            }
+            Row(Modifier.padding(horizontal = Space.screen, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                FilterChip(selected = klipzuOnly, onClick = { vm.setKlipzuOnly(true) }, label = { Text(stringResource(R.string.lib_from_klipzu)) })
+                FilterChip(selected = !klipzuOnly, onClick = {
+                    val kinds = LocalMedia.Kind.entries.toSet()
+                    val need = MediaRepo.permissionsFor(kinds).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+                    if (need.isEmpty()) vm.setKlipzuOnly(false) else askAll.launch(need.toTypedArray())
+                }, label = { Text(stringResource(R.string.lib_all_on_phone)) })
+            }
+        }
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.screen))
+        notice?.let {
+            Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth().padding(Space.screen, Space.xs)) {
+                Row(Modifier.padding(Space.m), verticalAlignment = Alignment.CenterVertically) {
+                    Text(it, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { notice = null }) { Text(stringResource(R.string.dismiss)) }
+                }
+            }
+        }
+
+        val emptyList = if (tab == LibTab.COLLECTIONS && group == null) groups.isEmpty() else shown.isEmpty()
+        if (!loading && emptyList) {
+            EmptyState(
+                icon = Icons.Rounded.PhotoLibrary,
+                title = stringResource(if (query.isNotBlank()) R.string.nothing_matches else R.string.lib_empty_title),
+                body = stringResource(if (klipzuOnly) R.string.lib_empty_body_klipzu else R.string.lib_empty_body_all),
+            )
+            return@Column
+        }
+
+        if (tab == LibTab.COLLECTIONS && group == null) {
+            LazyVerticalGrid(GridCells.Adaptive(160.dp), contentPadding = PaddingValues(Space.screen), horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                items(groups, key = { it.key }) { g -> GroupCard(g) { openGroup = g.key } }
+            }
+            return@Column
+        }
+
+        LazyVerticalGrid(
+            columns = if (grid) GridCells.Adaptive(112.dp) else GridCells.Fixed(1),
+            contentPadding = PaddingValues(horizontal = Space.screen, vertical = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+            verticalArrangement = Arrangement.spacedBy(Space.s),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    stringResource(R.string.lib_n_items, shown.size, Format.size(shown.sumOf { it.size }) ?: "0 B"),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(shown, key = { it.uri.toString() }) { item ->
+                val isSel = item.uri in selected
+                val onClick: () -> Unit = {
+                    if (selected.isNotEmpty()) {
+                        selected = if (isSel) selected - item.uri else selected + item.uri
+                    } else {
+                        open(item)
+                    }
+                }
+                val onLong: () -> Unit = { selected = if (isSel) selected - item.uri else selected + item.uri }
+                val menu: @Composable () -> Unit = {
+                    ItemMenu(
+                        item = item,
+                        favorite = item.uri.toString() in favorites,
+                        onOpenWith = { Open.external(context, item.uri, item.mime) },
+                        onShare = { Open.share(context, listOf(item.uri), listOf(item.mime)) },
+                        onRename = { renaming = item },
+                        onTrim = { TrimActivity.start(context, item.uri, item.mime, item.title) },
+                        onFavorite = { vm.toggleFavorite(listOf(item)) },
+                        onPlaylist = { addingToPlaylist = listOf(item) },
+                        onDetails = { details = item },
+                        onUnimport = { vm.unimport(listOf(item)) },
+                        onDelete = { deleting = listOf(item) },
+                    )
+                }
+                if (grid) GridTile(item, isSel, item.uri.toString() in favorites, onClick, onLong)
+                else ListRow(item, isSel, item.uri.toString() in favorites, onClick, onLong, menu)
+            }
+        }
+    }
+
+    renaming?.let { item ->
+        NameDialog(stringResource(R.string.rename), item.name.substringBeforeLast('.'), stringResource(R.string.rename), onConfirm = { name ->
+            scope.launch {
+                val change = vm.rename(item, name)
+                if (change is MediaRepo.Change.NeedsApproval) pendingRename = item to name
+                handle(change, context.getString(R.string.lib_rename_failed))
+            }
+        }, onDismiss = { renaming = null })
+    }
+    deleting?.let { items ->
+        ConfirmDialog(
+            title = stringResource(R.string.lib_delete_title, items.size),
+            body = stringResource(R.string.lib_delete_body),
+            confirm = stringResource(R.string.delete),
+            onConfirm = {
+                scope.launch {
+                    handle(vm.delete(items), context.getString(R.string.lib_delete_failed))
+                    selected = emptySet()
+                }
+            },
+            onDismiss = { deleting = null },
+        )
+    }
+    details?.let { MediaDetails(it) { details = null } }
+    addingToPlaylist?.let { items ->
+        PlaylistPicker(
+            playlists,
+            onPick = { id -> vm.addToPlaylist(id, items); selected = emptySet() },
+            onNew = { name -> vm.createPlaylist(name, items); selected = emptySet() },
+            onDismiss = { addingToPlaylist = null },
+        )
+    }
+}
+
+@Composable
+private fun SelectionBar(
+    count: Int, allAudio: Boolean, allFav: Boolean,
+    onClose: () -> Unit, onSelectAll: () -> Unit, onShare: () -> Unit, onFavorite: () -> Unit, onPlaylist: () -> Unit, onDelete: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.s, vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.done_selecting)) }
+        Text(stringResource(R.string.n_selected, count), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, stringResource(R.string.select_all)) }
+        IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, stringResource(R.string.share)) }
+        IconButton(onClick = onFavorite) {
+            Icon(if (allFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, stringResource(if (allFav) R.string.lib_unfavorite else R.string.lib_favorite))
+        }
+        if (allAudio) IconButton(onClick = onPlaylist) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.playlist_add_to)) }
+        IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun SortMenu(current: SortBy, onPick: (SortBy) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, stringResource(R.string.lib_sort)) }
+        DropdownMenu(open, { open = false }) {
+            SortBy.entries.forEach { s ->
+                val label = stringResource(
+                    when (s) {
+                        SortBy.NEWEST -> R.string.sort_newest; SortBy.OLDEST -> R.string.sort_oldest; SortBy.NAME -> R.string.sort_name
+                        SortBy.SIZE -> R.string.sort_size; SortBy.LENGTH -> R.string.sort_length
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = { onPick(s); open = false },
+                    trailingIcon = { if (s == current) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MediaThumb(item: LocalMedia, modifier: Modifier, px: Int = 320) {
+    val bmp = rememberThumb(item.uri, item.kind, px)
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+        if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(
+            when (item.kind) { LocalMedia.Kind.VIDEO -> Icons.Rounded.Videocam; LocalMedia.Kind.AUDIO -> Icons.Rounded.MusicNote; else -> Icons.Rounded.Image },
+            null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GridTile(item: LocalMedia, selected: Boolean, favorite: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    val desc = listOfNotNull(item.title, item.durationMs.takeIf { it > 0 }?.let { Format.durationMs(it) }).joinToString(", ")
+    Box(
+        Modifier.aspectRatio(1f).clip(MaterialTheme.shapes.medium)
+            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = onLong)
+            .semantics { contentDescription = desc; this.selected = selected },
+    ) {
+        MediaThumb(item, Modifier.fillMaxSize())
+        if (item.durationMs > 0) {
+            Text(
+                Format.durationMs(item.durationMs),
+                Modifier.align(Alignment.BottomEnd).padding(Space.xs).background(Color.Black.copy(alpha = 0.6f), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall, color = Color.White,
+            )
+        }
+        if (favorite) Icon(Icons.Rounded.Favorite, null, Modifier.align(Alignment.TopStart).padding(Space.xs).size(18.dp), tint = Color.White)
+        if (selected) Icon(Icons.Rounded.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(Space.xs), tint = MaterialTheme.colorScheme.primary)
+        if (item.kind == LocalMedia.Kind.VIDEO && !selected) {
+            Icon(Icons.Rounded.PlayArrow, null, Modifier.align(Alignment.Center).size(32.dp).background(Color.Black.copy(alpha = 0.4f), CircleShape).padding(4.dp), tint = Color.White)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ListRow(item: LocalMedia, selected: Boolean, favorite: Boolean, onClick: () -> Unit, onLong: () -> Unit, menu: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLong)
+            .semantics { this.selected = selected }
+            .padding(Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MediaThumb(item, Modifier.size(64.dp).clip(MaterialTheme.shapes.small), 192)
+        Spacer(Modifier.width(Space.m))
+        Column(Modifier.weight(1f)) {
+            Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            val meta = listOfNotNull(
+                item.artist?.takeIf { it != "<unknown>" } ?: item.site,
+                item.durationMs.takeIf { it > 0 }?.let { Format.durationMs(it) },
+                Format.size(item.size),
+            ).joinToString(" · ")
+            Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        if (favorite) Icon(Icons.Rounded.Favorite, stringResource(R.string.lib_favorites), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+        menu()
+    }
+}
+
+@Composable
+private fun ItemMenu(
+    item: LocalMedia, favorite: Boolean,
+    onOpenWith: () -> Unit, onShare: () -> Unit, onRename: () -> Unit, onTrim: () -> Unit, onFavorite: () -> Unit,
+    onPlaylist: () -> Unit, onDetails: () -> Unit, onUnimport: () -> Unit, onDelete: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more)) }
+        DropdownMenu(open, { open = false }) {
+            @Composable fun entry(label: Int, icon: ImageVector, action: () -> Unit) =
+                DropdownMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Icon(icon, null) }, onClick = { open = false; action() })
+            entry(R.string.open_with, Icons.AutoMirrored.Rounded.OpenInNew, onOpenWith)
+            entry(R.string.share, Icons.Rounded.Share, onShare)
+            entry(if (favorite) R.string.lib_unfavorite else R.string.lib_favorite, if (favorite) Icons.Rounded.FavoriteBorder else Icons.Rounded.Favorite, onFavorite)
+            if (item.kind == LocalMedia.Kind.AUDIO) entry(R.string.playlist_add_to, Icons.AutoMirrored.Rounded.PlaylistAdd, onPlaylist)
+            if (item.kind != LocalMedia.Kind.IMAGE) entry(R.string.trim, Icons.Rounded.ContentCut, onTrim)
+            if (!item.imported) entry(R.string.rename, Icons.Rounded.DriveFileRenameOutline, onRename)
+            entry(R.string.details, Icons.Rounded.Info, onDetails)
+            if (item.imported) entry(R.string.lib_unimport, Icons.Rounded.RemoveCircleOutline, onUnimport)
+            else entry(R.string.delete, Icons.Rounded.Delete, onDelete)
+        }
+    }
+}
+
+@Composable
+private fun GroupCard(g: Group, onClick: () -> Unit) {
+    Column(Modifier.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick).padding(Space.s)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(MaterialTheme.shapes.small)) {
+            g.items.firstOrNull()?.let { MediaThumb(it, Modifier.fillMaxSize()) }
+        }
+        Spacer(Modifier.padding(Space.xs))
+        Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+        Text(
+            stringResource(R.string.lib_n_files, g.items.size),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

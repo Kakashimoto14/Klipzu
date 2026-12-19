@@ -2,167 +2,427 @@ package com.klipzu.app.download
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.StatFs
+import android.util.Log
 import androidx.core.content.ContextCompat
+import com.klipzu.app.R
+import com.klipzu.app.data.AppSettings
+import com.klipzu.app.data.Diagnostics
 import com.klipzu.app.data.DownloadItem
 import com.klipzu.app.data.History
 import com.klipzu.app.data.MediaFile
+import com.klipzu.app.data.Profile
+import com.klipzu.app.data.Profiles
+import com.klipzu.app.data.Queue
+import com.klipzu.app.data.Redact
+import com.klipzu.app.data.SavedFile
 import com.klipzu.app.data.Settings
 import com.klipzu.app.data.Status
 import com.klipzu.app.engine.CancelledException
 import com.klipzu.app.engine.Engine
+import com.klipzu.app.engine.EngineException
+import com.klipzu.app.engine.ErrorKind
+import com.klipzu.app.engine.Errors
 import com.klipzu.app.engine.Media
+import com.klipzu.app.engine.MediaCollection
+import com.klipzu.app.engine.Photo
+import com.klipzu.app.engine.Quality
+import com.klipzu.app.media.MotionPhoto
+import com.klipzu.app.media.Slideshow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import com.klipzu.app.media.MotionPhoto
-import com.klipzu.app.media.Slideshow
-import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/** The download queue. Runs inside [DownloadService] so it survives leaving the app. */
+/**
+ * The download queue. Items live in [History] (saved to the database), so the queue survives
+ * the app closing or being killed; running items resume from their partial files.
+ * The work itself runs while [DownloadService] keeps the app in the foreground.
+ */
 object Downloads {
+    private const val TAG = "KlipzuDownloads"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val slots = Semaphore(3)
     private val jobs = ConcurrentHashMap<String, Job>()
+    /** Items being stopped by Pause (keep the partial file) rather than Cancel. */
+    private val pausing = ConcurrentHashMap.newKeySet<String>()
+    /** Earliest time an automatic retry may start. */
+    private val retryAt = ConcurrentHashMap<String, Long>()
     private val http by lazy {
         OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     }
+    private lateinit var app: Context
+    @Volatile private var settings = AppSettings()
+
+    /** True while the phone is on an unmetered network (Wi-Fi, Ethernet). */
+    private val _unmetered = MutableStateFlow(true)
+    val unmetered: StateFlow<Boolean> = _unmetered
 
     object SaveAs { const val AS_IS = ""; const val VIDEO = "VIDEO"; const val LIVE = "LIVE" }
 
+    /** Call once from the Application: watches settings and the network, cleans up leftovers. */
+    fun init(context: Context) {
+        app = context.applicationContext
+        scope.launch { Settings(app).flow.collect { settings = it; if (::app.isInitialized) pumpIfRunning() } }
+        runCatching {
+            val cm = app.getSystemService(ConnectivityManager::class.java)
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    _unmetered.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    pumpIfRunning()
+                }
+                override fun onLost(network: Network) { _unmetered.value = false }
+            })
+        }
+        scope.launch {
+            History.awaitLoaded()
+            cleanOrphans()
+        }
+    }
+
+    /** Deletes partial downloads that no queued or paused item owns any more (never saved media). */
+    private fun cleanOrphans() {
+        val keep = History.items.value.filter { it.isPending }.map { it.id }.toSet()
+        File(app.cacheDir, "dl").listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() }
+    }
+
+    class Enqueued(val id: String, val duplicate: Boolean)
+
     fun enqueue(
-        context: Context, media: Media, kind: Media.Kind, quality: com.klipzu.app.engine.Quality?,
-        photoIndex: Int? = null, saveAs: String = SaveAs.AS_IS,
-    ): String {
-        val id = UUID.randomUUID().toString()
+        context: Context, media: Media, kind: Media.Kind, quality: Quality?,
+        photoIndex: Int? = null, saveAs: String = SaveAs.AS_IS, profile: Profile = Profile.CUSTOM,
+    ): Enqueued {
+        val s = settings
+        val plan = Profiles.resolve(profile, s)
+        val realKind = plan.kind?.let { Media.Kind.valueOf(it) }?.takeIf { kind != Media.Kind.PHOTOS } ?: kind
         val photoItems = when {
-            kind != Media.Kind.PHOTOS -> emptyList()
+            realKind != Media.Kind.PHOTOS -> emptyList()
             photoIndex != null -> listOfNotNull(media.photos.getOrNull(photoIndex))
             else -> media.photos
         }
         val photos = photoItems.map { it.url }
         val live = photoItems.count { it.isLive }
-        History.add(DownloadItem(
-            id = id, url = media.url, title = media.title, thumbnail = media.thumbnail, site = media.site,
-            kind = kind.name, maxHeight = quality?.height, saveAs = saveAs,
-            formatId = quality?.formatId, formatHasAudio = quality?.hasAudio ?: false, qualityLabel = when (kind) {
-                Media.Kind.VIDEO -> (quality?.label ?: "Best") + if (saveAs == SaveAs.LIVE) " · Live photo" else ""
-                Media.Kind.AUDIO -> "Audio"
+        // Profiles other than Custom choose the resolution themselves; the exact stream only when it fits.
+        val exact = quality?.takeIf { plan.useExactFormat && (plan.maxHeight == null || plan.maxHeight == 0 || it.short <= plan.maxHeight) }
+        val cap = plan.maxHeight?.takeIf { it > 0 }
+        val ctx = context.applicationContext
+        val item = DownloadItem(
+            id = UUID.randomUUID().toString(), url = media.url, title = media.title, thumbnail = media.thumbnail, site = media.site,
+            kind = realKind.name, maxHeight = exact?.height ?: cap ?: quality?.height, saveAs = saveAs,
+            formatId = exact?.formatId, formatHasAudio = exact?.hasAudio ?: false,
+            qualityLabel = when (realKind) {
+                Media.Kind.VIDEO -> (exact?.label ?: cap?.let { "≤${it}p" } ?: quality?.label ?: ctx.getString(R.string.quality_best)) +
+                    if (saveAs == SaveAs.LIVE) " · " + ctx.getString(R.string.live_photo) else ""
+                Media.Kind.AUDIO -> ctx.getString(R.string.kind_audio)
                 Media.Kind.PHOTOS -> when {
-                    saveAs == SaveAs.VIDEO -> "Slideshow video"
-                    saveAs == SaveAs.LIVE -> "Live photo"
-                    photos.size == 1 -> (if (live > 0) "Live photo " else "Photo ") + "${(photoIndex ?: 0) + 1}"
-                    live > 0 -> "${photos.size} live photos"
-                    else -> "${photos.size} photos"
+                    saveAs == SaveAs.VIDEO -> ctx.getString(R.string.slideshow_video)
+                    saveAs == SaveAs.LIVE -> ctx.getString(R.string.live_photo)
+                    photos.size == 1 -> ctx.getString(if (live > 0) R.string.live_photo_n else R.string.photo_n, (photoIndex ?: 0) + 1)
+                    live > 0 -> ctx.getString(R.string.n_live_photos, photos.size)
+                    else -> ctx.getString(R.string.n_photos, photos.size)
                 }
             },
             isTikTok = media.isTikTok, photoUrls = photos, photoItems = photoItems, extras = media.extras,
-            infoFile = media.infoFile,
-        ))
-        start(context)
-        return id
+            infoFile = media.infoFile, profile = profile.name,
+            subsOverride = plan.subs, h264Override = plan.h264, audioQualityOverride = plan.audioQuality,
+            creator = media.uploader, mediaId = media.id, uploadDate = media.uploadDate, chapters = media.chapters,
+        )
+        return add(context, item)
+    }
+
+    /** Queues the ticked items of a playlist or channel, each looked up when its turn comes. */
+    fun enqueueCollection(
+        context: Context, collection: MediaCollection, entries: List<MediaCollection.Entry>, audio: Boolean, profile: Profile,
+    ): Int {
+        val s = settings
+        val plan = Profiles.resolve(profile, s)
+        val kind = if (audio || plan.kind == "AUDIO") Media.Kind.AUDIO else Media.Kind.VIDEO
+        val ctx = context.applicationContext
+        var added = 0
+        // Oldest first: the list's own order is kept in the queue.
+        val base = System.currentTimeMillis()
+        entries.forEachIndexed { i, e ->
+            val item = DownloadItem(
+                id = UUID.randomUUID().toString(), url = e.url, title = e.title, thumbnail = e.thumbnail,
+                site = collection.title, kind = kind.name, maxHeight = plan.maxHeight?.takeIf { it > 0 },
+                qualityLabel = if (kind == Media.Kind.AUDIO) ctx.getString(R.string.kind_audio) else profileLabel(ctx, profile),
+                playlistIndex = e.playlistIndex, profile = profile.name, subsOverride = plan.subs, h264Override = plan.h264,
+                audioQualityOverride = plan.audioQuality, creator = e.uploader ?: collection.uploader, mediaId = e.id,
+                createdAt = base + i,
+            )
+            if (!add(context, item, startService = false).duplicate) added++
+        }
+        if (added > 0) start(context)
+        return added
+    }
+
+    fun profileLabel(context: Context, p: Profile): String = context.getString(
+        when (p) {
+            Profile.BEST -> R.string.profile_best
+            Profile.DATA_SAVER -> R.string.profile_data_saver
+            Profile.AUDIO_ONLY -> R.string.profile_audio
+            Profile.COMPATIBLE -> R.string.profile_compatible
+            Profile.SUBTITLES -> R.string.profile_subtitles
+            Profile.CUSTOM -> R.string.profile_custom
+        }
+    )
+
+    private fun add(context: Context, item: DownloadItem, startService: Boolean = true): Enqueued {
+        Queue.findDuplicate(History.items.value, item)?.let { return Enqueued(it.id, duplicate = true) }
+        History.add(item)
+        if (startService) start(context)
+        return Enqueued(item.id, duplicate = false)
     }
 
     fun retry(context: Context, id: String) {
-        History.update(id) { it.copy(status = Status.QUEUED, progress = 0f, error = null, stage = "") }
+        retryAt.remove(id)
+        History.update(id) {
+            if (Queue.canMove(it.status, Status.QUEUED)) it.copy(
+                status = Status.QUEUED, progress = 0f, error = null, errorKind = null, errorDetail = null, stage = "",
+                attempts = 0, waiting = null, notice = null,
+            ) else it
+        }
         start(context)
     }
 
+    /** Stops a download but keeps what it got so far; [resume] carries on from there. */
+    fun pause(id: String) {
+        val item = History.get(id) ?: return
+        if (!Queue.canMove(item.status, Status.PAUSED)) return
+        if (jobs.containsKey(id)) {
+            pausing += id
+            Engine.cancel(id)
+            jobs[id]?.cancel()
+        }
+        History.update(id) { it.copy(status = Status.PAUSED, stage = "", speedBps = 0, etaSec = -1, waiting = null) }
+    }
+
+    fun resume(context: Context, id: String) {
+        History.update(id) { if (it.status == Status.PAUSED) it.copy(status = Status.QUEUED, waiting = null) else it }
+        start(context)
+    }
+
+    fun pauseAll() = History.items.value.filter { it.isActive }.forEach { pause(it.id) }
+    fun resumeAll(context: Context) {
+        History.items.value.filter { it.status == Status.PAUSED }.forEach { item -> History.update(item.id) { it.copy(status = Status.QUEUED) } }
+        start(context)
+    }
+
+    /** Stops a download and deletes its partial file. */
     fun cancel(id: String) {
+        pausing -= id
+        retryAt.remove(id)
         Engine.cancel(id)
         jobs[id]?.cancel()
-        History.update(id) { if (it.isActive) it.copy(status = Status.CANCELLED, stage = "Cancelled") else it }
+        History.update(id) { if (it.isPending) it.copy(status = Status.CANCELLED, stage = "", speedBps = 0, waiting = null) else it }
+        if (::app.isInitialized && !jobs.containsKey(id)) File(app.cacheDir, "dl/$id").deleteRecursively()
     }
 
     private fun start(context: Context) {
-        ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+        } catch (t: Throwable) {
+            // Android doesn't let a background app start this; the queue resumes when Klipzu opens.
+            Log.w(TAG, "couldn't start the download service now", t)
+        }
     }
 
-    /** Called by the service: start every queued item that isn't running yet. */
+    /** Opening Klipzu: start anything still queued (after a reboot or a kill). */
+    fun resumeIfNeeded(context: Context) {
+        scope.launch {
+            History.awaitLoaded()
+            if (History.items.value.any { it.status == Status.QUEUED }) withContext(Dispatchers.Main) { start(context) }
+        }
+    }
+
+    @Volatile private var serviceRunning = false
+    fun onServiceState(running: Boolean) { serviceRunning = running }
+    private fun pumpIfRunning() { if (serviceRunning) pump(app) }
+
+    private const val MIN_FREE_BYTES = 200L shl 20
+
+    private fun freeBytes(context: Context): Long = runCatching { StatFs(context.cacheDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+
+    /** Why [item] can't start right now, or null if it can. */
+    private fun waitingReason(context: Context, item: DownloadItem): String? {
+        val now = System.currentTimeMillis()
+        retryAt[item.id]?.let { at -> if (now < at) return context.getString(R.string.waiting_retry, ((at - now) / 1000).coerceAtLeast(1)) }
+        if (settings.wifiOnly && !_unmetered.value) return context.getString(R.string.waiting_wifi)
+        return null
+    }
+
+    /** Called by the service: start queued items, up to the number allowed at once. */
+    @Synchronized
     fun pump(context: Context) {
-        History.items.value.filter { it.status == Status.QUEUED && !jobs.containsKey(it.id) }.forEach { item ->
-            jobs[item.id] = scope.launch {
+        val all = History.items.value
+        // Say why waiting items wait (and clear the reason for the ones that may go).
+        all.filter { it.status == Status.QUEUED }.forEach { item ->
+            val why = waitingReason(context, item)
+            if (why != item.waiting) History.update(item.id) { it.copy(waiting = why) }
+        }
+        val next = Queue.nextToStart(History.items.value, jobs.keys, settings.maxConcurrent) { waitingReason(context, it) == null }
+        next.forEach { item ->
+            History.update(item.id) { it.copy(status = Status.PREPARING, stage = context.getString(R.string.stage_preparing), waiting = null) }
+            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 try {
-                    slots.withPermit { run(context.applicationContext, item.id) }
+                    run(context.applicationContext, item.id)
                 } finally {
                     jobs.remove(item.id)
+                    pump(context)
                 }
             }
+            jobs[item.id] = job
+            job.start()
         }
     }
 
     fun hasActive(): Boolean = jobs.isNotEmpty() || History.items.value.any { it.isActive }
 
+    fun runningCount(): Int = jobs.size
+
+    private fun options(s: AppSettings, item: DownloadItem) = Engine.Options(
+        preferH264 = item.h264Override ?: s.preferH264,
+        audioFormat = s.audioFormat,
+        audioQuality = item.audioQualityOverride ?: s.audioQuality,
+        embedMetadata = s.embedMetadata,
+        turbo = s.turbo,
+        embedSubs = item.subsOverride ?: s.embedSubs,
+        sponsorBlock = s.sponsorBlock,
+        embedChapters = s.embedChapters,
+        subLangs = s.subLangs,
+    )
+
     private suspend fun run(context: Context, id: String) {
-        val item = History.get(id)?.takeIf { it.status == Status.QUEUED } ?: return
-        History.update(id) { it.copy(status = Status.RUNNING, stage = "Starting", progress = 0f) }
-        val work = File(context.cacheDir, "dl/$id").apply { deleteRecursively(); mkdirs() }
+        val item = History.get(id)?.takeIf { it.status == Status.PREPARING } ?: return
+        val s = Settings(context).current()
+        // Kept between tries: yt-dlp and aria2c carry on from the partial file after a pause or restart.
+        val work = File(context.cacheDir, "dl/$id").apply { mkdirs() }
+        var keepWork = false
         try {
-            val saved = when (Media.Kind.valueOf(item.kind)) {
+            if (freeBytes(context) < MIN_FREE_BYTES + item.totalBytes) {
+                throw EngineException(context.getString(R.string.err_no_space), "no space left on device")
+            }
+            History.update(id) { it.copy(status = Status.RUNNING, stage = context.getString(R.string.stage_starting)) }
+            val saveOpts = MediaSaver.Options.from(s)
+            val saved: List<MediaSaver.Saved> = when (Media.Kind.valueOf(item.kind)) {
                 Media.Kind.PHOTOS -> when (item.saveAs) {
-                    SaveAs.VIDEO, SaveAs.LIVE -> makeFromPhotos(context, item, work)
-                    else -> downloadPhotos(context, item, work)
+                    SaveAs.VIDEO, SaveAs.LIVE -> makeFromPhotos(context, item, work, saveOpts)
+                    else -> downloadPhotos(context, item, work, saveOpts)
                 }
                 else -> {
-                    val s = Settings(context).current()
                     val files = Engine.download(
                         url = item.url, kind = Media.Kind.valueOf(item.kind), maxHeight = item.maxHeight,
                         formatId = item.formatId, formatHasAudio = item.formatHasAudio,
                         isTikTok = item.isTikTok,
-                        options = Engine.Options(s.preferH264, s.audioFormat, s.audioQuality, s.embedMetadata, s.turbo, s.embedSubs, s.sponsorBlock, s.embedChapters),
+                        options = options(s, item),
                         secureDns = s.secureDns,
                         extras = item.extras,
                         infoFile = item.infoFile,
                         outDir = work, processId = id,
-                    ) { progress, eta ->
+                        playlistIndex = item.playlistIndex,
+                    ) { tick ->
                         History.update(id) {
                             it.copy(
-                                progress = progress.coerceIn(0f, 100f), etaSec = eta,
-                                stage = if (progress >= 100f) "Finishing up" else "Downloading",
+                                progress = tick.percent?.coerceIn(0f, 100f) ?: it.progress, etaSec = tick.etaSec,
+                                downloadedBytes = tick.downloaded.takeIf { b -> b > 0 } ?: it.downloadedBytes,
+                                totalBytes = tick.total.takeIf { b -> b > 0 } ?: it.totalBytes,
+                                speedBps = tick.speedBps,
+                                stage = context.getString(if ((tick.percent ?: 0f) >= 100f) R.string.stage_finishing else R.string.stage_downloading),
                             )
                         }
                     }
+                    val name = { f: File, suffix: String -> fileName(s.filenameTemplate, item, f, suffix) }
                     if (item.saveAs == SaveAs.LIVE && Media.Kind.valueOf(item.kind) == Media.Kind.VIDEO) {
-                        History.update(id) { it.copy(stage = "Making the live photo", progress = 100f) }
+                        History.update(id) { it.copy(stage = context.getString(R.string.stage_live_photo), progress = 100f, speedBps = 0) }
                         val clip = File(work, "live-clip.mp4")
                         val still = File(work, "live-still.jpg")
                         MotionPhoto.clipFromVideo(context, files.first(), LIVE_SECONDS, clip)
                         MotionPhoto.stillFromVideo(context, clip, still)
                         val live = File(work, "live.jpg")
                         MotionPhoto.write(still, clip, live)
-                        listOf(MediaSaver.save(context, live, MediaFile.niceName(item.title, live, suffix = " live")))
+                        listOf(MediaSaver.save(context, live, name(live, " live"), saveOpts))
                     } else {
-                        History.update(id) { it.copy(stage = "Saving", progress = 100f) }
-                        files.map { MediaSaver.save(context, it, MediaFile.niceName(item.title, it)) }
+                        History.update(id) { it.copy(stage = context.getString(R.string.stage_saving), progress = 100f, speedBps = 0) }
+                        files.map { MediaSaver.save(context, it, name(it, ""), saveOpts) }
                     }
                 }
             }
-            History.update(id) { it.copy(status = Status.DONE, files = saved, stage = "Saved", progress = 100f, error = null) }
-            History.get(id)?.let { Notifications.finished(context, it) }
-        } catch (e: CancellationException) {
-            History.update(id) { it.copy(status = Status.CANCELLED, stage = "Cancelled") }
-        } catch (e: CancelledException) {
-            History.update(id) { it.copy(status = Status.CANCELLED, stage = "Cancelled") }
-        } catch (t: Throwable) {
-            History.update(id) { it.copy(status = Status.FAILED, error = t.message ?: "Download failed.", stage = "Failed") }
-            History.get(id)?.let { Notifications.finished(context, it) }
+            val outFiles = saved.map { it.file }
+            if (!Queue.verifyOutputs(outFiles.map { it.size })) throw EngineException(context.getString(R.string.err_empty_output))
+            val note = saved.mapNotNull { it.note }.distinct().joinToString(" ").ifBlank { null }
+            History.update(id) {
+                it.copy(
+                    status = Status.DONE, files = outFiles, stage = "", progress = 100f, error = null, errorKind = null,
+                    speedBps = 0, etaSec = -1, notice = note, waiting = null,
+                    totalBytes = outFiles.sumOf { f -> f.size }, downloadedBytes = outFiles.sumOf { f -> f.size },
+                )
+            }
+            if (s.notifyFinished) History.get(id)?.let { Notifications.finished(context, it) }
+        } catch (e: Throwable) {
+            val stopped = e is CancellationException || e is CancelledException
+            if (stopped && pausing.remove(id)) {
+                keepWork = true
+                History.update(id) { it.copy(status = Status.PAUSED, stage = "", speedBps = 0, etaSec = -1) }
+            } else if (stopped) {
+                History.update(id) { if (it.status == Status.PAUSED) it else it.copy(status = Status.CANCELLED, stage = "", speedBps = 0) }
+                keepWork = History.get(id)?.status == Status.PAUSED
+            } else {
+                val raw = (e as? EngineException)?.raw ?: e.message
+                val kind = Errors.classify(raw).let { k -> if (k == ErrorKind.UNKNOWN && e is java.io.IOException) ErrorKind.NETWORK else k }
+                Diagnostics.log("download", "${item.site}: ${Redact.link(item.url)} — ${Errors.detail(raw) ?: e.javaClass.simpleName}")
+                val attempts = History.get(id)?.attempts ?: 0
+                if (Queue.shouldAutoRetry(kind, attempts)) {
+                    keepWork = true
+                    val wait = Queue.retryDelayMs(attempts)
+                    retryAt[id] = System.currentTimeMillis() + wait
+                    History.update(id) {
+                        it.copy(status = Status.QUEUED, attempts = attempts + 1, stage = "", speedBps = 0, errorKind = kind.name,
+                            waiting = context.getString(R.string.waiting_retry, wait / 1000))
+                    }
+                    scope.launch { delay(wait + 200); retryAt.remove(id); pumpIfRunning() }
+                } else {
+                    History.update(id) {
+                        it.copy(
+                            status = Status.FAILED, error = e.message ?: context.getString(R.string.err_download_failed),
+                            errorKind = kind.name, errorDetail = Errors.detail(raw)?.let(Redact::text), stage = "", speedBps = 0,
+                        )
+                    }
+                    if (s.notifyFinished) History.get(id)?.let { Notifications.finished(context, it) }
+                }
+            }
+            if (e is CancellationException && !stopped) throw e
         } finally {
-            work.deleteRecursively()
+            if (!keepWork) work.deleteRecursively()
         }
     }
+
+    /** The saved file's name, from your template (Settings > Downloads > File names). */
+    private fun fileName(template: String, item: DownloadItem, file: File, suffix: String): String =
+        MediaFile.fromTemplate(
+            template,
+            mapOf(
+                "title" to item.title, "creator" to item.creator, "platform" to item.site, "id" to item.mediaId,
+                "date" to item.uploadDate, "quality" to item.qualityLabel,
+            ),
+            file.extension, suffix,
+        )
 
     /** How long the moving part of a live photo made from a video is. */
     private const val LIVE_SECONDS = 3.0
@@ -171,47 +431,48 @@ object Downloads {
     private const val LIVE_MAX_SECONDS = 15.0
 
     /** A photo post made into one video (photos in turn, with the post's sound) or one live photo. */
-    private suspend fun makeFromPhotos(context: Context, item: DownloadItem, work: File): List<com.klipzu.app.data.SavedFile> = coroutineScope {
-        val photos = item.photoItems.ifEmpty { item.photoUrls.map { com.klipzu.app.engine.Photo(it, null, null) } }
+    private suspend fun makeFromPhotos(context: Context, item: DownloadItem, work: File, opts: MediaSaver.Options): List<MediaSaver.Saved> = coroutineScope {
+        val photos = item.photoItems.ifEmpty { item.photoUrls.map { Photo(it, null, null) } }
         val live = item.saveAs == SaveAs.LIVE
-        if (live && photos.any { it.isLive }) return@coroutineScope realLivePhotos(context, item, photos, work)
-        History.update(item.id) { it.copy(stage = "Getting the photos", progress = 5f) }
-        val s = Settings(context).current()
+        if (live && photos.any { it.isLive }) return@coroutineScope realLivePhotos(context, item, photos, work, opts)
+        History.update(item.id) { it.copy(stage = context.getString(R.string.stage_getting_photos), progress = 5f) }
+        val s = settings
         val sound = async(Dispatchers.IO) {
             Engine.downloadSound(item.url, s.secureDns, item.extras, item.infoFile, File(work, "sound").apply { mkdirs() })
         }
         val files = photos.mapIndexed { i, p ->
-            async(Dispatchers.IO) { fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error("The site refused photo ${i + 1}.") }
+            async(Dispatchers.IO) { fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error(context.getString(R.string.err_photo_refused, i + 1)) }
         }.awaitAll()
         val music = sound.await()
-        History.update(item.id) { it.copy(stage = if (live) "Making the live photo" else "Making the video", progress = 40f) }
+        History.update(item.id) { it.copy(stage = context.getString(if (live) R.string.stage_live_photo else R.string.stage_video), progress = 40f) }
         val first = photos.first()
         val video = File(work, "slideshow.mp4")
         withContext(Dispatchers.IO) {
             Slideshow.make(context, files, music, first.width, first.height, video, maxSeconds = if (live) LIVE_MAX_SECONDS else null)
         }
-        History.update(item.id) { it.copy(stage = "Saving", progress = 95f) }
+        History.update(item.id) { it.copy(stage = context.getString(R.string.stage_saving), progress = 95f) }
         if (live) {
             val out = File(work, "live.jpg")
             MotionPhoto.write(files.first(), video, out)
-            listOf(MediaSaver.save(context, out, MediaFile.niceName(item.title, out, suffix = " live")))
+            listOf(MediaSaver.save(context, out, fileName(s.filenameTemplate, item, out, " live"), opts))
         } else {
-            listOf(MediaSaver.save(context, video, MediaFile.niceName(item.title, video)))
+            listOf(MediaSaver.save(context, video, fileName(s.filenameTemplate, item, video, ""), opts))
         }
     }
 
     /** The site gave each photo's own moving clip: save each as a live photo with its real motion. */
     private suspend fun realLivePhotos(
-        context: Context, item: DownloadItem, photos: List<com.klipzu.app.engine.Photo>, work: File,
-    ): List<com.klipzu.app.data.SavedFile> = coroutineScope {
-        History.update(item.id) { it.copy(stage = "Saving live photos", progress = 5f) }
+        context: Context, item: DownloadItem, photos: List<Photo>, work: File, opts: MediaSaver.Options,
+    ): List<MediaSaver.Saved> = coroutineScope {
+        History.update(item.id) { it.copy(stage = context.getString(R.string.stage_live_photos), progress = 5f) }
+        val template = settings.filenameTemplate
         photos.mapIndexed { i, p ->
             async(Dispatchers.IO) {
                 val suffix = if (photos.size > 1) " (${i + 1}) live" else " live"
-                val still = fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error("The site refused photo ${i + 1}.")
+                val still = fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error(context.getString(R.string.err_photo_refused, i + 1))
                 val clip = p.motionUrl?.let { fetch(it, p.motionHeaders, File(work, "clip-${i + 1}"), video = true) }
                 val out = if (clip != null) File(work, "live-${i + 1}.jpg").also { MotionPhoto.write(still, clip, it) } else still
-                MediaSaver.save(context, out, MediaFile.niceName(item.title, out, suffix = suffix))
+                MediaSaver.save(context, out, fileName(template, item, out, suffix), opts)
             }
         }.awaitAll()
     }
@@ -219,27 +480,28 @@ object Downloads {
     private val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
     /** Saves every photo at once (and each live photo's clip next to it). */
-    private suspend fun downloadPhotos(context: Context, item: DownloadItem, work: File): List<com.klipzu.app.data.SavedFile> = coroutineScope {
-        val photos = item.photoItems.ifEmpty { item.photoUrls.map { com.klipzu.app.engine.Photo(it, null, null) } }
+    private suspend fun downloadPhotos(context: Context, item: DownloadItem, work: File, opts: MediaSaver.Options): List<MediaSaver.Saved> = coroutineScope {
+        val photos = item.photoItems.ifEmpty { item.photoUrls.map { Photo(it, null, null) } }
         val total = photos.size + photos.count { it.isLive }
         val done = java.util.concurrent.atomic.AtomicInteger(0)
         val live = photos.any { it.isLive }
+        val template = settings.filenameTemplate
         fun tick() {
             val n = done.incrementAndGet()
-            History.update(item.id) { it.copy(stage = "Saved $n of $total", progress = n * 100f / total) }
+            History.update(item.id) { it.copy(stage = context.getString(R.string.stage_saved_n_of, n, total), progress = n * 100f / total) }
         }
-        History.update(item.id) { it.copy(stage = if (live) "Saving live photos" else "Saving photos", progress = 0f) }
+        History.update(item.id) { it.copy(stage = context.getString(if (live) R.string.stage_live_photos else R.string.stage_photos), progress = 0f) }
         val saves = photos.mapIndexed { i, p ->
             async(Dispatchers.IO) {
                 val suffix = if (photos.size > 1) " (${i + 1})" else ""
-                val out = mutableListOf<com.klipzu.app.data.SavedFile>()
-                val photo = fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error("The site refused photo ${i + 1}.")
-                out += MediaSaver.save(context, photo, MediaFile.niceName(item.title, photo, suffix = suffix))
+                val out = mutableListOf<MediaSaver.Saved>()
+                val photo = fetch(p.url, p.headers, File(work, "photo-${i + 1}")) ?: error(context.getString(R.string.err_photo_refused, i + 1))
+                out += MediaSaver.save(context, photo, fileName(template, item, photo, suffix), opts)
                 tick()
                 p.motionUrl?.let { m ->
                     // The moving part of a live photo, saved as a short video next to the photo.
                     runCatching { fetch(m, p.motionHeaders, File(work, "live-${i + 1}"), video = true) }.getOrNull()?.let { clip ->
-                        out += MediaSaver.save(context, clip, MediaFile.niceName(item.title, clip, suffix = "$suffix live"))
+                        out += MediaSaver.save(context, clip, fileName(template, item, clip, "$suffix live"), opts)
                     }
                     tick()
                 }
@@ -268,4 +530,25 @@ object Downloads {
             return f
         }
     }
+
+    /** Partial downloads and other temporary files Klipzu made (never your saved media). */
+    fun tempBytes(context: Context): Long {
+        val keep = History.items.value.filter { it.isPending }.map { it.id }.toSet()
+        return listOfNotNull(
+            File(context.cacheDir, "dl").listFiles()?.filter { it.name !in keep }, File(context.cacheDir, "lookups").listFiles()?.toList(),
+            File(context.cacheDir, "trim").listFiles()?.toList(), File(context.cacheDir, "update").listFiles()?.toList(),
+        ).flatten().sumOf { it.walkBottomUp().filter { f -> f.isFile }.sumOf { f -> f.length() } }
+    }
+
+    /** Deletes temporary files that nothing is using. Saved media and paused downloads are kept. */
+    fun clearTemp(context: Context) {
+        cleanOrphans()
+        File(context.cacheDir, "lookups").listFiles()?.forEach { it.delete() }
+        File(context.cacheDir, "trim").deleteRecursively()
+        File(context.cacheDir, "cookies").deleteRecursively()
+        Engine.forgetAll()
+    }
+
+    @Suppress("unused")
+    private fun SavedFile.isMissing(context: Context) = !MediaSaver.exists(context, this)
 }
