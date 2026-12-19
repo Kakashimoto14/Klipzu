@@ -37,11 +37,14 @@ for abi in $expected; do
   sha=$(sha256sum "$f" | cut -d' ' -f1)
   size=$(stat -c %s "$f")
   echo "$sha  $f" >> SHA256SUMS.txt
-  if [ "$signed" = "true" ] && echo "$certs" | grep -q "CN=Android Debug"; then
+  # apksigner prints "Signer #1 certificate DN: …" (older) or "Signer (minSdkVersion=…) certificate DN: …".
+  dn=$(echo "$certs" | grep -i "certificate DN:" | head -1 | sed 's/.*certificate DN: //')
+  cert=$(echo "$certs" | grep -i "certificate SHA-256 digest:" | head -1 | sed 's/.*digest: //')
+  [ -n "$dn" ] && [ -n "$cert" ] || { echo "::error::Couldn't read $f's signer:"; echo "$certs"; exit 1; }
+  if [ "$signed" = "true" ] && echo "$dn" | grep -q "CN=Android Debug"; then
     echo "::error::$f is signed with the debug key"; exit 1
   fi
-  cert=$(echo "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
-  echo "$f: $pkg $vname ($vcode), $native, $size bytes, signer cert SHA-256 $cert"
+  echo "$f: $pkg $vname ($vcode), $native, $size bytes, signer $dn, cert SHA-256 $cert"
   case $abi in
     arm64-v8a) for_="Most phones since 2017 (Redmi Note 14 Pro 5G)";;
     armeabi-v7a) for_="Older 32-bit phones";;

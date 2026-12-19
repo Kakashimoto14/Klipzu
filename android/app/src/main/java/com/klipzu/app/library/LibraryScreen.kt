@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
@@ -301,6 +302,7 @@ fun LibraryScreen(vm: LibraryViewModel) {
                         onShare = { Open.share(context, listOf(item.uri), listOf(item.mime)) },
                         onRename = { renaming = item },
                         onTrim = { TrimActivity.start(context, item.uri, item.mime, item.title) },
+                        onStudio = { com.klipzu.app.studio.StudioActivity.start(context, item.uri, item.mime, item.title) },
                         onFavorite = { vm.toggleFavorite(listOf(item)) },
                         onPlaylist = { addingToPlaylist = listOf(item) },
                         onDetails = { details = item },
@@ -457,7 +459,7 @@ private fun ListRow(item: LocalMedia, selected: Boolean, favorite: Boolean, onCl
 @Composable
 private fun ItemMenu(
     item: LocalMedia, favorite: Boolean,
-    onOpenWith: () -> Unit, onShare: () -> Unit, onRename: () -> Unit, onTrim: () -> Unit, onFavorite: () -> Unit,
+    onOpenWith: () -> Unit, onShare: () -> Unit, onRename: () -> Unit, onTrim: () -> Unit, onStudio: () -> Unit, onFavorite: () -> Unit,
     onPlaylist: () -> Unit, onDetails: () -> Unit, onUnimport: () -> Unit, onDelete: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -471,6 +473,7 @@ private fun ItemMenu(
             entry(if (favorite) R.string.lib_unfavorite else R.string.lib_favorite, if (favorite) Icons.Rounded.FavoriteBorder else Icons.Rounded.Favorite, onFavorite)
             if (item.kind == LocalMedia.Kind.AUDIO) entry(R.string.playlist_add_to, Icons.AutoMirrored.Rounded.PlaylistAdd, onPlaylist)
             if (item.kind != LocalMedia.Kind.IMAGE) entry(R.string.trim, Icons.Rounded.ContentCut, onTrim)
+            if (item.kind != LocalMedia.Kind.AUDIO) entry(R.string.studio_open, Icons.Rounded.AutoFixHigh, onStudio)
             if (!item.imported) entry(R.string.rename, Icons.Rounded.DriveFileRenameOutline, onRename)
             entry(R.string.details, Icons.Rounded.Info, onDetails)
             if (item.imported) entry(R.string.lib_unimport, Icons.Rounded.RemoveCircleOutline, onUnimport)

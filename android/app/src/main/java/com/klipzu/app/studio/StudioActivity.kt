@@ -1,0 +1,630 @@
+package com.klipzu.app.studio
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Bundle
+import android.os.StatFs
+import android.provider.OpenableColumns
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import com.klipzu.app.R
+import com.klipzu.app.data.AppSettings
+import com.klipzu.app.data.Diagnostics
+import com.klipzu.app.data.DuplicateMode
+import com.klipzu.app.data.SavedFile
+import com.klipzu.app.data.Settings
+import com.klipzu.app.download.MediaSaver
+import com.klipzu.app.media.Ffmpeg
+import com.klipzu.app.ui.Format
+import com.klipzu.app.ui.Open
+import com.klipzu.app.ui.theme.KlipzuTheme
+import com.klipzu.app.ui.theme.Space
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.roundToInt
+
+/**
+ * Watermark Studio: change a mark that is yours (or that you may change) on your own photo or
+ * video, and save the result as a NEW file. Everything runs on the phone; nothing is uploaded.
+ *
+ * It does not detect or target anyone else's marks, and it can't touch invisible provenance data
+ * (SynthID, C2PA): it only changes the pixels in the area you choose.
+ */
+class StudioActivity : ComponentActivity() {
+    companion object {
+        private const val EXTRA_MIME = "mime"
+        private const val EXTRA_TITLE = "title"
+        private const val EXTRA_SITE = "site"
+
+        /** Opens the studio on [uri], or with the file picker when [uri] is null. */
+        fun start(context: Context, uri: Uri? = null, mime: String? = null, title: String? = null, site: String? = null) {
+            context.startActivity(
+                Intent(context, StudioActivity::class.java).apply {
+                    uri?.let { setData(it); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                    putExtra(EXTRA_MIME, mime); putExtra(EXTRA_TITLE, title); putExtra(EXTRA_SITE, site)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }
+    }
+
+    private enum class Phase { PICK, PREPARING, EDIT, WORKING, DONE }
+
+    private class Source(
+        val uri: Uri, val mime: String, val title: String?, val site: String?, val size: Long,
+        val width: Int, val height: Int, val durationMs: Long, val hasAudio: Boolean, val ext: String,
+    ) { val isVideo get() = mime.startsWith("video/") }
+
+    private var phase by mutableStateOf(Phase.PICK)
+    private var source by mutableStateOf<Source?>(null)
+    private var before by mutableStateOf<ImageBitmap?>(null)
+    private var after by mutableStateOf<ImageBitmap?>(null)
+    private var showAfter by mutableStateOf(false)
+    private var op by mutableStateOf(StudioOp.BLUR)
+    private var region by mutableStateOf(Region.BOTTOM_RIGHT)
+    private var cover by mutableStateOf(0x000000)
+    private var overlayUri by mutableStateOf<Uri?>(null)
+    private var confirmed by mutableStateOf(false)
+    private var progress by mutableStateOf(0f)
+    private var error by mutableStateOf<String?>(null)
+    private var note by mutableStateOf<String?>(null)
+    private var saved by mutableStateOf<SavedFile?>(null)
+    private var smoothAvailable by mutableStateOf(false)
+    private var previewing by mutableStateOf(false)
+    private var job: Job? = null
+    private var handle: Ffmpeg.Handle? = null
+    private var previewBitmap: Bitmap? = null
+    private val dir by lazy { File(cacheDir, "studio") }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val settings = Settings(applicationContext)
+        intent.data?.let { load(it, intent.getStringExtra(EXTRA_MIME), intent.getStringExtra(EXTRA_TITLE), intent.getStringExtra(EXTRA_SITE)) }
+        lifecycleScope.launch(Dispatchers.IO) { smoothAvailable = "delogo" in Ffmpeg.filters(this@StudioActivity) }
+        setContent {
+            val s by settings.flow.collectAsState(initial = AppSettings())
+            KlipzuTheme(s.theme, s.dynamicColor, s.accent) {
+                BackHandler(phase == Phase.WORKING) { cancel() }
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen(s) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        handle?.cancel()
+        job?.cancel()
+        if (isFinishing) dir.deleteRecursively()
+        super.onDestroy()
+    }
+
+    private fun name(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+
+    private fun size(uri: Uri): Long = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else -1L }
+    }.getOrNull() ?: -1L
+
+    /** Reads the file's details and makes the preview. Videos are copied once, for ffmpeg. */
+    private fun load(uri: Uri, givenMime: String?, givenTitle: String?, site: String?) {
+        phase = Phase.PREPARING
+        error = null; after = null; showAfter = false; saved = null; confirmed = false; note = null
+        job = lifecycleScope.launch {
+            try {
+                val mime = givenMime ?: contentResolver.getType(uri) ?: "application/octet-stream"
+                val display = name(uri)
+                val title = givenTitle ?: display?.substringBeforeLast('.')
+                val ext = display?.substringAfterLast('.', "")?.lowercase()?.takeIf { it.length in 2..4 } ?: if (mime.startsWith("video/")) "mp4" else "jpg"
+                val bytes = size(uri)
+                if (!mime.startsWith("video/") && !mime.startsWith("image/")) throw Ffmpeg.Failed(getString(R.string.studio_err_type))
+                val src = withContext(Dispatchers.IO) {
+                    dir.deleteRecursively(); dir.mkdirs()
+                    if (mime.startsWith("image/")) {
+                        val (w, h) = ImageOps.displaySize(this@StudioActivity, uri) ?: throw Ffmpeg.Failed(getString(R.string.studio_err_read))
+                        previewBitmap = ImageOps.decode(this@StudioActivity, uri, 1600) ?: throw Ffmpeg.Failed(getString(R.string.studio_err_read))
+                        Source(uri, mime, title, site, bytes, w, h, 0, false, ext)
+                    } else {
+                        checkSpace(bytes)
+                        val input = File(dir, "in.$ext")
+                        contentResolver.openInputStream(uri)?.use { i -> input.outputStream().use { i.copyTo(it, 1 shl 16) } }
+                            ?: throw Ffmpeg.Failed(getString(R.string.studio_err_read))
+                        val mmr = MediaMetadataRetriever()
+                        val (dur, audio) = try {
+                            mmr.setDataSource(input.absolutePath)
+                            (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) to
+                                (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
+                        } catch (ignored: Exception) { 0L to true } finally { runCatching { mmr.release() } }
+                        // A frame taken by ffmpeg itself, so the area you mark is where the edit will land.
+                        val frame = File(dir, "frame.jpg")
+                        Ffmpeg.run(this@StudioActivity, StudioOps.frameArgs(input.absolutePath, frame.absolutePath, minOf(1.0, dur / 2000.0)), 120)
+                        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(frame.absolutePath, o)
+                        if (o.outWidth < 8 || o.outHeight < 8) throw Ffmpeg.Failed(getString(R.string.studio_err_read))
+                        previewBitmap = decodeScaled(frame, 1600)
+                        Source(uri, mime, title, site, bytes.takeIf { it > 0 } ?: input.length(), o.outWidth, o.outHeight, dur, audio, ext)
+                    }
+                }
+                source = src
+                before = previewBitmap?.asImageBitmap()
+                phase = Phase.EDIT
+            } catch (e: Exception) {
+                Diagnostics.log("studio", e.message ?: e.javaClass.simpleName)
+                error = e.message ?: getString(R.string.studio_err_read)
+                phase = if (source == null) Phase.PICK else Phase.EDIT
+            }
+        }
+    }
+
+    private fun decodeScaled(file: File, maxSide: Int): Bitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, o)
+        var sample = 1
+        while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    private fun checkSpace(bytes: Long) {
+        if (bytes <= 0) return
+        val free = runCatching { StatFs(cacheDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        val need = StudioOps.bytesNeeded(bytes)
+        if (free < need) throw Ffmpeg.Failed(getString(R.string.studio_err_space, (Format.size(need) ?: "")))
+    }
+
+    /** Copies your replacement image next to the video, for ffmpeg. */
+    private fun overlayFile(): File? = overlayUri?.let { u ->
+        File(dir, "mark.png").also { f ->
+            if (!f.exists()) {
+                val bmp = ImageOps.decode(this, u, 2048) ?: return null
+                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+        }
+    }
+
+    private fun preview() {
+        val src = source ?: return
+        previewing = true
+        lifecycleScope.launch {
+            try {
+                val bmp = withContext(Dispatchers.IO) {
+                    if (!src.isVideo) {
+                        val base = previewBitmap ?: return@withContext null
+                        val mark = overlayUri?.let { ImageOps.decode(this@StudioActivity, it, 1024) }
+                        ImageOps.apply(base, op, region, cover, mark)
+                    } else {
+                        val frame = File(dir, "frame.jpg")
+                        val out = File(dir, "after.jpg").apply { delete() }
+                        val rect = StudioOps.pixels(region, src.width, src.height, op)
+                        Ffmpeg.run(this@StudioActivity, StudioOps.previewArgs(frame.absolutePath, out.absolutePath, op, rect, overlayFile()?.absolutePath, cover), 60)
+                        decodeScaled(out, 1600)
+                    }
+                }
+                after = bmp?.asImageBitmap()
+                showAfter = bmp != null
+            } catch (e: Exception) {
+                error = e.message
+            } finally {
+                previewing = false
+            }
+        }
+    }
+
+    private fun export(settings: AppSettings) {
+        val src = source ?: return
+        phase = Phase.WORKING
+        progress = 0f
+        error = null
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val h = Ffmpeg.Handle().also { handle = it }
+        job = lifecycleScope.launch {
+            val out = File(dir, if (src.isVideo) "out.mp4" else "out.${if (src.mime == "image/png") "png" else "jpg"}")
+            try {
+                withContext(Dispatchers.IO) {
+                    out.delete()
+                    if (src.isVideo) exportVideo(src, out, h) else exportImage(src, out)
+                    if (!out.exists() || out.length() == 0L) throw Ffmpeg.Failed(getString(R.string.err_empty_output))
+                }
+                val name = StudioOps.outputName(src.title, out.extension, getString(R.string.studio_suffix))
+                val result = withContext(Dispatchers.IO) {
+                    MediaSaver.save(this@StudioActivity, out, name, MediaSaver.Options.from(settings).copy(duplicate = DuplicateMode.KEEP_BOTH))
+                }
+                saved = result.file
+                note = listOfNotNull(note, result.note).joinToString(" ").ifBlank { null }
+                phase = Phase.DONE
+            } catch (e: Exception) {
+                if (h.cancelled) { phase = Phase.EDIT; return@launch }
+                Diagnostics.log("studio", e.message ?: e.javaClass.simpleName)
+                error = e.message ?: getString(R.string.studio_failed)
+                phase = Phase.EDIT
+            } finally {
+                handle = null
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                withContext(Dispatchers.IO) { out.delete(); File(dir, "out.tmp").delete() }
+            }
+        }
+    }
+
+    private fun exportVideo(src: Source, out: File, h: Ffmpeg.Handle) {
+        val input = File(dir, "in.${src.ext}")
+        if (!input.exists()) throw Ffmpeg.Failed(getString(R.string.studio_err_read))
+        checkSpace(src.size)
+        val rect = StudioOps.pixels(region, src.width, src.height, op)
+        val overlay = if (op == StudioOp.REPLACE) overlayFile()?.absolutePath ?: throw Ffmpeg.Failed(getString(R.string.studio_pick_image_first)) else null
+        val total = (src.durationMs / 1000.0).coerceAtLeast(0.1)
+        val onProgress: (Double) -> Unit = { sec -> progress = (sec / total).toFloat().coerceIn(0f, 1f) }
+        // Copy the sound as it is; only if this container can't hold it, re-encode it as AAC.
+        for (reencode in listOf(false, true)) {
+            try {
+                Ffmpeg.encode(this, 3600, h, onProgress) { codec ->
+                    StudioOps.videoArgs(input.absolutePath, out.absolutePath, op, rect, codec, overlay, cover, reencodeAudio = reencode)
+                }
+                if (reencode) note = getString(R.string.studio_audio_reencoded)
+                return
+            } catch (e: Ffmpeg.Failed) {
+                if (h.cancelled || reencode || !src.hasAudio) throw e
+                out.delete()
+            }
+        }
+    }
+
+    private fun exportImage(src: Source, out: File) {
+        var maxSide = 8192
+        val full = try {
+            ImageOps.decode(this, src.uri, maxSide)
+        } catch (ignored: OutOfMemoryError) {
+            maxSide = 4096
+            note = getString(R.string.studio_photo_downscaled, maxSide)
+            ImageOps.decode(this, src.uri, maxSide)
+        } ?: throw Ffmpeg.Failed(getString(R.string.studio_err_read))
+        val mark = overlayUri?.let { ImageOps.decode(this, it, 2048) }
+        if (op == StudioOp.REPLACE && mark == null) throw Ffmpeg.Failed(getString(R.string.studio_pick_image_first))
+        val edited = ImageOps.apply(full, op, region, cover, mark)
+        out.outputStream().use { s ->
+            if (out.extension == "png") edited.compress(Bitmap.CompressFormat.PNG, 100, s)
+            else edited.compress(Bitmap.CompressFormat.JPEG, 95, s)
+        }
+        if (edited !== full) edited.recycle()
+        full.recycle(); mark?.recycle()
+    }
+
+    private fun cancel() {
+        handle?.cancel()
+        job?.cancel()
+        phase = if (source != null) Phase.EDIT else Phase.PICK
+    }
+
+    // ---------- Screen ----------
+
+    @Composable
+    private fun Screen(settings: AppSettings) {
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) { source = null; before = null; load(uri, null, null, null) }
+        }
+        val pickMark = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) { overlayUri = uri; File(dir, "mark.png").delete(); after = null; showAfter = false }
+        }
+        val saveCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(saved?.mime ?: "*/*")) { target ->
+            val file = saved ?: return@rememberLauncherForActivityResult
+            if (target != null) lifecycleScope.launch(Dispatchers.IO) {
+                val ok = runCatching {
+                    contentResolver.openInputStream(Uri.parse(file.uri))!!.use { i -> contentResolver.openOutputStream(target)!!.use { i.copyTo(it) } }
+                }.isSuccess
+                note = getString(if (ok) R.string.studio_copy_saved else R.string.studio_copy_failed)
+            }
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { if (phase == Phase.WORKING) cancel() else finish() }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back))
+                }
+                Text(stringResource(R.string.studio_title), style = MaterialTheme.typography.titleLarge)
+            }
+            Column(Modifier.padding(horizontal = Space.screen), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                when (phase) {
+                    Phase.PICK -> Intro { pick.launch(arrayOf("video/*", "image/*")) }
+                    Phase.PREPARING -> {
+                        Text(stringResource(R.string.studio_preparing), style = MaterialTheme.typography.titleMedium)
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    Phase.EDIT -> Editor(settings, onPickAnother = { pick.launch(arrayOf("video/*", "image/*")) }, onPickMark = { pickMark.launch(arrayOf("image/*")) })
+                    Phase.WORKING -> Working()
+                    Phase.DONE -> Done(onSaveCopy = { saved?.let { saveCopy.launch(it.name) } }, onAnother = { pick.launch(arrayOf("video/*", "image/*")) })
+                }
+                error?.let { msg ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Text(msg, Modifier.padding(Space.l), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Boundaries() {
+        Card {
+            Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                Text(stringResource(R.string.studio_rules_title), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.studio_rules_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.studio_rules_invisible), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.studio_rules_ai), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    @Composable
+    private fun Intro(onPick: () -> Unit) {
+        Text(stringResource(R.string.studio_intro), style = MaterialTheme.typography.bodyMedium)
+        Boundaries()
+        Button(onClick = onPick, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.studio_pick)) }
+        Text(stringResource(R.string.studio_on_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    @Composable
+    private fun Editor(settings: AppSettings, onPickAnother: () -> Unit, onPickMark: () -> Unit) {
+        val src = source ?: return
+        // What the file is.
+        Text(src.title.orEmpty(), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            listOfNotNull(
+                "${src.width}×${src.height}",
+                src.durationMs.takeIf { it > 0 }?.let { Format.durationMs(it) },
+                src.size.takeIf { it > 0 }?.let { Format.size(it) },
+                if (src.isVideo) stringResource(if (src.hasAudio) R.string.studio_has_audio else R.string.studio_no_audio) else null,
+            ).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        src.site?.let {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                Text(stringResource(R.string.studio_from_site, it), Modifier.padding(Space.l), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        RegionPicker(src)
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = !showAfter, onClick = { showAfter = false }, label = { Text(stringResource(R.string.studio_before)) })
+            FilterChip(selected = showAfter, enabled = after != null, onClick = { showAfter = true }, label = { Text(stringResource(R.string.studio_after)) })
+            TextButton(onClick = ::preview, enabled = !previewing && (op != StudioOp.REPLACE || overlayUri != null)) {
+                Text(stringResource(if (previewing) R.string.studio_previewing else R.string.studio_preview))
+            }
+        }
+
+        Heading(stringResource(R.string.studio_area))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            listOf(
+                R.string.studio_pos_tl to Region.TOP_LEFT, R.string.studio_pos_tr to Region.TOP_RIGHT,
+                R.string.studio_pos_bl to Region.BOTTOM_LEFT, R.string.studio_pos_br to Region.BOTTOM_RIGHT,
+                R.string.studio_pos_center to Region.CENTER,
+            ).forEach { (label, r) ->
+                FilterChip(selected = region == r, onClick = { region = r; after = null; showAfter = false }, label = { Text(stringResource(label)) })
+            }
+        }
+        val pct = { v: Float -> "${(v * 100).roundToInt()}%" }
+        AreaSlider(stringResource(R.string.studio_x), region.x, pct(region.x)) { region = region.copy(x = it).clamped() }
+        AreaSlider(stringResource(R.string.studio_y), region.y, pct(region.y)) { region = region.copy(y = it).clamped() }
+        AreaSlider(stringResource(R.string.studio_w), region.w, pct(region.w)) { region = region.copy(w = it).clamped() }
+        AreaSlider(stringResource(R.string.studio_h), region.h, pct(region.h)) { region = region.copy(h = it).clamped() }
+
+        Heading(stringResource(R.string.studio_action))
+        val ops = buildList {
+            add(StudioOp.BLUR); add(StudioOp.COVER); add(StudioOp.REPLACE)
+            if (src.isVideo && smoothAvailable) add(StudioOp.SMOOTH)
+            add(StudioOp.CROP)
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            ops.forEach { o ->
+                FilterChip(selected = op == o, onClick = { op = o; after = null; showAfter = false }, label = { Text(stringResource(opLabel(o))) })
+            }
+        }
+        Text(stringResource(opAbout(op)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (op == StudioOp.COVER) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                listOf(0x000000 to R.string.studio_black, 0xFFFFFF to R.string.studio_white, 0x808080 to R.string.studio_grey).forEach { (rgb, label) ->
+                    FilterChip(selected = cover == rgb, onClick = { cover = rgb; after = null }, label = { Text(stringResource(label)) },
+                        leadingIcon = { Box(Modifier.size(14.dp).background(Color(0xFF000000 or rgb.toLong()), CircleShape)) })
+                }
+            }
+        }
+        if (op == StudioOp.REPLACE) {
+            OutlinedButton(onClick = onPickMark) {
+                Text(stringResource(if (overlayUri == null) R.string.studio_pick_image else R.string.studio_change_image))
+            }
+        }
+
+        Boundaries()
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { confirmed = !confirmed }
+                .semantics { toggleableState = ToggleableState(confirmed) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = confirmed, onCheckedChange = null)
+            Text(stringResource(R.string.studio_confirm), Modifier.padding(start = Space.s), style = MaterialTheme.typography.bodyMedium)
+        }
+        Button(
+            onClick = { export(settings) },
+            enabled = confirmed && (op != StudioOp.REPLACE || overlayUri != null),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Rounded.AutoFixHigh, null)
+            Text(stringResource(R.string.studio_save), Modifier.padding(start = Space.s))
+        }
+        Text(
+            stringResource(if (src.isVideo) R.string.studio_estimate_video else R.string.studio_estimate_photo),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = onPickAnother) { Text(stringResource(R.string.studio_pick_other)) }
+    }
+
+    @Composable
+    private fun Heading(text: String) {
+        Text(text, Modifier.padding(top = Space.m).semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    }
+
+    private fun opLabel(o: StudioOp) = when (o) {
+        StudioOp.BLUR -> R.string.studio_op_blur; StudioOp.COVER -> R.string.studio_op_cover; StudioOp.REPLACE -> R.string.studio_op_replace
+        StudioOp.SMOOTH -> R.string.studio_op_smooth; StudioOp.CROP -> R.string.studio_op_crop
+    }
+
+    private fun opAbout(o: StudioOp) = when (o) {
+        StudioOp.BLUR -> R.string.studio_about_blur; StudioOp.COVER -> R.string.studio_about_cover; StudioOp.REPLACE -> R.string.studio_about_replace
+        StudioOp.SMOOTH -> R.string.studio_about_smooth; StudioOp.CROP -> R.string.studio_about_crop
+    }
+
+    @Composable
+    private fun AreaSlider(label: String, value: Float, text: String, onChange: (Float) -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.padding(end = Space.s), style = MaterialTheme.typography.bodyMedium)
+            Slider(
+                value = value, onValueChange = { onChange(it); after = null; showAfter = false }, valueRange = 0f..1f,
+                modifier = Modifier.weight(1f).semantics { contentDescription = label; stateDescription = text },
+            )
+            Text(text, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+
+    /** The picture with the area drawn on it: drag inside to move it, drag the corner dot to resize. */
+    @Composable
+    private fun RegionPicker(src: Source) {
+        val image = if (showAfter) after ?: before else before
+        // After a crop the result has its own shape.
+        val aspect = image?.takeIf { showAfter }?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }
+            ?: (src.width.toFloat() / src.height.coerceAtLeast(1))
+        var box by remember { mutableStateOf(IntSize.Zero) }
+        val accent = MaterialTheme.colorScheme.primary
+        val description = stringResource(R.string.studio_area_desc)
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(aspect).onSizeChanged { box = it }
+                .semantics { contentDescription = description },
+        ) {
+            image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+            if (!showAfter) {
+                var resizing by remember { mutableStateOf(false) }
+                Canvas(
+                    Modifier.fillMaxSize().pointerInput(box) {
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                val r = region
+                                val corner = Offset((r.x + r.w) * box.width, (r.y + r.h) * box.height)
+                                resizing = (start - corner).getDistance() < 36.dp.toPx()
+                            },
+                        ) { change, drag ->
+                            change.consume()
+                            val dx = drag.x / box.width.coerceAtLeast(1); val dy = drag.y / box.height.coerceAtLeast(1)
+                            region = if (resizing) region.copy(w = region.w + dx, h = region.h + dy).clamped()
+                            else region.copy(x = region.x + dx, y = region.y + dy).clamped()
+                            after = null
+                        }
+                    },
+                ) {
+                    val r = region
+                    val tl = Offset(r.x * size.width, r.y * size.height)
+                    val sz = Size(r.w * size.width, r.h * size.height)
+                    drawRect(Color.Black.copy(alpha = 0.25f), tl, sz)
+                    drawRect(accent, tl, sz, style = Stroke(width = 2.dp.toPx()))
+                    drawCircle(accent, radius = 8.dp.toPx(), center = Offset(tl.x + sz.width, tl.y + sz.height))
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Working() {
+        Text(stringResource(R.string.studio_working), style = MaterialTheme.typography.titleMedium)
+        if (source?.isVideo == true) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        else LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(stringResource(R.string.studio_keep_open), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = ::cancel) { Text(stringResource(R.string.cancel)) }
+    }
+
+    @Composable
+    private fun Done(onSaveCopy: () -> Unit, onAnother: () -> Unit) {
+        val file = saved ?: return
+        Text(stringResource(R.string.studio_saved, file.name), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.studio_original_kept), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            Button(onClick = { Open.media(this@StudioActivity, Uri.parse(file.uri), file.mime, file.name) }) { Text(stringResource(R.string.open)) }
+            OutlinedButton(onClick = { Open.share(this@StudioActivity, listOf(Uri.parse(file.uri)), listOf(file.mime)) }) { Text(stringResource(R.string.share)) }
+        }
+        OutlinedButton(onClick = onSaveCopy) { Text(stringResource(R.string.studio_save_copy)) }
+        TextButton(onClick = { phase = Phase.EDIT; saved = null; note = null }) { Text(stringResource(R.string.studio_edit_again)) }
+        TextButton(onClick = onAnother) { Text(stringResource(R.string.studio_pick_other)) }
+    }
+}

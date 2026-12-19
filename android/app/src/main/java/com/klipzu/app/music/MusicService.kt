@@ -1,6 +1,16 @@
 package com.klipzu.app.music
 
 import android.app.PendingIntent
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.klipzu.app.audio.MixerAudioProcessor
+import com.klipzu.app.audio.MixerStore
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -56,9 +66,11 @@ class MusicService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val queueFile by lazy { File(filesDir, "music-queue.json") }
 
+    @OptIn(UnstableApi::class) // ExoPlayer.Builder with a renderers factory (for the mixer)
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this)
+        MixerStore.init(this)
+        val player = ExoPlayer.Builder(this, mixerRenderers())
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -83,6 +95,20 @@ class MusicService : MediaSessionService() {
         )
         session = MediaSession.Builder(this, player).setSessionActivity(open).build()
         restore(player)
+    }
+
+    /**
+     * The audio pipeline with Klipzu's mixer in it. The mixer only touches this player's sound;
+     * other apps and the phone's own effects are left alone.
+     */
+    @OptIn(UnstableApi::class)
+    private fun mixerRenderers(): RenderersFactory = object : DefaultRenderersFactory(this) {
+        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+            DefaultAudioSink.Builder(context)
+                .setAudioProcessors(arrayOf<AudioProcessor>(MixerAudioProcessor({ MixerStore.live }, MixerStore::report)))
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

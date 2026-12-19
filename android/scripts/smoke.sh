@@ -41,6 +41,16 @@ try_link soundcloud "https://soundcloud.com/forss/flickermood" "Download audio"
 
 $UI tap "Settings"; sleep 3; echo "--- settings:"; $UI texts; $UI shot settings
 
+# 1.2 tools open from Settings > Tools without crashing.
+if $UI tap "Audio mixer"; then
+  if $UI wait "Presets" 20; then echo "--- mixer:"; $UI texts; $UI shot mixer; else echo "Audio mixer didn't open"; $UI texts; fail=1; fi
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+else echo "No Audio mixer entry in Settings"; fail=1; fi
+if $UI tap "Watermark Studio"; then
+  if $UI wait "Choose a photo or video" 20; then echo "--- studio:"; $UI texts; $UI shot studio; else echo "Watermark Studio didn't open"; $UI texts; fail=1; fi
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+else echo "No Watermark Studio entry in Settings"; fail=1; fi
+
 echo "--- saved files:"
 adb shell ls -la /sdcard/Movies/Klipzu /sdcard/Music/Klipzu /sdcard/Pictures/Klipzu 2>&1
 
