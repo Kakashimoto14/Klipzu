@@ -228,13 +228,7 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                     Icon(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, stringResource(if (grid) R.string.lib_as_list else R.string.lib_as_grid))
                 }
                 IconButton(onClick = { pickFiles.launch(arrayOf("video/*", "audio/*", "image/*")) }) { Icon(Icons.Rounded.Add, stringResource(R.string.lib_add_files)) }
-                Box {
-                    IconButton(onClick = { libraryMenuOpen = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more)) }
-                    DropdownMenu(libraryMenuOpen, { libraryMenuOpen = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.lib_favorites)) }, leadingIcon = { Icon(Icons.Rounded.Favorite, null) }, onClick = { tab = LibTab.FAVORITES; openGroup = null; selected = emptySet(); libraryMenuOpen = false })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.lib_collections)) }, leadingIcon = { Icon(Icons.Rounded.Folder, null) }, onClick = { tab = LibTab.COLLECTIONS; openGroup = null; selected = emptySet(); libraryMenuOpen = false })
-                    }
-                }
+
             }
         }
         if (searching) {
@@ -246,15 +240,33 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
             )
         }
         if (group == null) {
-            if (tab in listOf(LibTab.VIDEOS, LibTab.AUDIO, LibTab.PHOTOS)) TabRow(selectedTabIndex = tab.ordinal, containerColor = Color.Transparent, divider = {}) {
+            TabRow(
+                selectedTabIndex = if (tab.ordinal <= LibTab.PHOTOS.ordinal) tab.ordinal else 3,
+                containerColor = Color.Transparent,
+                divider = {},
+            ) {
                 LibTab.entries.take(3).forEach { t ->
                     Tab(
                         selected = tab == t,
-                        onClick = { tab = t; selected = emptySet() },
+                        onClick = { tab = t; openGroup = null; selected = emptySet() },
                         text = { Text(stringResource(t.label)) },
                         icon = { Icon(t.icon, null) },
                     )
                 }
+                Tab(
+                    selected = tab == LibTab.FAVORITES || tab == LibTab.COLLECTIONS,
+                    onClick = { libraryMenuOpen = true },
+                    text = { Text(stringResource(R.string.more)) },
+                    icon = {
+                        Box {
+                            Icon(Icons.Rounded.MoreVert, null)
+                            DropdownMenu(libraryMenuOpen, { libraryMenuOpen = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.lib_favorites)) }, leadingIcon = { Icon(Icons.Rounded.Favorite, null) }, onClick = { tab = LibTab.FAVORITES; openGroup = null; selected = emptySet(); libraryMenuOpen = false })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.lib_collections)) }, leadingIcon = { Icon(Icons.Rounded.Folder, null) }, onClick = { tab = LibTab.COLLECTIONS; openGroup = null; selected = emptySet(); libraryMenuOpen = false })
+                            }
+                        }
+                    },
+                )
             }
             Row(Modifier.padding(horizontal = Space.screen, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 FilterChip(selected = klipzuOnly, onClick = { vm.setKlipzuOnly(true) }, label = { Text(stringResource(R.string.lib_from_klipzu)) })
