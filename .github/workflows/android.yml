@@ -69,7 +69,7 @@ jobs:
       - name: Build APKs
         run: ./gradlew --no-daemon --stacktrace assembleRelease
 
-      - name: Name APKs
+      - name: Name, check and checksum APKs
         run: |
           mkdir -p ../dist
           v="${{ steps.version.outputs.version }}"
@@ -77,22 +77,56 @@ jobs:
             abi=$(basename "$f" | sed -E 's/^app-(.*)-release(-unsigned)?\.apk$/\1/')
             cp "$f" "../dist/klipzu-$v-$abi.apk"
           done
-          # Checksums the app checks an update against before installing it.
-          (cd ../dist && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
-          ls -la ../dist
           rm -f keystore/klipzu-release.jks keystore/signing.properties
+          bash scripts/check_apks.sh ../dist "$v" "${{ steps.signing.outputs.signed }}"
 
+      # Everything below is the same set of files: the release and the smoke test use the bundle;
+      # people use the single, unzipped APK for their phone (arm64-v8a for most phones made since 2017).
       - uses: actions/upload-artifact@v4
         with:
-          name: klipzu-${{ steps.version.outputs.version }}-apks
+          name: klipzu-${{ steps.version.outputs.version }}-all-apks-zipped
           path: |
             dist/*.apk
             dist/SHA256SUMS.txt
           if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/klipzu-${{ steps.version.outputs.version }}-arm64-v8a.apk
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/klipzu-${{ steps.version.outputs.version }}-armeabi-v7a.apk
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/klipzu-${{ steps.version.outputs.version }}-x86_64.apk
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/SHA256SUMS.txt
+          archive: false
+          if-no-files-found: error
+      # The database schema Room generated, so a future migration can be tested against it.
+      - name: Database schema matches the committed one
+        run: |
+          if git ls-files --error-unmatch app/schemas >/dev/null 2>&1; then
+            if [ -n "$(git status --porcelain -- app/schemas)" ]; then
+              echo "::error::The Room schema changed. Bump the database version, add a Migration and its test, and commit app/schemas."
+              git status --porcelain -- app/schemas; git diff -- app/schemas | head -200
+              exit 1
+            fi
+          else
+            echo "::warning::app/schemas is not committed yet. Generated schema follows; commit it."
+            find app/schemas -name '*.json' -print -exec cat {} \; 2>/dev/null || true
+          fi
 
   test:
-    # Unit tests (queue rules, file names, progress parsing, migration, database). Runs next to
-    # the build; a release does not wait for it.
+    # Unit tests (queue rules, file names, progress parsing, migration, database, updater, mixer,
+    # watermark arguments) and lint. Runs next to the build; a release waits for it.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -107,8 +141,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
-      - name: Lint
-        run: ./gradlew --no-daemon lintDebug
+      - name: Lint (errors fail the build; warnings are listed)
+        run: |
+          ./gradlew --no-daemon lintDebug
+          python3 scripts/lint_summary.py app/build/reports/lint-results-debug.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -127,8 +163,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: klipzu-${{ needs.build.outputs.version }}-apks
+          name: klipzu-${{ needs.build.outputs.version }}-all-apks-zipped
           path: dist
+      - name: Checksums still match
+        run: cd dist && sha256sum -c SHA256SUMS.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -155,8 +193,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: klipzu-${{ needs.build.outputs.version }}-apks
+          name: klipzu-${{ needs.build.outputs.version }}-all-apks-zipped
           path: dist
+      - name: Checksums still match
+        run: cd dist && sha256sum -c SHA256SUMS.txt
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

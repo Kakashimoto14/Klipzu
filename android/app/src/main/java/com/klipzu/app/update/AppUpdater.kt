@@ -74,19 +74,16 @@ object AppUpdater {
             val tag = (release["tag_name"] as? JsonPrimitive)?.contentOrNull.orEmpty().removePrefix("v")
             if (!isNewer(tag, currentVersion())) { _state.value = State.UpToDate; return@withContext null }
             val assets = (release["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-                .filter { (it["name"] as? JsonPrimitive)?.contentOrNull?.endsWith(".apk") == true }
-            val asset = Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
-                assets.firstOrNull { (it["name"] as JsonPrimitive).content.contains(abi) }
-            } ?: assets.firstOrNull { (it["name"] as JsonPrimitive).content.contains("universal") }
+            fun JsonObject.name() = (this["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val apkName = UpdateCheck.pickAsset(assets.map { it.name() }, Build.SUPPORTED_ABIS.toList())
                 ?: error("This release has no APK for your phone.")
-            val apkName = (asset["name"] as JsonPrimitive).content
-            // GitHub's own digest of the file, or the release's SHA256SUMS.txt (Klipzu 1.1+ releases).
-            val digest = UpdateCheck.digestField((asset["digest"] as? JsonPrimitive)?.contentOrNull)
-                ?: (release["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-                    ?.firstOrNull { (it["name"] as? JsonPrimitive)?.contentOrNull == "SHA256SUMS.txt" }
-                    ?.let { (it["browser_download_url"] as? JsonPrimitive)?.contentOrNull }
-                    ?.let { url -> runCatching { fetchText(url) }.getOrNull() }
-                    ?.let { UpdateCheck.fromSums(it, apkName) }
+            val asset = assets.first { it.name() == apkName }
+            // The release's SHA256SUMS.txt (written by CI) and GitHub's own digest of the file.
+            val sums = assets.firstOrNull { it.name() == "SHA256SUMS.txt" }
+                ?.let { (it["browser_download_url"] as? JsonPrimitive)?.contentOrNull }
+                ?.let { url -> runCatching { fetchText(url) }.getOrNull() }
+                ?.let { UpdateCheck.fromSums(it, apkName) }
+            val digest = UpdateCheck.expectedChecksum(UpdateCheck.digestField((asset["digest"] as? JsonPrimitive)?.contentOrNull), sums)
             val info = UpdateInfo(
                 version = tag,
                 notes = (release["body"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
@@ -306,10 +303,8 @@ object AppUpdater {
      */
     @Suppress("DEPRECATION")
     private fun verify(context: Context, apk: File, info: UpdateInfo) {
-        info.sha256?.let { expected ->
-            val actual = UpdateCheck.sha256(apk)
-            if (!actual.equals(expected, ignoreCase = true)) error("The download doesn't match the release's checksum. Try again.")
-        }
+        val expected = info.sha256 ?: error("This release has no checksum, so Klipzu won't install it.")
+        if (!UpdateCheck.sha256(apk).equals(expected, ignoreCase = true)) error("The download doesn't match the release's checksum. Try again.")
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
         val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)

@@ -46,6 +46,28 @@ object UpdateCheck {
         if (parts.size == 2 && parts[1].removePrefix("*") == fileName && HEX64.matches(parts[0])) parts[0].lowercase() else null
     }
 
+    /**
+     * The release file for this phone: the first of [abis] (best first, as Android lists them)
+     * with an APK named exactly `…-<abi>.apk`, else a `…-universal.apk`. "x86" never picks "x86_64".
+     */
+    fun pickAsset(names: List<String>, abis: List<String>): String? {
+        val apks = names.filter { it.endsWith(".apk") }
+        return abis.firstNotNullOfOrNull { abi -> apks.firstOrNull { it.endsWith("-$abi.apk") } }
+            ?: apks.firstOrNull { it.endsWith("-universal.apk") }
+    }
+
+    /**
+     * The checksum to hold the download to. Both sources must agree when both exist; a release
+     * with neither is refused (Klipzu 1.1+ releases always ship SHA256SUMS.txt).
+     */
+    fun expectedChecksum(githubDigest: String?, fromSums: String?): String {
+        if (githubDigest != null && fromSums != null && githubDigest != fromSums) {
+            throw IllegalStateException("The release's checksums disagree, so Klipzu won't install it.")
+        }
+        return fromSums ?: githubDigest
+            ?: throw IllegalStateException("This release has no checksum, so Klipzu won't install it.")
+    }
+
     /** Same signer when the installed app's certificate is among the update's (a rotated key keeps its history). */
     fun sameSigner(installed: Set<String>, update: Set<String>): Boolean =
         installed.isNotEmpty() && update.isNotEmpty() && (installed.any { it in update })

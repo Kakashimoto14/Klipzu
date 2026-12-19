@@ -73,6 +73,25 @@ class DataTest {
         assertFalse(UpdateCheck.sameSigner(emptySet(), setOf("k1")))
     }
 
+    @Test fun updaterPicksThisPhonesApkExactly() {
+        val names = listOf("klipzu-1.2.0-armeabi-v7a.apk", "klipzu-1.2.0-arm64-v8a.apk", "klipzu-1.2.0-x86_64.apk", "SHA256SUMS.txt")
+        assertEquals("klipzu-1.2.0-arm64-v8a.apk", UpdateCheck.pickAsset(names, listOf("arm64-v8a", "armeabi-v7a", "armeabi")))
+        assertEquals("klipzu-1.2.0-armeabi-v7a.apk", UpdateCheck.pickAsset(names, listOf("armeabi-v7a", "armeabi")))
+        // A 32-bit x86 device must not get the x86_64 build.
+        assertNull(UpdateCheck.pickAsset(names, listOf("x86")))
+        assertEquals("klipzu-1.2.0-universal.apk", UpdateCheck.pickAsset(names + "klipzu-1.2.0-universal.apk", listOf("x86")))
+        assertNull(UpdateCheck.pickAsset(listOf("SHA256SUMS.txt"), listOf("arm64-v8a")))
+    }
+
+    @Test fun updaterRequiresAgreeingChecksums() {
+        val a = "a".repeat(64); val b = "b".repeat(64)
+        assertEquals(a, UpdateCheck.expectedChecksum(a, a))
+        assertEquals(a, UpdateCheck.expectedChecksum(null, a))
+        assertEquals(b, UpdateCheck.expectedChecksum(b, null))
+        assertTrue(runCatching { UpdateCheck.expectedChecksum(a, b) }.isFailure)
+        assertTrue(runCatching { UpdateCheck.expectedChecksum(null, null) }.isFailure)
+    }
+
     private fun json(s: String) = Json.parseToJsonElement(s) as JsonObject
 
     @Test fun parsesFlatPlaylist() {

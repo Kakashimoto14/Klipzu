@@ -84,8 +84,10 @@ android {
     }
 
     lint {
+        // CI runs lintDebug: errors fail it; warnings are listed in the job summary.
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
+        xmlReport = true
     }
 
     buildFeatures {
