@@ -282,7 +282,7 @@ private fun Root(
                             onDownloadStarted = { askNotifications() },
                         )
                         Tab.DOWNLOADS -> DownloadsScreen()
-                        Tab.LIBRARY -> if (nowPlaying) MusicScreen(library, true, onNowPlaying) else LibraryScreen(library, onNowPlaying)
+                        Tab.LIBRARY -> LibraryScreen(library, nowPlaying, onNowPlaying)
                         Tab.SETTINGS -> SettingsScreen(settings)
                     }
                 }
