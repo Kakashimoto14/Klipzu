@@ -284,7 +284,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 // Sites that refuse apps but work in a browser: go straight to browser mode, like Snaptube.
-                if (browserHelps && kind != ErrorKind.DRM && _state.value.signInSite == null) _openBrowser.tryEmit(link)
+                // Facebook has a native yt-dlp extractor and should stay in the normal download flow.
+                // Keep Browser Mode available through the error card, but never launch it automatically.
+                if (browserHelps && kind != ErrorKind.DRM && _state.value.signInSite == null && Engine.siteKey(link) != "facebook.com") {
+                    _openBrowser.tryEmit(link)
+                }
             }
         }
     }
