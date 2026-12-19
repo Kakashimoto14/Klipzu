@@ -17,6 +17,7 @@ object Errors {
         return when {
             has("cancel") && !has("http error") -> ErrorKind.CANCELLED
             has("no space left|enospc|not enough (free )?space") -> ErrorKind.NO_SPACE
+            has("enametoolong|file name too long|errno 36") -> ErrorKind.STORAGE
             has("\\bdrm\\b|widevine|playready|fairplay") -> ErrorKind.DRM
             has("confirm you.?re not a bot|sign in to confirm|login required|log in|sign in to view|cookies|account") -> ErrorKind.AUTH
             has("age.?restrict|confirm your age|inappropriate for some users") -> ErrorKind.AGE
