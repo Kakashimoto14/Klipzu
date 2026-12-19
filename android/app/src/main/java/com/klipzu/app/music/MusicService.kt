@@ -66,6 +66,7 @@ class MusicService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val queueFile by lazy { File(filesDir, "music-queue.json") }
 
+    @OptIn(UnstableApi::class) // ExoPlayer.Builder with a renderers factory (for the mixer)
     override fun onCreate() {
         super.onCreate()
         MixerStore.init(this)
