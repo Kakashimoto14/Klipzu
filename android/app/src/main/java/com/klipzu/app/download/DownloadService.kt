@@ -61,10 +61,7 @@ class DownloadService : Service() {
                         }
                     } else {
                         Downloads.pump(this@DownloadService)
-                        runCatching {
-                            NotificationManagerCompat.from(this@DownloadService)
-                                .notify(Notifications.ID_SERVICE, Notifications.progress(this@DownloadService, act))
-                        }
+                        Notifications.post(this@DownloadService, Notifications.ID_SERVICE, Notifications.progress(this@DownloadService, act))
                         delay(700) // don't flood the notification shade
                     }
                 }

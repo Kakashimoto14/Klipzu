@@ -38,8 +38,7 @@ class UpdateService : Service() {
             AppUpdater.state.collectLatest { st ->
                 if (st is AppUpdater.State.Downloading) {
                     runCatching {
-                        androidx.core.app.NotificationManagerCompat.from(this@UpdateService)
-                            .notify(Notifications.ID_UPDATE_SERVICE, notification(info.version, st.percent))
+                        Notifications.post(this@UpdateService, Notifications.ID_UPDATE_SERVICE, notification(info.version, st.percent))
                     }
                 }
             }

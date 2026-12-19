@@ -98,7 +98,7 @@ object Notifications {
             .setContentIntent(if (failed) openApp(context) else open)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(item.id.hashCode(), n) }
+        post(context, item.id.hashCode(), n)
     }
 
     /** A copied link was downloaded on its own (Settings > Clipboard): say so, never silently. */
@@ -111,7 +111,7 @@ object Notifications {
             .setContentIntent(openApp(context))
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(ID_CLIPBOARD, n) }
+        post(context, ID_CLIPBOARD, n)
     }
 
     fun update(context: Context, title: String, text: String, intent: PendingIntent? = null, progress: Int? = null) {
@@ -125,7 +125,17 @@ object Notifications {
             .setAutoCancel(progress == null)
             .apply { if (progress != null) setProgress(100, progress, progress == 0) }
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(ID_UPDATE, n) }
+        post(context, ID_UPDATE, n)
+    }
+
+    /** Shows a notification if the user allows them (Android 13+ asks); never throws. */
+    @android.annotation.SuppressLint("MissingPermission") // checked right here
+    fun post(context: Context, id: Int, n: android.app.Notification) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        runCatching { NotificationManagerCompat.from(context).notify(id, n) }
     }
 
     fun cancelUpdate(context: Context) = NotificationManagerCompat.from(context).cancel(ID_UPDATE)

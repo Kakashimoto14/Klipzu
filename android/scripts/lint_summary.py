@@ -14,9 +14,17 @@ counts = collections.Counter()
 for issue in root.iter("issue"):
     counts[(issue.get("severity"), issue.get("id"))] += 1
 lines = [f"- {sev} `{iid}`: {n}" for (sev, iid), n in sorted(counts.items(), key=lambda kv: (kv[0][0] != "Error", -kv[1]))]
+errors = []
+for issue in root.iter("issue"):
+    if issue.get("severity") in ("Error", "Fatal"):
+        loc = issue.find("location")
+        where = f"{loc.get('file', '?').split('/app/')[-1]}:{loc.get('line', '?')}" if loc is not None else "?"
+        errors.append(f"{where}: [{issue.get('id')}] {issue.get('message')}")
 total = sum(counts.values())
 print(f"Lint: {total} findings")
 print("\n".join(lines))
+for e in errors:
+    print(f"ERROR {e}")
 summary = os.environ.get("GITHUB_STEP_SUMMARY")
 if summary:
     with open(summary, "a") as f:
