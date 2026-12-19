@@ -91,13 +91,48 @@ object Ffmpeg {
 
     private fun ((Double) -> Unit)?.isProgressLine(line: String) = this != null && line.substringBefore('=') in PROGRESS_KEYS
 
-    /** Video encoder settings: H.264 if this ffmpeg has it, otherwise MPEG-4 (plays everywhere too). */
-    fun encode(context: Context, build: (videoCodec: List<String>) -> List<String>) {
+    /**
+     * Video encoder settings: H.264 if this ffmpeg has it, otherwise MPEG-4 (plays everywhere too).
+     * [handle] cancels either attempt; a cancelled first attempt is not retried.
+     */
+    fun encode(
+        context: Context,
+        timeoutSec: Long = 1800,
+        handle: Handle? = null,
+        onProgressSec: ((Double) -> Unit)? = null,
+        build: (videoCodec: List<String>) -> List<String>,
+    ) {
         try {
-            run(context, build(listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p")))
+            run(context, build(H264), timeoutSec, handle, onProgressSec)
         } catch (e: Failed) {
+            if (handle?.cancelled == true) throw e
             Log.i(TAG, "libx264 failed, trying mpeg4: ${e.message}")
-            run(context, build(listOf("-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p")))
+            run(context, build(MPEG4), timeoutSec, handle, onProgressSec)
         }
     }
+
+    val H264 = listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p")
+    val MPEG4 = listOf("-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p")
+
+    /** Names of the filters this ffmpeg build has (cached), for features that need one. */
+    @Volatile private var filterCache: Set<String>? = null
+
+    fun filters(context: Context): Set<String> = filterCache ?: runCatching {
+        val bin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        val base = File(context.noBackupFilesDir, YoutubeDL.baseName)
+        val pb = ProcessBuilder(bin.absolutePath, "-hide_banner", "-filters")
+        pb.environment()["LD_LIBRARY_PATH"] = listOf("ffmpeg", "python", "aria2c").joinToString(":") { File(base, "packages/$it/usr/lib").absolutePath }
+        pb.redirectErrorStream(true)
+        val p = pb.start()
+        // Reading to the end means ffmpeg has finished printing; it exits right after.
+        val text = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        parseFilters(text)
+    }.getOrDefault(emptySet()).also { if (it.isNotEmpty()) filterCache = it }
+
+    /** Parses `ffmpeg -filters` output (" T.. boxblur  V->V  Blur ..."). Pure, for tests. */
+    fun parseFilters(text: String): Set<String> = text.lines().mapNotNull { line ->
+        val parts = line.trim().split(Regex("\\s+"))
+        if (parts.size >= 3 && parts[0].length == 3 && parts[0].all { it == '.' || it.isLetter() } && "->" in parts[2]) parts[1] else null
+    }.toSet()
 }

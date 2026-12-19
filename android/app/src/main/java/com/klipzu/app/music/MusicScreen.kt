@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -157,6 +158,7 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(group?.title ?: stringResource(R.string.tab_music)) {
             if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
+            IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
         }
         if (searching) {
@@ -336,6 +338,7 @@ private fun Artwork(bytes: ByteArray?, modifier: Modifier) {
 /** Full player: artwork, seek bar, controls, shuffle/repeat, speed, and the play queue. */
 @Composable
 fun NowPlayingScreen(onClose: () -> Unit) {
+    val context = LocalContext.current
     val now by MusicPlayer.state.collectAsState()
     var position by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -360,6 +363,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Rounded.ExpandMore, stringResource(R.string.close)) }
             Text(stringResource(R.string.music_now_playing), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
             IconButton(onClick = { showQueue = !showQueue }) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.music_queue)) }
         }
         if (showQueue) {

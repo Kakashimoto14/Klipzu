@@ -442,3 +442,133 @@ set_where_desc	Videos: Movies/Klipzu · Audio: Music/Klipzu · Photos: Pictures/
 set_engine	Download engine	Download engine
 set_engine_desc	yt-dlp %1$s (updates itself)	yt-dlp %1$s (kusang nag-a-update)
 set_about_desc	No ads, no tracking. Only save content you have the right to use.	Walang ads, walang tracking. I-save lang ang content na may karapatan kang gamitin.
+mix_title	Audio mixer	Audio mixer
+mix_open	Audio mixer	Audio mixer
+mix_on	Mixer on	Naka-on ang mixer
+mix_only_klipzu	Changes Klipzu Music only, as you listen. Your files stay as they are.	Ang Klipzu Music lang ang nababago, habang nakikinig ka. Hindi nagbabago ang mga file mo.
+mix_play_something	Play a song in Klipzu Music to hear your changes. Your files stay as they are.	Magpatugtog ng kanta sa Klipzu Music para marinig ang mga pagbabago. Hindi nagbabago ang mga file mo.
+mix_unsupported	This song's audio (%1$s) can't go through the mixer, so it plays unchanged.	Hindi kaya ng mixer ang audio ng kantang ito (%1$s), kaya tumutugtog ito nang walang pagbabago.
+mix_stream	Now processing: %1$s	Pinoproseso ngayon: %1$s
+mix_presets	Presets	Mga preset
+mix_eq	Equalizer	Equalizer
+mix_tone	Tone	Tono
+mix_output	Level and balance	Lakas at balanse
+mix_bass	Bass boost	Dagdag na bass
+mix_treble	Treble boost	Dagdag na treble
+mix_vocal	Vocal clarity	Linaw ng boses
+mix_preamp	Preamp	Preamp
+mix_balance	Balance	Balanse
+mix_centre	Centre	Gitna
+mix_left_n	Left %1$d%%	Kaliwa %1$d%%
+mix_right_n	Right %1$d%%	Kanan %1$d%%
+mix_auto_level	Prevent clipping	Iwasan ang clipping
+mix_auto_level_desc	Lowers the overall level by your biggest boost, so loud parts don't distort.	Binababa ang kabuuang lakas ayon sa pinakamalaking boost mo, para hindi pumutok ang malalakas na bahagi.
+mix_safety	A limiter always stops peaks from clipping. Boosting doesn't make music safe to play louder: keep the volume comfortable.	Laging pinipigilan ng limiter ang pagputok ng tunog. Hindi ligtas lakasan ang tugtog dahil lang sa boost: panatilihing komportable ang volume.
+mix_reset	Reset to flat	Ibalik sa flat
+mix_save_as	Save as preset	I-save bilang preset
+mix_name_preset	Name your preset	Pangalanan ang preset
+mix_preset_name	Preset name	Pangalan ng preset
+mix_rename	Rename preset	Palitan ang pangalan
+mix_duplicate	Duplicate preset	Kopyahin ang preset
+mix_delete	Delete preset	Burahin ang preset
+mix_delete_title	Delete "%1$s"?	Burahin ang "%1$s"?
+mix_delete_body	This removes the preset. The sound you hear now stays until you change it.	Matatanggal ang preset. Mananatili ang tunog na naririnig mo hanggang baguhin mo ito.
+mix_custom_unsaved	Your own settings (not saved as a preset).	Sarili mong settings (hindi naka-save bilang preset).
+mix_custom_about	Your preset.	Preset mo.
+mix_curve_desc	Sound curve from low to high notes	Kurba ng tunog mula mababa hanggang mataas na nota
+mix_p_flat	Flat	Flat
+mix_p_bass	Bass Boost	Bass Boost
+mix_p_deep_bass	Deep Bass	Deep Bass
+mix_p_balanced	Balanced	Balanced
+mix_p_vocal	Vocal	Vocal
+mix_p_speech	Podcast / Speech	Podcast / Pananalita
+mix_p_acoustic	Acoustic	Acoustic
+mix_p_classical	Classical	Classical
+mix_p_jazz	Jazz	Jazz
+mix_p_rock	Rock	Rock
+mix_p_pop	Pop	Pop
+mix_p_electronic	Electronic	Electronic
+mix_p_hiphop	Hip-Hop	Hip-Hop
+mix_p_treble	Treble Boost	Treble Boost
+mix_a_flat	No change: the sound as it was recorded.	Walang pagbabago: ang tunog gaya ng pagkaka-record.
+mix_a_bass	More low end for small speakers and earbuds.	Mas maraming bass para sa maliliit na speaker at earbuds.
+mix_a_deep_bass	Lowest notes lifted most, with a little less low-mid mud.	Pinakamababang nota ang pinakamalakas, at bahagyang binawasan ang putik sa low-mid.
+mix_a_balanced	A gentle lift at both ends; a good everyday start.	Bahagyang dagdag sa mababa at mataas; magandang panimula araw-araw.
+mix_a_vocal	Brings voices forward and eases deep bass.	Inilalapit ang boses at binabawasan ang malalim na bass.
+mix_a_speech	Clear talking: cuts rumble, lifts the speech range.	Malinaw na pananalita: tinatanggal ang ugong, pinapalakas ang boses.
+mix_a_acoustic	Body and detail for guitars and live rooms.	Laman at detalye para sa gitara at live na tugtog.
+mix_a_classical	Wide and airy, with lows and highs lifted.	Maluwag at magaan, may dagdag sa mababa at mataas.
+mix_a_jazz	Warm lows, smooth mids, soft shine on cymbals.	Mainit na bass, makinis na gitna, banayad na kinang sa cymbals.
+mix_a_rock	Punchy drums and bright guitars, slightly scooped mids.	Malakas na drums at matingkad na gitara, bahagyang bawas sa gitna.
+mix_a_pop	Forward mids for vocals and hooks.	Pinalapit na gitna para sa boses at himig.
+mix_a_electronic	Deep bass and crisp highs.	Malalim na bass at malinaw na taas.
+mix_a_hiphop	Strong bass and kick, clear vocals.	Malakas na bass at kick, malinaw na boses.
+mix_a_treble	More detail and sparkle up top.	Mas maraming detalye at kinang sa taas.
+studio_title	Watermark Studio	Watermark Studio
+studio_open	Watermark Studio	Watermark Studio
+studio_intro	Change a watermark that's yours on your own photo or video: blur it, cover it, swap in your new logo, or reframe the picture. Klipzu saves a new file and keeps the original.	Baguhin ang sarili mong watermark sa sarili mong litrato o video: i-blur, takpan, palitan ng bagong logo, o i-reframe ang larawan. Gagawa ang Klipzu ng bagong file at itatago ang orihinal.
+studio_on_device	Everything happens on your phone. Nothing is uploaded.	Sa telepono mo lang ginagawa ang lahat. Walang ina-upload.
+studio_pick	Choose a photo or video	Pumili ng litrato o video
+studio_pick_other	Choose another file	Pumili ng ibang file
+studio_preparing	Getting the file ready…	Inihahanda ang file…
+studio_rules_title	Only for marks you may change	Para lang sa mga marka na puwede mong baguhin
+studio_rules_body	Use this on your own media, or media you have permission to edit, and only on your own mark. Don't remove other creators' credits, copyright notices or platform logos.	Gamitin ito sa sarili mong media, o media na may pahintulot kang i-edit, at sa sarili mong marka lang. Huwag tanggalin ang credit ng ibang creator, copyright notice, o logo ng platform.
+studio_rules_invisible	This changes only the pixels you mark. Invisible provenance data (like SynthID or Content Credentials) is not removed, and Klipzu doesn't try to.	Ang mga pixel na minarkahan mo lang ang nababago. Hindi natatanggal ang hindi nakikitang provenance data (gaya ng SynthID o Content Credentials), at hindi ito sinusubukan ng Klipzu.
+studio_rules_ai	Made it with an AI tool like Gemini? Use the tool's own option for a clean download if it offers one and its terms allow it.	Ginawa sa AI tool gaya ng Gemini? Gamitin ang sariling opsyon ng tool para sa malinis na download kung meron at pinapayagan ng mga tuntunin nito.
+studio_from_site	This came from %1$s. Its marks that credit the creator or %1$s aren't yours to remove.	Galing ito sa %1$s. Hindi mo puwedeng tanggalin ang mga marka nito na nagbibigay-credit sa creator o sa %1$s.
+studio_confirm	I own this, or have permission to edit it, and the mark I'm changing is mine or I'm allowed to change it.	Akin ito, o may pahintulot akong i-edit ito, at akin ang markang binabago ko o pinapayagan akong baguhin ito.
+studio_has_audio	with sound	may tunog
+studio_no_audio	no sound	walang tunog
+studio_before	Before	Bago
+studio_after	After	Pagkatapos
+studio_preview	Preview result	Silipin ang resulta
+studio_previewing	Making preview…	Ginagawa ang silip…
+studio_area	Area	Lugar
+studio_area_desc	Picture with the area to change. Drag to move it, drag the corner dot to resize, or use the sliders below.	Larawan na may lugar na babaguhin. I-drag para ilipat, i-drag ang tuldok sa sulok para palakihin o paliitin, o gamitin ang mga slider sa ibaba.
+studio_pos_tl	Top left	Kaliwa sa itaas
+studio_pos_tr	Top right	Kanan sa itaas
+studio_pos_bl	Bottom left	Kaliwa sa ibaba
+studio_pos_br	Bottom right	Kanan sa ibaba
+studio_pos_center	Centre	Gitna
+studio_x	From left	Mula kaliwa
+studio_y	From top	Mula itaas
+studio_w	Width	Lapad
+studio_h	Height	Taas
+studio_action	What to do	Gagawin
+studio_op_blur	Blur	I-blur
+studio_op_cover	Cover	Takpan
+studio_op_replace	My image	Sariling larawan
+studio_op_smooth	Smooth fill	Smooth fill
+studio_op_crop	Crop	I-crop
+studio_about_blur	Blurs the area so your old mark can't be read.	Bina-blur ang lugar para hindi na mabasa ang luma mong marka.
+studio_about_cover	Fills the area with a solid colour.	Pinupuno ang lugar ng iisang kulay.
+studio_about_replace	Puts your own image (your new logo, say) over the area.	Inilalagay ang sarili mong larawan (gaya ng bagong logo) sa lugar.
+studio_about_smooth	Fills the area from the pixels around it. What was under an opaque mark can't be recovered, so this is a best guess and may look smudged.	Pinupuno ang lugar mula sa mga pixel sa paligid nito. Hindi na maibabalik ang nasa ilalim ng solidong marka, kaya hula lang ito at puwedeng magmukhang malabo.
+studio_about_crop	Keeps only the area, to reframe the picture. Don't use it to cut off someone else's credit.	Ang lugar lang ang itinatago, para i-reframe ang larawan. Huwag itong gamitin para putulin ang credit ng iba.
+studio_black	Black	Itim
+studio_white	White	Puti
+studio_grey	Grey	Abo
+studio_pick_image	Choose your image	Piliin ang larawan mo
+studio_change_image	Change image	Palitan ang larawan
+studio_pick_image_first	Choose your image first.	Piliin muna ang larawan mo.
+studio_save	Save as a new file	I-save bilang bagong file
+studio_estimate_video	The new video keeps the size, frame rate and sound of the original (cropping makes it smaller). It's re-encoded at high quality, so expect about the same file size.	Pareho ang laki, frame rate at tunog ng bagong video sa orihinal (mas maliit kapag na-crop). Ire-encode ito sa mataas na kalidad, kaya halos pareho ang laki ng file.
+studio_estimate_photo	The new photo keeps the original's resolution. Photo details (like the camera and place) aren't copied.	Pareho ang resolusyon ng bagong litrato sa orihinal. Hindi kinokopya ang detalye ng litrato (gaya ng camera at lugar).
+studio_working	Making the new file…	Ginagawa ang bagong file…
+studio_keep_open	Keep Klipzu open until it's done. Long videos can take a while and warm up the phone.	Panatilihing bukas ang Klipzu hanggang matapos. Matagal ang mahahabang video at puwedeng uminit ang telepono.
+studio_saved	Saved as %1$s	Na-save bilang %1$s
+studio_original_kept	Your original is unchanged.	Hindi nagbago ang orihinal mo.
+studio_save_copy	Save a copy somewhere else	Mag-save ng kopya sa ibang lugar
+studio_copy_saved	Copy saved.	Na-save ang kopya.
+studio_copy_failed	Couldn't save the copy there.	Hindi ma-save ang kopya roon.
+studio_edit_again	Change the settings and save again	Baguhin ang settings at i-save ulit
+studio_failed	Couldn't make the new file.	Hindi magawa ang bagong file.
+studio_suffix	edited	na-edit
+studio_audio_reencoded	The sound was converted to AAC, because the new file can't hold the original format.	Ginawang AAC ang tunog, dahil hindi kaya ng bagong file ang orihinal na format.
+studio_photo_downscaled	This photo was too large for the phone's memory, so the new one is at most %1$d px wide.	Masyadong malaki ang litrato para sa memory ng telepono, kaya hanggang %1$d px ang lapad ng bago.
+studio_err_type	Watermark Studio works with photos and videos.	Gumagana ang Watermark Studio sa mga litrato at video.
+studio_err_read	Couldn't open this file. It may be in a format the phone can't read.	Hindi mabuksan ang file na ito. Baka nasa format na hindi kaya ng telepono.
+studio_err_space	Not enough free space. Editing this needs about %1$s.	Kulang ang libreng espasyo. Kailangan ng mga %1$s para i-edit ito.
+set_tools	Tools	Mga tool
+set_studio_desc	Change your own watermark on your photos and videos	Baguhin ang sarili mong watermark sa mga litrato at video mo
+set_mixer_desc	Equalizer, bass and treble for Klipzu Music	Equalizer, bass at treble para sa Klipzu Music

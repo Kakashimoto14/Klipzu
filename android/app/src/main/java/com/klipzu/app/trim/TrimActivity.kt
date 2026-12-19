@@ -191,7 +191,7 @@ class TrimActivity : ComponentActivity() {
                 withContext(Dispatchers.IO) {
                     val onProgress: (Double) -> Unit = { sec -> progress = (sec / total).toFloat().coerceIn(0f, 1f) }
                     if (precise && !audioOnly) {
-                        Ffmpeg.encode(this@TrimActivity) { codec ->
+                        Ffmpeg.encode(this@TrimActivity, handle = h, onProgressSec = onProgress) { codec ->
                             val base = args(input.absolutePath, output.absolutePath, startSec, endSec, true, false, ext)
                             base.dropLast(1) + codec + listOf(output.absolutePath)
                         }
@@ -344,8 +344,7 @@ class TrimActivity : ComponentActivity() {
     @Composable
     private fun Working() {
         Text(stringResource(R.string.trim_working), style = MaterialTheme.typography.titleMedium)
-        if (precise && !audioOnly) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         TextButton(onClick = ::cancel) { Text(stringResource(R.string.cancel)) }
     }
 
