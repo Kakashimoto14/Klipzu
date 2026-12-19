@@ -416,6 +416,8 @@ object Engine {
             addOption("-o", File(outDir, "%(title).80B [%(id)s].%(ext)s").absolutePath)
             addOption("--no-mtime")
             addOption("--windows-filenames")
+            // Android filesystems reject overlong path components; cap the final name, not just the title template.
+            addOption("--trim-filenames", 96)
             addOption("--newline")
             addOption("--concurrent-fragments", 16)
             addOption("--http-chunk-size", "10M")
