@@ -645,7 +645,94 @@ object Engine {
         val channel = if (nightly) YoutubeDL.UpdateChannel.NIGHTLY else YoutubeDL.UpdateChannel.STABLE
         (YoutubeDL.updateYoutubeDL(context, channel) == YoutubeDL.UpdateStatus.DONE).also { if (it) WarmEngine.restart(context) }
     }
+
+    /**
+     * Ad-free video search powered by yt-dlp (`ytsearchN:<query>` with `--flat-playlist --dump-single-json`)
+     * so users can browse videos directly on Home like YouTube without a single ad.
+     */
+    suspend fun searchVideos(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
+        withContext(Dispatchers.IO) {
+            ready()
+            val cleaned = query.trim()
+            if (cleaned.isEmpty()) return@withContext emptyList()
+            val target = "ytsearch${limit.coerceIn(5, 25)}:$cleaned"
+            val mode = dnsFor("https://www.youtube.com/", secureDns)
+            val req = YoutubeDLRequest(target).apply {
+                addOption("--dump-single-json")
+                addOption("--flat-playlist")
+                addOption("--no-warnings")
+                addOption("--ignore-errors")
+                addOption("--skip-download")
+                addOption("--socket-timeout", "15")
+                if (::pluginRoots.isInitialized) {
+                    pluginRoots[mode]?.let { addOption("--plugin-dirs", it.absolutePath) }
+                }
+            }
+            val out = exec(req).out.trim()
+            val jsonLine = out.lineSequence().lastOrNull { it.trimStart().startsWith("{") } ?: return@withContext emptyList()
+            val root = json.parseToJsonElement(jsonLine).jsonObject
+            val entries = root["entries"] as? kotlinx.serialization.json.JsonArray ?: return@withContext emptyList()
+            entries.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val id = (obj["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val title = (obj["title"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val rawUrl = (obj["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    ?: (obj["webpage_url"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                val fullUrl = when {
+                    rawUrl != null && rawUrl.startsWith("http", ignoreCase = true) -> rawUrl
+                    else -> "https://www.youtube.com/watch?v=$id"
+                }
+                val channel = (obj["channel"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    ?: (obj["uploader"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                val dur = (obj["duration"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
+                val views = (obj["view_count"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull()
+                val thumbFromArr = (obj["thumbnails"] as? kotlinx.serialization.json.JsonArray)
+                    ?.mapNotNull { (it as? JsonObject)?.get("url")?.let { u -> (u as? kotlinx.serialization.json.JsonPrimitive)?.content } }
+                    ?.lastOrNull { it.startsWith("http", ignoreCase = true) }
+                val thumb = thumbFromArr ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+                SearchVideo(
+                    id = id,
+                    title = title,
+                    url = fullUrl,
+                    channel = channel,
+                    durationSec = dur,
+                    viewCount = views,
+                    thumbnail = thumb,
+                )
+            }
+        }
+
+    /** Resolves a direct ad-free playable stream URL for instant playback in Klipzu's cinema PlayerActivity. */
+    suspend fun resolveDirectPlayUrl(videoUrl: String, secureDns: Boolean = true): String? =
+        withContext(Dispatchers.IO) {
+            ready()
+            val mode = dnsFor(videoUrl, secureDns)
+            val req = YoutubeDLRequest(videoUrl).apply {
+                addOption("-f", "best[height<=720][ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/best")
+                addOption("-g")
+                addOption("--no-playlist")
+                addOption("--no-warnings")
+                addOption("--socket-timeout", "15")
+                if (::pluginRoots.isInitialized) {
+                    pluginRoots[mode]?.let { addOption("--plugin-dirs", it.absolutePath) }
+                }
+            }
+            runCatching {
+                exec(req).out.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("http", ignoreCase = true) }
+            }.getOrNull()
+        }
 }
+
+/** One result card in Klipzu's built-in ad-free Home Video Search feed. */
+data class SearchVideo(
+    val id: String,
+    val title: String,
+    val url: String,
+    val channel: String?,
+    val durationSec: Double?,
+    val viewCount: Long?,
+    val thumbnail: String,
+)
 
 /** One progress report: percent (null = unknown), seconds left (-1 = unknown), bytes, speed (0 = unknown), and stage. */
 data class Tick(

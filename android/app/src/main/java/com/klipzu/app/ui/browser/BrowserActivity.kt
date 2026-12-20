@@ -60,23 +60,39 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -419,6 +435,13 @@ class BrowserActivity : ComponentActivity() {
     private var showQuickSites by mutableStateOf(false)
     private var showShieldsSheet by mutableStateOf(false)
     private var showCandidateSheet by mutableStateOf(false)
+    private var showBrowserMenu by mutableStateOf(false)
+    private var desktopMode by mutableStateOf(false)
+    private var forceDarkWeb by mutableStateOf(false)
+    private var findBarOpen by mutableStateOf(false)
+    private var findQuery by mutableStateOf("")
+    private var findMatchIndex by mutableIntStateOf(0)
+    private var findMatchCount by mutableIntStateOf(0)
     private var downloadSheetMedia by mutableStateOf<Media?>(null)
     private val rankedCandidates = mutableStateListOf<MediaCandidateEngine.Candidate>()
 
@@ -432,6 +455,7 @@ class BrowserActivity : ComponentActivity() {
     @Volatile private var shieldsStripTrackersVolatile = true
 
     private val extractLock = Mutex()
+    private var mobileUserAgent: String? = null
     private var userAgent: String? = null
     private var proxied = false
     private var signInSite: String? = null
@@ -536,6 +560,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private fun injectShieldsCosmetics(wv: WebView, url: String) {
+        if (forceDarkWeb) applyDarkWeb(wv)
         if (signInSite != null) return
         if (!isShieldsUpForSite(url) || !shieldsCosmeticFilter) {
             wv.evaluateJavascript(BraveShieldsJs.REMOVE_COSMETIC_JS, null)
@@ -569,6 +594,102 @@ class BrowserActivity : ComponentActivity() {
         webView?.loadUrl(target, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
+    private fun toggleDesktopMode() {
+        val next = !desktopMode
+        desktopMode = next
+        webView?.let { wv ->
+            val desktopUa = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            wv.settings.userAgentString = if (next) desktopUa else (mobileUserAgent ?: wv.settings.userAgentString)
+            userAgent = wv.settings.userAgentString
+            wv.settings.useWideViewPort = true
+            wv.settings.loadWithOverviewMode = true
+            wv.reload()
+        }
+        Toast.makeText(this, if (next) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyDarkWeb(wv: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, forceDarkWeb) }
+        }
+        val js = if (forceDarkWeb) {
+            """(function(){
+                var id='klipzu-dark-web';
+                if(document.getElementById(id)) return;
+                var s=document.createElement('style'); s.id=id;
+                s.textContent='html{filter:invert(0.92) hue-rotate(180deg) !important;background:#111 !important;} img,video,picture,svg,canvas,iframe{filter:invert(1) hue-rotate(180deg) !important;}';
+                (document.head||document.documentElement).appendChild(s);
+            })();"""
+        } else {
+            """(function(){ var s=document.getElementById('klipzu-dark-web'); if(s) s.remove(); })();"""
+        }
+        wv.evaluateJavascript(js, null)
+    }
+
+    private fun toggleForceDarkWeb() {
+        forceDarkWeb = !forceDarkWeb
+        webView?.let { applyDarkWeb(it) }
+        Toast.makeText(this, if (forceDarkWeb) "Dark web pages ON" else "Dark web pages OFF", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun copyCurrentLink() {
+        val url = effectivePageUrl()
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("URL", url))
+        Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun shareCurrentPage() {
+        val url = effectivePageUrl()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, pageTitle ?: "Link")
+            putExtra(Intent.EXTRA_TEXT, url)
+        }
+        startActivity(Intent.createChooser(intent, "Share page"))
+    }
+
+    private fun clearCacheAndReload() {
+        webView?.let { wv ->
+            wv.clearCache(true)
+            wv.reload()
+        }
+        Toast.makeText(this, "Cache cleared — reloading", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun clearCookiesAndReload() {
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies(null)
+            cm.flush()
+        }
+        webView?.let { wv ->
+            wv.clearCache(true)
+            wv.reload()
+        }
+        Toast.makeText(this, "Site cookies & cache cleared", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateFindQuery(q: String) {
+        findQuery = q
+        val wv = webView ?: return
+        if (q.isBlank()) {
+            wv.clearMatches()
+            findMatchIndex = 0
+            findMatchCount = 0
+        } else {
+            wv.findAllAsync(q)
+        }
+    }
+
+    private fun closeFindBar() {
+        findBarOpen = false
+        findQuery = ""
+        findMatchIndex = 0
+        findMatchCount = 0
+        webView?.clearMatches()
+    }
+
     private fun isVideoReadyOnPage(): Boolean {
         if (signInSite != null) return false
         if (rankedCandidates.any { it.kind != MediaCandidateEngine.Kind.AUDIO && it.confidence >= 50 }) return true
@@ -584,20 +705,22 @@ class BrowserActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun Screen() {
         val focusManager = LocalFocusManager.current
-        BackHandler(enabled = canGoBack) { webView?.goBack() }
+        BackHandler(enabled = findBarOpen || canGoBack) {
+            if (findBarOpen) closeFindBar() else webView?.goBack()
+        }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                // 1. Clean single-row Top Search & Address Bar
+                // 1. Clean single-row Top Search, Shields & Triple-Dot Menu Bar
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.fillMaxWidth()) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            IconButton(onClick = { finish() }, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.Rounded.Close, "Close browser")
+                            IconButton(onClick = { finish() }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Rounded.Close, "Close browser", Modifier.size(20.dp))
                             }
 
                             if (signInSite != null) {
@@ -607,22 +730,22 @@ class BrowserActivity : ComponentActivity() {
                                 }
                                 Button(onClick = { finishSignIn(signInSite!!) }) { Text("Done") }
                             } else {
-                                // Search / URL omnibox pill
+                                // Search / URL omnibox pill with inline reload/clear
                                 Surface(
-                                    modifier = Modifier.weight(1f).height(42.dp),
+                                    modifier = Modifier.weight(1f).height(40.dp),
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.surface,
                                     border = if (addressFocused) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else hairlineBorder(),
                                 ) {
                                     Row(
-                                        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                        Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(
                                             if (addressFocused) Icons.Rounded.Search else if (isHttps(pageUrl)) Icons.Rounded.Lock else Icons.Rounded.Public,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(15.dp),
                                             tint = if (addressFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         BasicTextField(
@@ -642,17 +765,175 @@ class BrowserActivity : ComponentActivity() {
                                             },
                                             decorationBox = { inner ->
                                                 if (addressText.isEmpty()) {
-                                                    Text("Search or enter any website", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Text("Search or enter website", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                                 }
                                                 inner()
                                             },
                                         )
                                         if (addressFocused && addressText.isNotEmpty()) {
-                                            IconButton(onClick = { addressText = "" }, modifier = Modifier.size(24.dp)) {
+                                            IconButton(onClick = { addressText = "" }, modifier = Modifier.size(26.dp)) {
                                                 Icon(Icons.Rounded.Close, "Clear", modifier = Modifier.size(16.dp))
+                                            }
+                                        } else if (!addressFocused) {
+                                            IconButton(
+                                                onClick = { if (pageLoading) webView?.stopLoading() else webView?.reload() },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(
+                                                    if (pageLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                                                    if (pageLoading) "Stop" else "Refresh",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
                                             }
                                         }
                                     }
+                                }
+
+                                // Compact Shields badge in top bar
+                                val shieldsUp = isShieldsUpForSite()
+                                val totalShielded = blockedCount + cosmeticHiddenCount
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (shieldsUp) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.height(34.dp).clip(CircleShape).clickable { showShieldsSheet = true },
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Shield,
+                                            contentDescription = "Klipzu Shields",
+                                            modifier = Modifier.size(15.dp),
+                                            tint = if (shieldsUp) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            if (shieldsUp) (if (totalShielded > 0) "$totalShielded" else "ON") else "OFF",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (shieldsUp) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                // Top-right Triple-Dot Menu (⋮)
+                                Box {
+                                    IconButton(onClick = { showBrowserMenu = true }, modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.Rounded.MoreVert, "Browser menu", Modifier.size(20.dp))
+                                    }
+                                    DropdownMenu(
+                                        expanded = showBrowserMenu,
+                                        onDismissRequest = { showBrowserMenu = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Browse sites") },
+                                            leadingIcon = { Icon(Icons.Rounded.Apps, null) },
+                                            onClick = { showBrowserMenu = false; showQuickSites = true },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Find in page") },
+                                            leadingIcon = { Icon(Icons.Rounded.FindInPage, null) },
+                                            onClick = { showBrowserMenu = false; findBarOpen = true },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Desktop site") },
+                                            leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) },
+                                            trailingIcon = { if (desktopMode) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                                            onClick = { showBrowserMenu = false; toggleDesktopMode() },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Dark web pages") },
+                                            leadingIcon = { Icon(Icons.Rounded.DarkMode, null) },
+                                            trailingIcon = { if (forceDarkWeb) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                                            onClick = { showBrowserMenu = false; toggleForceDarkWeb() },
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text("Klipzu Shields ($totalShielded blocked)") },
+                                            leadingIcon = { Icon(Icons.Rounded.Shield, null) },
+                                            onClick = { showBrowserMenu = false; showShieldsSheet = true },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Detected streams (${rankedCandidates.size})") },
+                                            leadingIcon = { Icon(Icons.Rounded.VideoLibrary, null) },
+                                            onClick = { showBrowserMenu = false; showCandidateSheet = true },
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text("Copy link") },
+                                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                                            onClick = { showBrowserMenu = false; copyCurrentLink() },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Share page") },
+                                            leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                                            onClick = { showBrowserMenu = false; shareCurrentPage() },
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text("Clear cache & reload") },
+                                            leadingIcon = { Icon(Icons.Rounded.CleaningServices, null) },
+                                            onClick = { showBrowserMenu = false; clearCacheAndReload() },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Clear cookies & cache") },
+                                            leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) },
+                                            onClick = { showBrowserMenu = false; clearCookiesAndReload() },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Inline Find-in-Page Bar
+                        AnimatedVisibility(visible = findBarOpen && signInSite == null) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Surface(
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = hairlineBorder(),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.FindInPage, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        BasicTextField(
+                                            value = findQuery,
+                                            onValueChange = { updateFindQuery(it) },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            modifier = Modifier.weight(1f),
+                                            decorationBox = { inner ->
+                                                if (findQuery.isEmpty()) Text("Find in page…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                inner()
+                                            },
+                                        )
+                                        if (findQuery.isNotEmpty()) {
+                                            Text(
+                                                if (findMatchCount > 0) "${findMatchIndex + 1}/$findMatchCount" else "0/0",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(onClick = { webView?.findNext(false) }, enabled = findMatchCount > 0, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.KeyboardArrowUp, "Previous match", Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { webView?.findNext(true) }, enabled = findMatchCount > 0, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.KeyboardArrowDown, "Next match", Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { closeFindBar() }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Close, "Close find", Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -726,7 +1007,7 @@ class BrowserActivity : ComponentActivity() {
                         Box(
                             Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 18.dp),
+                                .padding(end = 16.dp, bottom = 16.dp),
                         ) {
                             BadgedBox(
                                 badge = {
@@ -744,11 +1025,11 @@ class BrowserActivity : ComponentActivity() {
                                     containerColor = fabContainer,
                                     contentColor = fabContent,
                                     elevation = FloatingActionButtonDefaults.elevation(defaultElevation = if (ready) 8.dp else 2.dp),
-                                    modifier = Modifier.size(60.dp).scale(pulseScale),
+                                    modifier = Modifier.size(56.dp).scale(pulseScale),
                                 ) {
                                     if (extracting) {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(26.dp),
+                                            modifier = Modifier.size(24.dp),
                                             strokeWidth = 3.dp,
                                             color = fabContent,
                                         )
@@ -756,7 +1037,7 @@ class BrowserActivity : ComponentActivity() {
                                         Icon(
                                             Icons.Rounded.Download,
                                             contentDescription = if (ready) "Download detected video" else "Check page for video",
-                                            modifier = Modifier.size(28.dp),
+                                            modifier = Modifier.size(26.dp),
                                         )
                                     }
                                 }
@@ -765,52 +1046,34 @@ class BrowserActivity : ComponentActivity() {
                     }
                 }
 
-                // 3. Ergonomic Bottom Browser Navigation Bar
+                // 3. Minimalist Slim Bottom Navigation Bar
                 if (signInSite == null) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                            Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 8.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             IconButton(onClick = { webView?.goBack() }, enabled = canGoBack) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.size(20.dp))
                             }
                             IconButton(onClick = { webView?.goForward() }, enabled = canGoForward) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward")
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", Modifier.size(20.dp))
                             }
                             IconButton(onClick = { showQuickSites = true }) {
-                                Icon(Icons.Rounded.Apps, "Sites")
+                                Icon(Icons.Rounded.Apps, "Sites", Modifier.size(20.dp))
                             }
-                            // Klipzu Shields button (Brave-style live counter & per-site panel)
-                            val shieldsUp = isShieldsUpForSite()
-                            val totalShielded = blockedCount + cosmeticHiddenCount
-                            Surface(
-                                shape = CircleShape,
-                                color = if (shieldsUp) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.clip(CircleShape).clickable { showShieldsSheet = true },
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            IconButton(onClick = { showCandidateSheet = true }) {
+                                BadgedBox(
+                                    badge = {
+                                        if (rankedCandidates.isNotEmpty()) {
+                                            Badge { Text("${rankedCandidates.size}") }
+                                        }
+                                    },
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Shield,
-                                        contentDescription = "Klipzu Shields",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = if (shieldsUp) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        if (shieldsUp) (if (totalShielded > 0) "$totalShielded" else "ON") else "OFF",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (shieldsUp) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Icon(Icons.Rounded.VideoLibrary, "Detected streams", Modifier.size(20.dp))
                                 }
-                            }
-                            IconButton(onClick = { webView?.reload() }) {
-                                Icon(Icons.Rounded.Refresh, "Refresh")
                             }
                         }
                     }
@@ -1721,7 +1984,12 @@ class BrowserActivity : ComponentActivity() {
             WebSettingsCompat.setSafeBrowsingEnabled(settings, true)
         }
         settings.userAgentString = settings.userAgentString.replace("; wv", "").replace(Regex("""Version/\d+\.\d+ """), "")
+        mobileUserAgent = settings.userAgentString
         userAgent = settings.userAgentString
+        setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+            findMatchIndex = activeMatchOrdinal
+            findMatchCount = numberOfMatches
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         // Brave-style cross-site cookie blocking: block 3rd-party tracker cookies unless in explicit sign-in mode
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, signInSite != null || !shieldsUpVolatile)

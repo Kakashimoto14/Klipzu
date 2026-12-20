@@ -1,5 +1,5 @@
-! Version: 3
-! Klipzu Shields — Brave-Grade Ad, Video-Ad, Tracker, Popup & Cosmetic Filter Rules
+! Version: 4
+! Klipzu Shields — Brave-Grade Ad, Video-Ad, Tracker, Error-Monitor, Banner & Cosmetic Filter Rules
 ! Compatible with ABP / EasyList / uBlock / Brave filter syntax:
 !   ||domain.com^            -> block domain & subdomains
 !   ||domain.com^$popup      -> block as popunder / redirect-hijack domain & subresource
@@ -797,4 +797,128 @@ youtube.com,m.youtube.com##.ytp-ad-action-interstitial
 youtube.com,m.youtube.com##.ytp-ad-progress-list
 youtube.com,m.youtube.com##.ytp-suggested-action
 youtube.com,m.youtube.com##.ad-interrupting .ytp-ad-module
+
+! =====================================================================
+! 12. ERROR MONITORING, TELEMETRY, BANNER & FLASH ADS (Shields v4)
+! =====================================================================
+! Sentry & Raven
+||sentry.io^
+||sentry-cdn.com^
+||browser.sentry-cdn.com^
+||js.sentry-cdn.com^
+||cdn.ravenjs.com^
+||ingest.sentry.io^
+||ingest.us.sentry.io^
+||ingest.de.sentry.io^
+! Bugsnag (explicitly overrides cloudfront.net exception via longer host match)
+||bugsnag.com^
+||notify.bugsnag.com^
+||sessions.bugsnag.com^
+||otlp.bugsnag.com^
+||d2wy8f7a9ursnm.cloudfront.net^
+! Rollbar, Raygun, TrackJS, Airbrake, Datadog RUM, LogRocket, FullStory, NewRelic, Clarity
+||rollbar.com^
+||cdn.rollbar.com^
+||api.rollbar.com^
+||cdn.raygun.io^
+||api.raygun.com^
+||cdn.trackjs.com^
+||usage.trackjs.com^
+||airbrake.io^
+||browser-intake-datadoghq.com^
+||datadoghq-browser-agent.com^
+||cdn.lr-ingest.io^
+||cdn.logrocket.io^
+||r.lr-ingest.io^
+||fullstory.com^
+||edge.fullstory.com^
+||rs.fullstory.com^
+||js-agent.newrelic.com^
+||bam.nr-data.net^
+||clarity.ms^
+||c.clarity.ms^
+! Yandex Direct & Metrica, Hotjar, Amplitude, Mixpanel, Segment, Heap, PostHog
+||an.yandex.ru^
+||mc.yandex.ru^
+||mc.yandex.com^
+||yandexadexchange.net^
+||static.hotjar.com^
+||script.hotjar.com^
+||vars.hotjar.com^
+||in.hotjar.com^
+||api.amplitude.com^
+||cdn.amplitude.com^
+||api-js.mixpanel.com^
+||cdn.mxpnl.com^
+||cdn.segment.com^
+||api.segment.io^
+||cdn.heapanalytics.com^
+||heapanalytics.com^
+||app.posthog.com^
+||us.i.posthog.com^
+||eu.i.posthog.com^
+! Banner, Flash SWF & contextual ad paths (safe on real video streams via media-ext guard)
+/advmaker$always
+/banners/$always
+/banner/$always
+/banner_$always
+/banner-$always
+/banner.gif$always
+/banner.png$always
+/banner.jpg$always
+/banner.swf$always
+/flash_banner$always
+/flash-banner$always
+/ads.js$always
+/ad.js$always
+/ad_banner$always
+/ad-banner$always
+/468x60$always
+/728x90$always
+/300x250$always
+/160x600$always
+/320x50$always
+/300x600$always
+/970x250$always
+/advert/$always
+/adverts/$always
+/advertising/$always
+/advertisement/$always
+/adsense$always
+/adframe$always
+/adslot$always
+/adunit$always
+/sponsor_banner$always
+.swf$always
+! Banner & Flash cosmetic hiding
+##img[src*="advmaker"]
+##img[src*="/banners/"]
+##img[src*="/banner/"]
+##img[src*="banner.gif"]
+##img[src*="banner.png"]
+##img[src*="468x60"]
+##img[src*="728x90"]
+##img[src*="300x250"]
+##img[src*="/ads/"]
+##img[src*="/advert"]
+##object[data*=".swf"]
+##embed[src*=".swf"]
+##.banner-ad
+##.ad-banner
+##.adsbox
+##.ad-box
+##.ad-slot
+##.ad-unit
+##.ad-container
+##.ad-wrapper
+##.advert
+##.advertising
+##.advertisement
+##[id^="yandex_rtb"]
+##[data-ad-slot]
+##[data-ad-client]
+##.flash-banner
+##.gif-banner
+##.static-banner
+
 

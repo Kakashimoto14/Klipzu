@@ -224,7 +224,10 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
             ScreenTitle(pageTitle) {
                 if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
                 if (tab != LibTab.AUDIO) IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
-                if (tab == LibTab.AUDIO) IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
+                if (tab == LibTab.AUDIO) {
+                    IconButton(onClick = { com.klipzu.app.dj.DjStudioActivity.start(context) }) { Icon(Icons.Rounded.MusicNote, "DJ Party Studio") }
+                    IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
+                }
                 if (tab != LibTab.AUDIO) SortMenu(sort) { sort = it }
                 if (tab != LibTab.AUDIO) IconButton(onClick = { grid = !grid }) {
                     Icon(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, stringResource(if (grid) R.string.lib_as_list else R.string.lib_as_grid))
@@ -270,13 +273,15 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                     },
                 )
             }
-            Row(Modifier.padding(horizontal = Space.screen, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                FilterChip(selected = klipzuOnly, onClick = { vm.setKlipzuOnly(true) }, label = { Text(stringResource(R.string.lib_from_klipzu)) })
-                FilterChip(selected = !klipzuOnly, onClick = {
-                    val kinds = LocalMedia.Kind.entries.toSet()
-                    val need = MediaRepo.permissionsFor(kinds).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-                    if (need.isEmpty()) vm.setKlipzuOnly(false) else askAll.launch(need.toTypedArray())
-                }, label = { Text(stringResource(R.string.lib_all_on_phone)) })
+            if (tab != LibTab.AUDIO) {
+                Row(Modifier.padding(horizontal = Space.screen, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    FilterChip(selected = klipzuOnly, onClick = { vm.setKlipzuOnly(true) }, label = { Text(stringResource(R.string.lib_from_klipzu)) })
+                    FilterChip(selected = !klipzuOnly, onClick = {
+                        val kinds = LocalMedia.Kind.entries.toSet()
+                        val need = MediaRepo.permissionsFor(kinds).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+                        if (need.isEmpty()) vm.setKlipzuOnly(false) else askAll.launch(need.toTypedArray())
+                    }, label = { Text(stringResource(R.string.lib_all_on_phone)) })
+                }
             }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.screen))
@@ -290,7 +295,23 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
         }
 
         if (tab == LibTab.AUDIO) {
-            MusicScreen(vm, nowPlayingOpen = false, onNowPlaying = onNowPlaying, embedded = true, modifier = Modifier.weight(1f))
+            MusicScreen(
+                vm = vm,
+                nowPlayingOpen = false,
+                onNowPlaying = onNowPlaying,
+                embedded = true,
+                klipzuOnly = klipzuOnly,
+                onSelectSource = { onlyKlipzu ->
+                    if (onlyKlipzu) {
+                        vm.setKlipzuOnly(true)
+                    } else {
+                        val kinds = LocalMedia.Kind.entries.toSet()
+                        val need = MediaRepo.permissionsFor(kinds).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+                        if (need.isEmpty()) vm.setKlipzuOnly(false) else askAll.launch(need.toTypedArray())
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
             return@Column
         }
 

@@ -10,15 +10,7 @@ import java.io.ByteArrayInputStream
  */
 object BraveShieldsJs {
 
-    private val TRANSPARENT_GIF = byteArrayOf(
-        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00,
-        0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
-        0x21, 0xF9.toByte(), 0x04, 0x01, 0x00, 0x00, 0x00, 0x00,
-        0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
-        0x02, 0x02, 0x44, 0x01, 0x00, 0x3B,
-    )
     private val EMPTY_VAST_XML = """<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>""".toByteArray(Charsets.UTF_8)
-    private val EMPTY_JS = "/* kl-shield */".toByteArray(Charsets.UTF_8)
     private val EMPTY_BYTES = ByteArray(0)
 
     /** Brave-style privacy headers sent with page loads. */
@@ -38,26 +30,22 @@ object BraveShieldsJs {
             "Access-Control-Allow-Origin" to "*",
             "Cache-Control" to "no-store",
         )
+        // Video ad tags (VAST/VMAP/IMA) get an instant 200 empty VAST XML so video players skip
+        // pre-rolls/mid-rolls immediately instead of stalling on a network error.
         if (engine.isVastXmlRequest(url)) {
             return WebResourceResponse("application/xml", "utf-8", 200, "OK", headers, ByteArrayInputStream(EMPTY_VAST_XML))
         }
-        val path = url.substringBefore('?').substringBefore('#').lowercase()
-        return when {
-            path.endsWith(".js") || path.endsWith(".mjs") ->
-                WebResourceResponse("application/javascript", "utf-8", 200, "OK", headers, ByteArrayInputStream(EMPTY_JS))
-            path.endsWith(".css") ->
-                WebResourceResponse("text/css", "utf-8", 200, "OK", headers, ByteArrayInputStream(EMPTY_BYTES))
-            path.endsWith(".gif") || path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".webp") || path.endsWith(".svg") ->
-                WebResourceResponse("image/gif", null, 200, "OK", headers, ByteArrayInputStream(TRANSPARENT_GIF))
-            path.endsWith(".json") ->
-                WebResourceResponse("application/json", "utf-8", 200, "OK", headers, ByteArrayInputStream("{}".toByteArray()))
-            path.endsWith(".xml") ->
-                WebResourceResponse("application/xml", "utf-8", 200, "OK", headers, ByteArrayInputStream(EMPTY_VAST_XML))
-            path.endsWith(".html") || path.endsWith(".htm") ->
-                WebResourceResponse("text/html", "utf-8", 200, "OK", headers, ByteArrayInputStream(EMPTY_BYTES))
-            else ->
-                WebResourceResponse("text/plain", "utf-8", 200, "OK", headers, ByteArrayInputStream(EMPTY_BYTES))
-        }
+        // All other blocked ads, trackers, banners, Flash .swf, and error monitors return HTTP 403
+        // (mirrors Brave/uBlock ERR_BLOCKED_BY_CLIENT so <script>/<img>/<object> fire onerror cleanly
+        // and never execute or render).
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Blocked by Klipzu Shields",
+            headers,
+            ByteArrayInputStream(EMPTY_BYTES),
+        )
     }
 
     /**
