@@ -64,6 +64,13 @@ class EngineTextTest {
         assertTrue(out.contains("cdn.site.com"))
     }
 
+    @Test fun recognisesFacebookShareRedirects() {
+        assertTrue(Platforms.isFacebookShareLink("https://www.facebook.com/share/r/1AHXfmQ5Cj/"))
+        assertTrue(Platforms.isFacebookShareLink("https://facebook.com/share/r/abc123"))
+        assertFalse(Platforms.isFacebookShareLink("https://www.facebook.com/reel/123456"))
+        assertFalse(Platforms.isFacebookShareLink("https://example.com/share/r/abc123"))
+    }
+
     @Test fun recognisesDrmServicesAndCollections() {
         assertTrue(Platforms.isDrmService("https://www.netflix.com/watch/123"))
         assertTrue(Platforms.isDrmService("https://www.crunchyroll.com/watch/x"))
