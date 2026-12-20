@@ -62,14 +62,14 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -103,7 +103,9 @@ import com.klipzu.app.ui.Open
 import com.klipzu.app.ui.components.ConfirmDialog
 import com.klipzu.app.ui.components.EmptyState
 import com.klipzu.app.ui.components.ScreenTitle
+import com.klipzu.app.ui.components.SearchPill
 import com.klipzu.app.ui.theme.Space
+import com.klipzu.app.ui.theme.hairlineBorder
 import kotlinx.coroutines.launch
 
 private enum class LibTab(val label: Int, val icon: ImageVector) {
@@ -232,18 +234,18 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
             }
         }
         if (searching) {
-            OutlinedTextField(
-                query, { query = it }, singleLine = true,
-                placeholder = { Text(stringResource(R.string.lib_search)) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+            SearchPill(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = stringResource(R.string.lib_search),
+                modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.xs),
             )
         }
         if (group == null) {
             TabRow(
                 selectedTabIndex = if (tab.ordinal <= LibTab.PHOTOS.ordinal) tab.ordinal else 3,
                 containerColor = Color.Transparent,
-                divider = {},
+                divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) },
             ) {
                 LibTab.entries.take(3).forEach { t ->
                     Tab(
@@ -486,27 +488,32 @@ private fun GridTile(item: LocalMedia, selected: Boolean, favorite: Boolean, onC
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ListRow(item: LocalMedia, selected: Boolean, favorite: Boolean, onClick: () -> Unit, onLong: () -> Unit, menu: @Composable () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (selected) androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else hairlineBorder(),
+        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
             .combinedClickable(onClick = onClick, onLongClick = onLong)
-            .semantics { this.selected = selected }
-            .padding(Space.xs),
-        verticalAlignment = Alignment.CenterVertically,
+            .semantics { this.selected = selected },
     ) {
-        MediaThumb(item, Modifier.size(width = 112.dp, height = 64.dp).clip(MaterialTheme.shapes.small), 192)
-        Spacer(Modifier.width(Space.m))
-        Column(Modifier.weight(1f)) {
-            Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-            val meta = listOfNotNull(
-                item.artist?.takeIf { it != "<unknown>" } ?: item.site,
-                item.durationMs.takeIf { it > 0 }?.let { Format.durationMs(it) },
-                Format.size(item.size),
-            ).joinToString(" · ")
-            Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Row(
+            Modifier.fillMaxWidth().padding(Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MediaThumb(item, Modifier.size(width = 104.dp, height = 60.dp).clip(MaterialTheme.shapes.small), 192)
+            Spacer(Modifier.width(Space.m))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                val meta = listOfNotNull(
+                    item.artist?.takeIf { it != "<unknown>" } ?: item.site,
+                    item.durationMs.takeIf { it > 0 }?.let { Format.durationMs(it) },
+                    Format.size(item.size),
+                ).joinToString(" · ")
+                Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (favorite) Icon(Icons.Rounded.Favorite, stringResource(R.string.lib_favorites), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            menu()
         }
-        if (favorite) Icon(Icons.Rounded.Favorite, stringResource(R.string.lib_favorites), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-        menu()
     }
 }
 
@@ -538,15 +545,22 @@ private fun ItemMenu(
 
 @Composable
 private fun GroupCard(g: Group, onClick: () -> Unit) {
-    Column(Modifier.clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick).padding(Space.m)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(MaterialTheme.shapes.small)) {
-            g.items.firstOrNull()?.let { MediaThumb(it, Modifier.fillMaxSize()) }
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = hairlineBorder(),
+        modifier = Modifier.clip(MaterialTheme.shapes.large).clickable(onClick = onClick),
+    ) {
+        Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(MaterialTheme.shapes.small)) {
+                g.items.firstOrNull()?.let { MediaThumb(it, Modifier.fillMaxSize()) }
+            }
+            Spacer(Modifier.size(Space.xs))
+            Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Text(
+                stringResource(R.string.lib_n_files, g.items.size),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Spacer(Modifier.padding(Space.xs))
-        Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-        Text(
-            stringResource(R.string.lib_n_files, g.items.size),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

@@ -258,7 +258,10 @@ private fun Root(
                 )
             }
         },
-        navigationSuiteColors = NavigationSuiteDefaults.colors(navigationBarContainerColor = MaterialTheme.colorScheme.surfaceContainer),
+        navigationSuiteColors = NavigationSuiteDefaults.colors(
+            navigationBarContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            navigationRailContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
     ) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },

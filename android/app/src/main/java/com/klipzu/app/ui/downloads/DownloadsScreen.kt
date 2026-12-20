@@ -3,6 +3,7 @@ package com.klipzu.app.ui.downloads
 import android.content.ClipData
 import android.content.Context
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -24,16 +25,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
@@ -44,7 +44,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -55,7 +54,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -92,8 +91,10 @@ import com.klipzu.app.ui.Open
 import com.klipzu.app.ui.components.ConfirmDialog
 import com.klipzu.app.ui.components.EmptyState
 import com.klipzu.app.ui.components.ScreenTitle
+import com.klipzu.app.ui.components.SearchPill
 import com.klipzu.app.ui.components.SectionHeader
 import com.klipzu.app.ui.theme.Space
+import com.klipzu.app.ui.theme.hairlineBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -176,13 +177,11 @@ fun DownloadsScreen() {
                         }
                     }
                     if (finished.size > 6) {
-                        OutlinedTextField(
-                            value = query, onValueChange = { query = it }, singleLine = true,
-                            placeholder = { Text(stringResource(R.string.search_downloads)) },
-                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, stringResource(R.string.clear)) } },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        SearchPill(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = stringResource(R.string.search_downloads),
+                            modifier = Modifier.padding(vertical = 6.dp),
                         )
                     }
                     if (shown.isEmpty() && finished.isNotEmpty()) {
@@ -279,9 +278,16 @@ private fun DownloadRow(
         if (item.status == Status.DONE && item.files.isNotEmpty()) missing = withContext(Dispatchers.IO) { item.files.none { MediaSaver.exists(context, it) } }
     }
     val status = statusText(item)
+    val rowBorder = when {
+        checked -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        item.status == Status.RUNNING || item.status == Status.PREPARING -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        item.status == Status.FAILED -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+        else -> hairlineBorder()
+    }
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = rowBorder,
         modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
             .semantics { stateDescription = status }
             .combinedClickable(
@@ -289,21 +295,27 @@ private fun DownloadRow(
                 onLongClick = onSelect,
             ),
     ) {
-        Column(Modifier.padding(Space.m)) {
+        Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                Box(Modifier.size(60.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
                     val icon = kindIcon(item)
-                    Icon(icon, null, Modifier.align(Alignment.Center).size(26.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(icon, null, Modifier.align(Alignment.Center).size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     // The site's cover, or a frame of the saved file when the site has none.
-                    AsyncImage(item.thumbnail ?: item.files.firstOrNull()?.takeIf { it.mime.startsWith("image") || it.mime.startsWith("video") }?.uri,
-                        null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    if (checked) Icon(Icons.Rounded.CheckCircle, null, Modifier.align(Alignment.Center).size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                    AsyncImage(
+                        item.thumbnail ?: item.files.firstOrNull()?.takeIf { it.mime.startsWith("image") || it.mime.startsWith("video") }?.uri,
+                        null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                    )
+                    if (checked) {
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.CheckCircle, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
-                Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
+                Column(Modifier.weight(1f).padding(horizontal = Space.m), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
                         listOfNotNull(item.qualityLabel, item.site.ifBlank { null }, Format.size(item.files.sumOf { it.size }.takeIf { it > 0 })).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (!selecting) RowActions(item, context, missing, onDetails, onDelete, menu, { menu = it })
@@ -311,15 +323,15 @@ private fun DownloadRow(
             when (item.status) {
                 Status.QUEUED, Status.PREPARING, Status.RUNNING, Status.PAUSED -> {
                     Spacer(Modifier.height(10.dp))
+                    val barMod = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
                     when {
                         item.isProcessing ->
-                            LinearProgressIndicator(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small))
+                            LinearProgressIndicator(modifier = barMod, strokeCap = StrokeCap.Round)
                         item.status == Status.PAUSED || item.waiting != null ->
-                            LinearProgressIndicator(progress = { item.progress / 100f }, modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small))
+                            LinearProgressIndicator(progress = { item.progress / 100f }, modifier = barMod, strokeCap = StrokeCap.Round)
                         item.progress > 0f && item.status == Status.RUNNING ->
-                            LinearProgressIndicator(progress = { item.progress / 100f }, modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small))
-                        // No size from the site yet: an honest "working" bar instead of a fake percentage.
-                        else -> LinearProgressIndicator(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small))
+                            LinearProgressIndicator(progress = { item.progress / 100f }, modifier = barMod, strokeCap = StrokeCap.Round)
+                        else -> LinearProgressIndicator(modifier = barMod, strokeCap = StrokeCap.Round)
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
