@@ -52,7 +52,7 @@ data class AppSettings(
     val shareAction: ShareAction = ShareAction.ASK,
     val clipboardSuggest: Boolean = true,
     /** Look a copied link up as soon as Klipzu opens (shows the result, doesn't download). */
-    val clipboardAutoAnalyze: Boolean = false,
+    val clipboardAutoAnalyze: Boolean = true,
     /** Download a copied link right away with the default profile. Off unless you turn it on. */
     val clipboardAutoDownload: Boolean = false,
     val autoUpdateApp: Boolean = true,
@@ -149,7 +149,7 @@ class Settings(private val context: Context) {
         embedChapters = this[K.chapters] ?: true,
         shareAction = this[K.share].toEnum(ShareAction.ASK),
         clipboardSuggest = this[K.clip] ?: true,
-        clipboardAutoAnalyze = this[K.clipAnalyze] ?: false,
+        clipboardAutoAnalyze = this[K.clipAnalyze] ?: true,
         clipboardAutoDownload = this[K.clipDownload] ?: false,
         autoUpdateApp = this[K.autoApp] ?: true,
         autoUpdateEngine = this[K.autoEngine] ?: true,

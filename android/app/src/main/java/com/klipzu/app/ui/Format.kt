@@ -109,6 +109,11 @@ object Platforms {
 
     fun isDrmService(url: String): Boolean = host(url)?.let { DRM_SERVICES.containsMatchIn(it) } == true
 
+    /** Facebook /share/r/<token> URLs are redirect tokens, not canonical post URLs. */
+    fun isFacebookShareLink(url: String): Boolean =
+        of(url) == Platform.FACEBOOK &&
+            runCatching { java.net.URI(url.trim()).path.orEmpty().startsWith("/share/r/") }.getOrDefault(false)
+
     /** Looks like a playlist or channel rather than one video (the lookup has the final say). */
     fun looksLikeCollection(url: String): Boolean =
         Regex("[?&]list=|/playlist|/channel/|/c/|/user/|youtube\\.com/@|/videos/?$|/shorts/?$|/sets/|/album/", RegexOption.IGNORE_CASE).containsMatchIn(url) &&

@@ -59,13 +59,13 @@ import com.klipzu.app.net.DohProxy
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.data.ThemeMode
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.concurrent.Executor
 
@@ -115,9 +115,9 @@ class BrowserActivity : ComponentActivity() {
     private var pageUrl = ""
     private var pageTitle: String? = null
     private var userAgent: String? = null
-    private var autoJob: Job? = null
     private var done = false
     private var proxied = false
+    private var adBlockingEnabled by mutableStateOf(true)
     /** Set in sign-in mode: the site (like "bilibili.com") whose cookies "Done" keeps. */
     private var signInSite: String? = null
     private val visited = mutableListOf<String>()
@@ -161,8 +161,15 @@ class BrowserActivity : ComponentActivity() {
                         Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    if (signInSite == null) AssistChip(onClick = { adBlockingEnabled = !adBlockingEnabled }, label = { Text(if (adBlockingEnabled) "Ad blocking on" else "Ad blocking off") })
                     signInSite?.let { site ->
                         androidx.compose.material3.Button(onClick = { finishSignIn(site) }) { Text("Done") }
+                    }
+                }
+                if (signInSite == null) {
+                    androidx.compose.material3.Button(onClick = { lifecycleScope.launch { attempt(pageUrl, manual = true) } }, enabled = !busy && pageUrl.startsWith("http"), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                        Text("Download this page's video")
                     }
                 }
                 if (candidates.isNotEmpty()) {
@@ -193,7 +200,7 @@ class BrowserActivity : ComponentActivity() {
             url.contains(".mpd", true) -> "Stream"
             else -> "Video"
         }
-        val q = Regex("""(\d{3,4})[pP]""").find(url)?.groupValues?.get(1)?.let { " ${it}p" } ?: ""
+        val q = Regex("""(?:^|[/_-])(\d{3,4})[pP](?:[/_.?&-]|$)""").find(url)?.groupValues?.get(1)?.let { " ${it}p" } ?: ""
         return "$kind$q #${i + 1}"
     }
 
@@ -231,7 +238,11 @@ class BrowserActivity : ComponentActivity() {
             }
 
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                val url = request?.url?.toString() ?: return null
+                val uri = request?.url ?: return null
+                val url = uri.toString()
+                if (adBlockingEnabled && isAdOrTracker(uri.host.orEmpty(), uri.path.orEmpty(), url)) {
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
                 if (signInSite == null && url.startsWith("http") && MEDIA.containsMatchIn(url) && !SKIP.containsMatchIn(url)) {
                     runOnUiThread { onMediaSeen(url) }
                 }
@@ -245,33 +256,52 @@ class BrowserActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 url?.let { if (it.startsWith("http")) { pageUrl = it; if (it !in visited) visited += it } }
                 if (signInSite != null) return
-                // Give the page a moment (consent screens, players), then try with its cookies.
-                autoJob?.cancel()
-                autoJob = lifecycleScope.launch {
-                    delay(2500)
-                    attempt(pageUrl, manual = false)
-                }
+                busy = false
+                status = if (candidates.isEmpty()) "Page ready. Play the video, then tap Download." else "Video detected. Tap Download when ready."
             }
         }
         loadUrl(pageUrl)
     }
 
+    private fun isAdOrTracker(host: String, path: String, url: String): Boolean {
+        val h = host.lowercase().removePrefix("www.")
+        val blockedHosts = listOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com", "adnxs.com", "taboola.com", "outbrain.com", "criteo.com", "scorecardresearch.com", "app-measurement.com")
+        if (blockedHosts.any { h == it || h.endsWith(".$it") }) return true
+        if (Regex("(^|/)(ads?|advertising|tracking|analytics|pixel|beacon)(/|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)) return true
+        return Regex("[?&](adunit|ad_slot|adurl|tracking_id|pixel_id)=", RegexOption.IGNORE_CASE).containsMatchIn(url)
+    }
+
+    private fun isLikelyMediaForPage(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
+        if (uri.scheme !in listOf("http", "https")) return false
+        if (!MEDIA.containsMatchIn(url) || SKIP.containsMatchIn(url) || isAdOrTracker(host, uri.path.orEmpty(), url)) return false
+        val pageHost = runCatching { URI(pageUrl).host?.lowercase()?.removePrefix("www.") }.getOrNull() ?: return false
+        val pageSite = Engine.siteKey("https://$pageHost") ?: pageHost
+        val mediaSite = Engine.siteKey("https://$host") ?: host
+        val knownCdn = when (pageSite) {
+            "facebook.com" -> host.endsWith(".fbcdn.net") || host == "fbcdn.net" || host.endsWith(".fbsbx.com")
+            "instagram.com" -> host.endsWith(".cdninstagram.com") || host.endsWith(".fbcdn.net")
+            "tiktok.com" -> host.endsWith(".tiktokcdn.com") || host.endsWith(".byteoversea.com") || host.endsWith(".ibytedtos.com")
+            "youtube.com" -> host.endsWith(".googlevideo.com") || host == "youtube.com"
+            else -> false
+        }
+        return mediaSite == pageSite || knownCdn
+    }
+
     private fun onMediaSeen(url: String) {
-        if (url in candidates) return
-        // Master playlists first, then higher qualities.
+        if (url in candidates || candidates.size >= 12 || !isLikelyMediaForPage(url)) return
+        // Passive detection only; the user explicitly starts extraction with Download.
         candidates.add(url)
         candidates.sortByDescending { score(it) }
-        lifecycleScope.launch {
-            delay(1500)
-            candidates.firstOrNull { it !in tried }?.let { attempt(it, manual = false) }
-        }
+        status = "Video detected. Tap Download when ready."
     }
 
     private fun score(url: String): Int {
         var s = 0
         if (url.contains(".m3u8", true)) s += 3000
         if (url.contains("master", true)) s += 2000
-        Regex("""(\d{3,4})[pP]""").find(url)?.groupValues?.get(1)?.toIntOrNull()?.let { s += it }
+        Regex("""(?:^|[/_-])(\d{3,4})[pP](?:[/_.?&-]|$)""").find(url)?.groupValues?.get(1)?.toIntOrNull()?.let { s += it }
         return s
     }
 

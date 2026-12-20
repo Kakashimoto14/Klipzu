@@ -1,5 +1,6 @@
 package com.klipzu.app
 
+import com.klipzu.app.data.AppSettings
 import com.klipzu.app.data.Redact
 import com.klipzu.app.engine.ErrorKind
 import com.klipzu.app.engine.Errors
@@ -13,6 +14,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EngineTextTest {
+    @Test fun clipboardLinkPreviewIsEnabledByDefaultWithoutAutoDownload() {
+        val settings = AppSettings()
+        assertTrue(settings.clipboardSuggest)
+        assertTrue(settings.clipboardAutoAnalyze)
+        assertFalse(settings.clipboardAutoDownload)
+    }
+
     @Test fun classifiesCommonErrors() {
         assertEquals(ErrorKind.PRIVATE, Errors.classify("ERROR: [TikTok] 123: This video is private"))
         assertEquals(ErrorKind.AUTH, Errors.classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot"))
@@ -62,6 +70,13 @@ class EngineTextTest {
         assertFalse(out.contains("abcdefghijklmnop"))
         assertFalse(out.contains("SECRET"))
         assertTrue(out.contains("cdn.site.com"))
+    }
+
+    @Test fun recognisesFacebookShareRedirects() {
+        assertTrue(Platforms.isFacebookShareLink("https://www.facebook.com/share/r/1AHXfmQ5Cj/"))
+        assertTrue(Platforms.isFacebookShareLink("https://facebook.com/share/r/abc123"))
+        assertFalse(Platforms.isFacebookShareLink("https://www.facebook.com/reel/123456"))
+        assertFalse(Platforms.isFacebookShareLink("https://example.com/share/r/abc123"))
     }
 
     @Test fun recognisesDrmServicesAndCollections() {

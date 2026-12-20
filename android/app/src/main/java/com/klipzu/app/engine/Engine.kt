@@ -391,6 +391,12 @@ object Engine {
         try {
             runDownload(url, kind, maxHeight, formatId, formatHasAudio, isTikTok, options, mode, extras, outDir, processId, onProgress, null, playlistIndex)
         } catch (e: EngineException) {
+            val invalidMedia = Regex("invalid data found when processing input|error opening input files|invalid input", RegexOption.IGNORE_CASE).containsMatchIn(e.raw.orEmpty())
+            if (invalidMedia && kind == Media.Kind.VIDEO) {
+                Log.w(TAG, "media post-processing failed; retrying with a fresh generic compatible format: ${e.raw?.take(200)}")
+                outDir.listFiles()?.forEach { it.deleteRecursively() }
+                return@withContext runDownload(url, kind, maxHeight, null, false, isTikTok, options.copy(turbo = false, preferH264 = false), mode, extras, outDir, processId, onProgress, null, playlistIndex)
+            }
             if (options.turbo && !Errors.isNetwork(e.raw)) {
                 // Some servers refuse many connections at once: try once more the plain way.
                 Log.i(TAG, "turbo download failed, retrying without: ${e.raw?.take(200)}")

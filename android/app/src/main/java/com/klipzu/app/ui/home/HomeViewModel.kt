@@ -165,24 +165,32 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun onClipboard(text: String?) {
         val link = Format.findLink(text) ?: return
-        if (link == dismissedClip || link == _state.value.media?.url || link == _state.value.input) return
+        // Don't repeat a lookup already visible or in progress, but do retry a previous
+        // failed lookup and re-check the clipboard after the app process/state is recreated.
+        if (link == dismissedClip || link == _state.value.media?.url ||
+            (link == _state.value.input && (_state.value.loading || _state.value.error == null))) return
         viewModelScope.launch {
             val s = settings.current()
-            if (link == s.lastClipboardLink) return@launch
             settings.update { it.copy(lastClipboardLink = link) }
-            dismissedClip = link
             when {
-                s.clipboardAutoDownload -> analyze(link) { media ->
-                    if (!media.isOnlyCollection) {
-                        downloadWith(media, pickKind(media, s.defaultKind), s.defaultProfile)
-                        Notifications.autoDownload(getApplication(), media.title)
+                s.clipboardAutoDownload -> {
+                    dismissedClip = link
+                    analyze(link) { media ->
+                        if (!media.isOnlyCollection) {
+                            downloadWith(media, pickKind(media, s.defaultKind), s.defaultProfile)
+                            Notifications.autoDownload(getApplication(), media.title)
+                        }
                     }
                 }
-                s.clipboardAutoAnalyze -> analyze(link)
+                s.clipboardAutoAnalyze -> {
+                    dismissedClip = link
+                    analyze(link)
+                }
                 s.clipboardSuggest -> {
                     dismissedClip = null
-                    _state.update { it.copy(clipboardLink = link) }
-                    // Look it up already, so tapping the suggestion shows the result at once.
+                    _state.update { it.copy(clipboardLink = link, input = link) }
+                    // Preload full metadata (title, thumbnail, formats and available sizes)
+                    // so opening the suggestion or tapping Get Download is immediate.
                     Engine.prefetch(link, s.allowHdr, s.preferH264, s.secureDns)
                 }
             }
@@ -233,6 +241,21 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // Paid streaming with copy protection: say so at once instead of trying.
         if (Platforms.isDrmService(link)) {
             _state.update { it.copy(input = link, loading = false, media = null, pick = null, error = str(R.string.err_drm_service), errorKind = ErrorKind.DRM, errorDetail = null, canTryBrowser = false, signInSite = null) }
+            return
+        }
+
+        // Facebook share/r links are redirect tokens, not extractor URLs. Resolve them in
+        // WebView first so Facebook can redirect to the real Reel/post URL with the user's session.
+        if (Platforms.isFacebookShareLink(link)) {
+            job?.cancel()
+            _state.update {
+                it.copy(
+                    input = link, loading = false, media = null, pick = null,
+                    error = "Opening the Facebook share link in Browser Mode. Wait for the post to load, then tap Download.",
+                    errorKind = ErrorKind.INVALID_URL, errorDetail = null, canTryBrowser = true, signInSite = null,
+                )
+            }
+            _openBrowser.tryEmit(link)
             return
         }
         // Trying again after an error, or looking up the same link again: really ask the site.
