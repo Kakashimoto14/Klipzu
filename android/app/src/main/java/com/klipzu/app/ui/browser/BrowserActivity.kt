@@ -162,6 +162,7 @@ class BrowserActivity : ComponentActivity() {
                         Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    if (signInSite == null) AssistChip(onClick = { adBlockingEnabled = !adBlockingEnabled }, label = { Text(if (adBlockingEnabled) "Ad blocking on" else "Ad blocking off") })
                     signInSite?.let { site ->
                         androidx.compose.material3.Button(onClick = { finishSignIn(site) }) { Text("Done") }
                     }
