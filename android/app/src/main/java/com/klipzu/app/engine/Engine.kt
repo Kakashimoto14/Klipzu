@@ -211,14 +211,16 @@ object Engine {
             addOption("--no-playlist")
         }
         val browserCookies = extras?.cookiesFile?.takeIf { File(it).exists() }
-        val isFacebook = FacebookUrl.isFacebookHost(runCatching { java.net.URI(url).host }.getOrNull())
+        val hostLower = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull().orEmpty()
+        val isFacebook = FacebookUrl.isFacebookHost(hostLower)
+        val isYouTube = hostLower.endsWith("youtube.com") || hostLower.endsWith("youtu.be")
         // Sites you signed in to in Klipzu: use your account (better qualities, members-only posts).
         val account = if (browserCookies == null) com.klipzu.app.data.SiteCookies.forRun(appContext, url) else null
         account?.first?.let { tempCookies[this] = it }
         (browserCookies ?: account?.first?.absolutePath)?.let { addOption("--cookies", it) }
-        // Facebook's yt-dlp extractor expects desktop HTML (data-sjs); passing a mobile Android WebView
-        // UA causes Facebook to serve mobile HTML, triggering yt-dlp's curl_cffi impersonation fallback.
-        if (!isFacebook) {
+        // Facebook and YouTube yt-dlp extractors rely on strict client User-Agents (desktop Relay JSON /
+        // InnerTube clients); passing a mobile Android WebView UA breaks extraction or forces impersonation.
+        if (!isFacebook && !isYouTube) {
             (extras?.userAgent ?: account?.second)?.let { addOption("--user-agent", it) }
         }
         extras?.referer?.let { addOption("--referer", it) }

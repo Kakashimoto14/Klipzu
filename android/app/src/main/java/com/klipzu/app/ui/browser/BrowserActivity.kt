@@ -486,6 +486,16 @@ class BrowserActivity : ComponentActivity() {
         shieldsBlockPopupsVolatile = shieldsBlockPopups
         shieldsCosmeticVolatile = shieldsCosmeticFilter
         shieldsStripTrackersVolatile = shieldsStripTrackers
+        val acceptThirdParty = signInSite != null || !shieldsUpVolatile
+        webView?.let { wv ->
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, acceptThirdParty) }
+            } else {
+                runOnUiThread {
+                    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, acceptThirdParty) }
+                }
+            }
+        }
     }
 
     private fun recordBlockedDecision(decision: AdBlockEngine.Decision) {
@@ -552,8 +562,11 @@ class BrowserActivity : ComponentActivity() {
     private fun isVideoReadyOnPage(): Boolean {
         if (signInSite != null) return false
         if (rankedCandidates.any { it.kind != MediaCandidateEngine.Kind.AUDIO && it.confidence >= 50 }) return true
-        val norm = FacebookUrl.normalize(effectivePageUrl())
+        val liveUrl = effectivePageUrl()
+        if (BrowserMediaHelper.extractYouTubeVideoId(liveUrl) != null) return true
+        val norm = FacebookUrl.normalize(liveUrl)
         if (norm.isCanonicalMedia && domHasVideo) return true
+        if (domHasVideo && com.klipzu.app.ui.Platforms.isSupportedAutoAnalyzeUrl(liveUrl)) return true
         return domHasVideo && rankedCandidates.isNotEmpty()
     }
 
@@ -1261,9 +1274,15 @@ class BrowserActivity : ComponentActivity() {
             )
 
             // 2a. Try yt-dlp on the live canonical/SPA page URL first (gets all qualities, exact sizes, thumbnail, & title!)
-            val pageMedia = runCatching {
-                Engine.analyze(resolvedUrl, s.allowHdr, s.preferH264, s.secureDns, extras)
+            // Normalize mobile YouTube host to www.youtube.com so InnerTube/yt-dlp resolves full streams cleanly,
+            // and if mobile WebView cookies fail (consent/stale session), retry once with a clean public lookup.
+            val analyzeUrl = resolvedUrl.replaceFirst(Regex("(?i)^https?://m\\.youtube\\.com/"), "https://www.youtube.com/")
+            val pageMedia = (runCatching {
+                Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, extras)
             }.getOrNull()?.takeIf { it.hasVideo || it.hasAudio || it.photos.isNotEmpty() }
+                ?: runCatching {
+                    Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, null)
+                }.getOrNull()?.takeIf { it.hasVideo || it.hasAudio || it.photos.isNotEmpty() })
 
             if (pageMedia != null) {
                 downloadSheetMedia = pageMedia.copy(
