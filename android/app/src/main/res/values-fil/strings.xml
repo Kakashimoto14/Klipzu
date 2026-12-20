@@ -402,7 +402,7 @@
     <string name="set_clip_suggest">Imungkahi ang mga kinopyang link</string>
     <string name="set_clip_suggest_desc">Kapag binuksan mo ang Klipzu na may link sa clipboard, iaalok itong gamitin.</string>
     <string name="set_clip_analyze">Awtomatikong tingnan ang mga kinopyang link</string>
-    <string name="set_clip_analyze_desc">Habang bukas lang ang Klipzu. Isang beses lang titingnan ang bawat link.</string>
+    <string name="set_clip_analyze_desc">Habang bukas lang ang Klipzu. Ipapakita ang pamagat, thumbnail, mga format at tantiya ng laki ng download. Walang awtomatikong ida-download.</string>
     <string name="set_clip_download">Awtomatiko ring i-download</string>
     <string name="set_clip_download_desc">Sisimulan ang download gamit ang default na profile. Puwede mo itong i-cancel sa Downloads.</string>
     <string name="set_player">Player</string>
