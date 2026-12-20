@@ -240,7 +240,11 @@ class BrowserActivity : ComponentActivity() {
             }
 
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                val url = request?.url?.toString() ?: return null
+                val uri = request?.url ?: return null
+                val url = uri.toString()
+                if (adBlockingEnabled && isAdOrTracker(uri.host.orEmpty(), uri.path.orEmpty(), url)) {
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
                 if (signInSite == null && url.startsWith("http") && MEDIA.containsMatchIn(url) && !SKIP.containsMatchIn(url)) {
                     runOnUiThread { onMediaSeen(url) }
                 }
