@@ -644,7 +644,16 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
     KlipzuCard(modifier = Modifier.animateContentSize()) {
         // 1. Clean media header
         Row(Modifier.padding(Space.l), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-            Box(Modifier.width(96.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+            Box(
+                Modifier.width(96.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                val fallbackIcon = when (media.kind) {
+                    Media.Kind.AUDIO -> Icons.Rounded.AudioFile
+                    Media.Kind.PHOTOS -> Icons.Rounded.Image
+                    Media.Kind.VIDEO -> Icons.Rounded.Movie
+                }
+                Icon(fallbackIcon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(30.dp))
                 AsyncImage(model = media.thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 val badge = when {
                     media.kind != Media.Kind.PHOTOS -> Format.duration(media.durationSec)

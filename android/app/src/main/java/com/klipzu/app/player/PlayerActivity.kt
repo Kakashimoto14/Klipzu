@@ -19,9 +19,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -501,44 +500,63 @@ class PlayerActivity : ComponentActivity() {
                                 },
                             )
                         }
-                        .pointerInput(locked) {
-                            if (locked) return@pointerInput
-                            var left = true
-                            detectVerticalDragGestures(
-                                onDragStart = { o -> left = o.x < size.width / 2f },
-                                onDragEnd = { hud = null },
-                                onDragCancel = { hud = null },
-                            ) { _, dy ->
-                                val d = -dy / size.height
-                                if (left) adjustBrightness(d) else adjustVolume(d * 1.5f)
-                            }
-                        }
                         .pointerInput(locked, durationMs) {
                             if (locked) return@pointerInput
+                            var axis = 0 // 0 = undecided, 1 = vertical (brightness/volume), 2 = horizontal (seek)
+                            var left = true
+                            var accX = 0f
+                            var accY = 0f
                             var baseMs = 0L
                             var targetMs = 0L
-                            detectHorizontalDragGestures(
-                                onDragStart = {
+                            detectDragGestures(
+                                onDragStart = { startOffset ->
+                                    axis = 0
+                                    accX = 0f
+                                    accY = 0f
+                                    left = startOffset.x < size.width / 2f
                                     baseMs = player.currentPosition
                                     targetMs = baseMs
+                                    if (boost2x) {
+                                        boost2x = false
+                                        player.setPlaybackSpeed(speed)
+                                    }
                                 },
                                 onDragEnd = {
-                                    player.seekTo(targetMs)
-                                    positionMs = targetMs
+                                    if (axis == 2) {
+                                        player.seekTo(targetMs)
+                                        positionMs = targetMs
+                                    }
                                     hud = null
                                 },
                                 onDragCancel = { hud = null },
-                            ) { _, dx ->
-                                val dur = durationMs.coerceAtLeast(1L)
-                                val deltaMs = ((dx / size.width) * 90_000f).toLong()
-                                targetMs = (targetMs + deltaMs).coerceIn(0L, dur)
-                                val diffSec = (targetMs - baseMs) / 1000L
-                                val sign = if (diffSec >= 0) "+" else ""
-                                showHud(
-                                    Icons.Rounded.FastForward,
-                                    "${Format.durationMs(targetMs)} ($sign${diffSec}s)",
-                                    targetMs.toFloat() / dur,
-                                )
+                            ) { change, dragAmount ->
+                                change.consume()
+                                if (axis == 0) {
+                                    accX += dragAmount.x
+                                    accY += dragAmount.y
+                                    val threshold = 18f
+                                    if (kotlin.math.abs(accY) > threshold || kotlin.math.abs(accX) > threshold) {
+                                        axis = if (kotlin.math.abs(accY) >= kotlin.math.abs(accX)) 1 else 2
+                                    }
+                                }
+                                when (axis) {
+                                    1 -> {
+                                        val d = -dragAmount.y / size.height
+                                        if (left) adjustBrightness(d) else adjustVolume(d * 1.5f)
+                                    }
+                                    2 -> {
+                                        val dur = durationMs.coerceAtLeast(1L)
+                                        val deltaMs = ((dragAmount.x / size.width) * 90_000f).toLong()
+                                        targetMs = (targetMs + deltaMs).coerceIn(0L, dur)
+                                        val diffSec = (targetMs - baseMs) / 1000L
+                                        val sign = if (diffSec >= 0) "+" else ""
+                                        showHud(
+                                            Icons.Rounded.FastForward,
+                                            "${Format.durationMs(targetMs)} ($sign${diffSec}s)",
+                                            targetMs.toFloat() / dur,
+                                        )
+                                    }
+                                }
                             }
                         },
                 )

@@ -268,4 +268,28 @@ class BrowserAdBlockAndCandidateTest {
         assertEquals("720p", com.klipzu.app.ui.browser.BrowserMediaHelper.resolutionLabel(720))
         assertEquals("1080p", com.klipzu.app.ui.browser.BrowserMediaHelper.resolutionLabel(1080))
     }
+
+    @Test
+    fun youtubeVideoplaybackAudioAndBufferDeduplication() {
+        val blocker = bundledEngine()
+        val engine = MediaCandidateEngine(blocker)
+        val ytPage = "https://m.youtube.com/shorts/dQw4w9WgXcQ"
+        val now = 1_750_000_000_000L
+
+        val audio1 = engine.observe(
+            "https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1900000000&id=1&itag=140&mime=audio%2Fmp4&rn=1&rbuf=0&ump=1&srfvp=1",
+            ytPage,
+            nowMs = now,
+        )
+        assertNotNull(audio1)
+        assertEquals(MediaCandidateEngine.Kind.AUDIO, audio1!!.kind)
+
+        // Same stream with rotating YouTube buffer params (rn, rbuf, cpn, pot) MUST deduplicate
+        engine.observe(
+            "https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1900000000&id=1&itag=140&mime=audio%2Fmp4&rn=9&rbuf=12400&cpn=xyz&pot=abc",
+            ytPage,
+            nowMs = now + 500L,
+        )
+        assertEquals(1, engine.ranked(nowMs = now + 500L).size)
+    }
 }
