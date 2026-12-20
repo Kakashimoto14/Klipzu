@@ -257,14 +257,11 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private fun onMediaSeen(url: String) {
-        if (url in candidates) return
-        // Master playlists first, then higher qualities.
+        if (url in candidates || candidates.size >= 30) return
+        // Passive detection only; the user explicitly starts extraction with Download.
         candidates.add(url)
         candidates.sortByDescending { score(it) }
-        lifecycleScope.launch {
-            delay(1500)
-            candidates.firstOrNull { it !in tried }?.let { attempt(it, manual = false) }
-        }
+        status = "Video detected. Tap Download when ready."
     }
 
     private fun score(url: String): Int {
