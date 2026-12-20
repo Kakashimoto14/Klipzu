@@ -78,6 +78,8 @@ data class AppSettings(
     // Player
     val resumePlayback: Boolean = true,
     val playbackSpeed: Float = 1f,
+    // Browser & Ad blocking
+    val browserAdBlock: Boolean = true,
     val lastClipboardLink: String = "",
 )
 
@@ -121,6 +123,7 @@ class Settings(private val context: Context) {
         val maxCollection = intPreferencesKey("max_collection")
         val resume = booleanPreferencesKey("resume_playback")
         val speed = floatPreferencesKey("playback_speed")
+        val browserAdBlock = booleanPreferencesKey("browser_ad_block")
         val lastClip = stringPreferencesKey("last_clipboard_link")
     }
 
@@ -169,6 +172,7 @@ class Settings(private val context: Context) {
         maxCollection = (this[K.maxCollection] ?: 200).coerceIn(10, 2000),
         resumePlayback = this[K.resume] ?: true,
         playbackSpeed = this[K.speed] ?: 1f,
+        browserAdBlock = this[K.browserAdBlock] ?: true,
         lastClipboardLink = this[K.lastClip] ?: "",
     )
 
@@ -216,6 +220,7 @@ class Settings(private val context: Context) {
             p[K.maxCollection] = s.maxCollection
             p[K.resume] = s.resumePlayback
             p[K.speed] = s.playbackSpeed
+            p[K.browserAdBlock] = s.browserAdBlock
             p[K.lastClip] = s.lastClipboardLink
         }
     }

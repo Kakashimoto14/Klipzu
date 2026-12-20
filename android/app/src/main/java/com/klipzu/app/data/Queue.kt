@@ -20,17 +20,18 @@ object Queue {
 
     fun canMove(from: Status, to: Status): Boolean = from == to || to in moves[from].orEmpty()
 
-    /** Network errors are retried on their own this many times, waiting longer each time. */
-    const val MAX_AUTO_RETRIES = 2
+    /** Transient errors are retried on their own this many times, waiting longer each time. */
+    const val MAX_AUTO_RETRIES = 3
 
     fun retryDelayMs(attempt: Int): Long = when (attempt) {
-        0 -> 5_000L
-        1 -> 20_000L
+        0 -> 4_000L
+        1 -> 12_000L
+        2 -> 30_000L
         else -> 60_000L
     }
 
     fun shouldAutoRetry(kind: ErrorKind, attempts: Int): Boolean =
-        attempts < MAX_AUTO_RETRIES && kind in setOf(ErrorKind.NETWORK, ErrorKind.RATE_LIMIT, ErrorKind.SERVER)
+        attempts < MAX_AUTO_RETRIES && kind in setOf(ErrorKind.NETWORK, ErrorKind.RATE_LIMIT, ErrorKind.SERVER, ErrorKind.EXPIRED_URL)
 
     /**
      * After the app was closed or killed: anything that was running goes back in the queue (its

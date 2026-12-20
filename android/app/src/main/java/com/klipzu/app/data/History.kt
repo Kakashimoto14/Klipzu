@@ -70,6 +70,7 @@ data class DownloadItem(
     /** Per-download overrides from the profile (null = use Settings). */
     val subsOverride: Boolean? = null,
     val h264Override: Boolean? = null,
+    val audioFormatOverride: String? = null,
     val audioQualityOverride: String? = null,
     val creator: String? = null,
     val mediaId: String? = null,
@@ -89,15 +90,19 @@ data class DownloadItem(
     val errorKind: String? = null,
     /** The engine's own words for the error, redacted, for Details. */
     val errorDetail: String? = null,
+    /** Locale-independent processing stage code: "", "DOWNLOADING", "MERGING", "CONVERTING", "VERIFYING", "SAVING". */
+    val stageCode: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
 ) {
     /** Still to do: the service keeps running for these. */
     val isActive get() = status == Status.QUEUED || status == Status.PREPARING || status == Status.RUNNING
     val isPending get() = isActive || status == Status.PAUSED
+    /** True when download transfer finished and Klipzu is merging, converting, verifying, or saving. */
+    val isProcessing get() = status == Status.RUNNING && stageCode in setOf("MERGING", "CONVERTING", "VERIFYING", "SAVING", "POST_PROCESSING")
     val firstUri: Uri? get() = files.firstOrNull()?.uri?.let(Uri::parse)
 
     /** Same link, same choice: queuing it again would make a duplicate. */
-    val dedupeKey get() = Queue.dedupeKey(url, kind, formatId, saveAs, playlistIndex, photoUrls.size)
+    val dedupeKey get() = Queue.dedupeKey(url, kind, formatId ?: audioFormatOverride, saveAs, playlistIndex, photoUrls.size)
 }
 
 /**

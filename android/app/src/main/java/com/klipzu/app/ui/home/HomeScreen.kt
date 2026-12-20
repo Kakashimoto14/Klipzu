@@ -301,10 +301,14 @@ private fun helpFor(kind: ErrorKind?): String? = when (kind) {
     ErrorKind.RATE_LIMIT -> stringResource(R.string.help_rate_limit)
     ErrorKind.NETWORK, ErrorKind.OFFLINE -> stringResource(R.string.help_network)
     ErrorKind.EXTRACTOR -> stringResource(R.string.help_extractor)
-    ErrorKind.NO_FORMAT -> stringResource(R.string.help_no_format)
+    ErrorKind.NO_FORMAT, ErrorKind.NO_MEDIA -> stringResource(R.string.help_no_format)
     ErrorKind.UNSUPPORTED -> stringResource(R.string.help_unsupported)
     ErrorKind.DRM -> stringResource(R.string.help_drm)
     ErrorKind.GEO -> stringResource(R.string.help_geo)
+    ErrorKind.EXPIRED_URL -> "This video link expired. Tap Retry to fetch a fresh link, or open it in Browser Mode."
+    ErrorKind.INVALID_MEDIA, ErrorKind.VERIFICATION_FAILED -> "The download didn't produce a valid playable file. Tap Retry or try another quality or Browser Mode."
+    ErrorKind.UNSUPPORTED_CODEC -> "Try selecting H.264 or the Compatible video profile."
+    ErrorKind.STORAGE_PERMISSION -> "Choose a writable folder in Settings > Files and folders, or reset to the default folder."
     else -> null
 }
 
@@ -390,6 +394,45 @@ private fun ProfileChooser(selected: Profile, onPick: (Profile) -> Unit, allowSu
     }
 }
 
+@Composable
+private fun FormatOptionRow(
+    title: String,
+    subtitle: String,
+    sizeText: String?,
+    selected: Boolean,
+    recommended: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (selected) androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            androidx.compose.material3.RadioButton(selected = selected, onClick = null)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    if (recommended) {
+                        Pill("Recommended", color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+                    }
+                }
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            sizeText?.let {
+                Text(it, style = MaterialTheme.typography.labelMedium, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadStarted: () -> Unit) {
@@ -436,36 +479,34 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
 
             when (s.mode) {
                 Media.Kind.VIDEO -> {
-                    ProfileChooser(s.profile, vm::setProfile, allowSubs = media.subtitleLangs.isNotEmpty() || media.autoCaptionLangs.isNotEmpty(), allowCustom = media.qualities.size > 1)
-                    if (s.profile == Profile.CUSTOM && media.qualities.size > 1) {
-                        Text(stringResource(R.string.quality), style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                    if (media.qualities.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                            Text(stringResource(R.string.quality), style = MaterialTheme.typography.labelLarge)
                             media.qualities.forEachIndexed { i, q ->
-                                FilterChip(
-                                    selected = s.quality == q, onClick = { vm.setQuality(q) },
-                                    label = {
-                                        Text(buildString {
-                                            append(q.label)
-                                            if (i == 0) append(" · ").append(stringResource(R.string.quality_best))
-                                            // Sizes from the site are often estimates: "~" says so.
-                                            Format.size(q.sizeBytes)?.let { append(" · ~$it") }
-                                        })
-                                    },
+                                val subtitle = listOfNotNull(
+                                    q.container,
+                                    q.videoCodec,
+                                    if (q.needsMerge) "Merges audio" else "Audio included",
+                                ).joinToString(" · ")
+                                val sizeStr = Format.size(q.sizeBytes)?.let { if (q.sizeIsEstimate) "~$it est." else it }
+                                FormatOptionRow(
+                                    title = q.label,
+                                    subtitle = subtitle,
+                                    sizeText = sizeStr,
+                                    selected = s.quality == q,
+                                    recommended = i == 0,
+                                    onClick = { vm.setQuality(q) },
                                 )
                             }
                         }
-                    } else if (s.profile == Profile.BEST || s.profile == Profile.SUBTITLES) {
-                        val best = media.qualities.firstOrNull()
-                        Text(
-                            if (best != null) stringResource(R.string.best_is, best.label) + (Format.size(best.sizeBytes)?.let { " · ~$it" } ?: "")
-                            else stringResource(R.string.best_no_watermark),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    } else {
+                        Text(stringResource(R.string.best_no_watermark), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    // The main action comes before the details, so it's on screen without scrolling.
+                    // The main action comes prominently before extra profile/format details.
                     DownloadButton(stringResource(if (s.profile == Profile.AUDIO_ONLY) R.string.download_audio else R.string.download_video)) {
                         vm.download(Media.Kind.VIDEO); onDownloadStarted()
                     }
+                    ProfileChooser(s.profile, vm::setProfile, allowSubs = media.subtitleLangs.isNotEmpty() || media.autoCaptionLangs.isNotEmpty(), allowCustom = media.qualities.size > 1)
                     MediaFacts(media)
                     media.skippedNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     FormatsList(media.formats)
@@ -476,8 +517,25 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                     }
                 }
                 Media.Kind.AUDIO -> {
-                    Text(stringResource(R.string.audio_explainer), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Format.size(media.audioSizeBytes)?.let { Text(stringResource(R.string.about_size, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (media.audioOptions.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                            Text("Audio format", style = MaterialTheme.typography.labelLarge)
+                            media.audioOptions.forEach { opt ->
+                                val sizeStr = Format.size(opt.sizeBytes)?.let { if (opt.sizeIsEstimate) "~$it est." else it }
+                                FormatOptionRow(
+                                    title = opt.label,
+                                    subtitle = listOf(opt.container, opt.bitrateLabel).distinct().joinToString(" · "),
+                                    sizeText = sizeStr,
+                                    selected = (s.audioOption ?: media.audioOptions.firstOrNull()) == opt,
+                                    recommended = opt.isRecommended,
+                                    onClick = { vm.setAudioOption(opt) },
+                                )
+                            }
+                        }
+                    } else {
+                        Text(stringResource(R.string.audio_explainer), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Format.size(media.audioSizeBytes)?.let { Text(stringResource(R.string.about_size, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
                     if (media.audioLanguages.isNotEmpty()) Text(stringResource(R.string.audio_tracks, media.audioLanguages.joinToString()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     DownloadButton(stringResource(R.string.download_audio)) { vm.download(Media.Kind.AUDIO); onDownloadStarted() }
                 }

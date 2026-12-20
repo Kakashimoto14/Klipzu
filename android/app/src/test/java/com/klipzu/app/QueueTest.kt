@@ -56,11 +56,15 @@ class QueueTest {
     @Test fun retriesOnlyNetworkLikeErrors() {
         assertTrue(Queue.shouldAutoRetry(ErrorKind.NETWORK, 0))
         assertTrue(Queue.shouldAutoRetry(ErrorKind.RATE_LIMIT, 1))
+        assertTrue(Queue.shouldAutoRetry(ErrorKind.EXPIRED_URL, 0))
         assertFalse(Queue.shouldAutoRetry(ErrorKind.NETWORK, Queue.MAX_AUTO_RETRIES))
         assertFalse(Queue.shouldAutoRetry(ErrorKind.PRIVATE, 0))
         assertFalse(Queue.shouldAutoRetry(ErrorKind.DRM, 0))
+        assertFalse(Queue.shouldAutoRetry(ErrorKind.INVALID_MEDIA, 0))
+        assertFalse(Queue.shouldAutoRetry(ErrorKind.VERIFICATION_FAILED, 0))
         assertTrue(Queue.retryDelayMs(0) < Queue.retryDelayMs(1))
-        assertTrue(Queue.retryDelayMs(1) < Queue.retryDelayMs(5))
+        assertTrue(Queue.retryDelayMs(1) < Queue.retryDelayMs(2))
+        assertTrue(Queue.retryDelayMs(2) < Queue.retryDelayMs(5))
     }
 
     @Test fun outputsMustExistAndBeNonEmpty() {

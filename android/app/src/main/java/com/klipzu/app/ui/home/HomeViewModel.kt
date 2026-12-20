@@ -48,6 +48,7 @@ data class HomeState(
     val errorKind: ErrorKind? = null,
     val mode: Media.Kind = Media.Kind.VIDEO,
     val quality: Quality? = null,
+    val audioOption: com.klipzu.app.engine.AudioOption? = null,
     val profile: Profile = Profile.BEST,
     val clipboardLink: String? = null,
     /** Shown under the loading card, e.g. while the engine updates itself for a site. */
@@ -94,10 +95,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             BrowserBridge.found.collect { media ->
                 BrowserBridge.consumed()
                 job?.cancel()
+                val s = settings.current()
                 _state.update {
                     it.copy(
+                        input = media.url,
                         loading = false, loadingNote = null, error = null, errorKind = null, errorDetail = null, canTryBrowser = false,
-                        media = media, mode = media.kind, quality = media.qualities.firstOrNull(),
+                        media = media, mode = media.kind,
+                        quality = media.qualities.firstOrNull(),
+                        audioOption = defaultAudioOption(media, s),
                     )
                 }
             }
@@ -105,12 +110,19 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { _state.update { it.copy(profile = settings.current().defaultProfile) } }
     }
 
+    private fun defaultAudioOption(media: Media, s: com.klipzu.app.data.AppSettings): com.klipzu.app.engine.AudioOption? =
+        media.audioOptions.firstOrNull { it.format == s.audioFormat && (s.audioFormat == "original" || it.qualityArg == s.audioQuality) }
+            ?: media.audioOptions.firstOrNull { it.format == s.audioFormat }
+            ?: media.audioOptions.firstOrNull { it.isRecommended }
+            ?: media.audioOptions.firstOrNull()
+
     fun openInBrowser() {
         val link = _state.value.media?.url ?: Format.findLink(_state.value.input) ?: return
         _openBrowser.tryEmit(link)
     }
 
     private var dismissedClip: String? = null
+    private var lastSucceededClip: String? = null
 
     fun setInput(text: String) = _state.update {
         val links = Format.findLinks(text)
@@ -118,7 +130,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setSaveAs(v: String) = _state.update { it.copy(saveAs = v) }
-    fun setProfile(p: Profile) = _state.update { it.copy(profile = p) }
+    fun setProfile(p: Profile) = _state.update { st ->
+        val cap = com.klipzu.app.data.Profiles.resolve(p, com.klipzu.app.data.AppSettings()).maxHeight
+        val q = if (cap != null && cap > 0) st.media?.qualities?.firstOrNull { it.short <= cap } ?: st.quality else st.quality
+        st.copy(profile = p, quality = q)
+    }
 
     /**
      * Several links pasted at once: look each one up and queue it with the default profile
@@ -132,13 +148,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val s = settings.current()
             var queued = 0
             var failed = 0
-            links.forEach { link ->
+            links.forEach { rawLink ->
+                val link = Platforms.normalizeUrl(rawLink)
                 try {
                     val media = Engine.analyze(link, s.allowHdr, s.preferH264, s.secureDns)
                     val kind = pickKind(media, s.defaultKind)
                     val q = (if (s.maxHeight > 0) media.qualities.firstOrNull { it.short <= s.maxHeight } else null) ?: media.qualities.firstOrNull()
                     if (media.isOnlyCollection) failed++ else {
-                        Downloads.enqueue(getApplication(), media, kind, q, profile = s.defaultProfile)
+                        Downloads.enqueue(getApplication(), media, kind, q, profile = s.defaultProfile, audioOption = defaultAudioOption(media, s))
                         queued++
                     }
                 } catch (t: Throwable) {
@@ -160,22 +177,26 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Klipzu came to the front with a link on the clipboard (only read while Klipzu is open).
-     * Depending on Settings it's offered, looked up, or downloaded, once per copied link.
+     * Klipzu came to the front with a link on the clipboard (only read while Klipzu is open and focused).
+     * Automatically analyzes supported media URLs (without auto-downloading unless separately enabled).
+     * Never permanently ignores a URL after a failed attempt so retry works naturally.
      */
     fun onClipboard(text: String?) {
-        val link = Format.findLink(text) ?: return
-        // Don't repeat a lookup already visible or in progress, but do retry a previous
-        // failed lookup and re-check the clipboard after the app process/state is recreated.
-        if (link == dismissedClip || link == _state.value.media?.url ||
-            (link == _state.value.input && (_state.value.loading || _state.value.error == null))) return
+        val rawLink = Format.findLink(text) ?: return
+        val link = Platforms.normalizeUrl(rawLink)
+        if (!Platforms.isSupportedAutoAnalyzeUrl(link)) return
+        // Skip only if user explicitly dismissed this link, it is already loaded, or it's currently loading.
+        if (link == dismissedClip || link == lastSucceededClip || link == _state.value.media?.url ||
+            (link == _state.value.input && _state.value.loading)
+        ) return
         viewModelScope.launch {
             val s = settings.current()
+            if (!s.clipboardSuggest && !s.clipboardAutoAnalyze && !s.clipboardAutoDownload) return@launch
             settings.update { it.copy(lastClipboardLink = link) }
             when {
                 s.clipboardAutoDownload -> {
-                    dismissedClip = link
                     analyze(link) { media ->
+                        lastSucceededClip = link
                         if (!media.isOnlyCollection) {
                             downloadWith(media, pickKind(media, s.defaultKind), s.defaultProfile)
                             Notifications.autoDownload(getApplication(), media.title)
@@ -183,15 +204,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 s.clipboardAutoAnalyze -> {
-                    dismissedClip = link
-                    analyze(link)
+                    analyze(link) {
+                        lastSucceededClip = link
+                    }
                 }
                 s.clipboardSuggest -> {
                     dismissedClip = null
                     _state.update { it.copy(clipboardLink = link, input = link) }
-                    // Preload full metadata (title, thumbnail, formats and available sizes)
-                    // so opening the suggestion or tapping Get Download is immediate.
-                    Engine.prefetch(link, s.allowHdr, s.preferH264, s.secureDns)
+                    if (!Platforms.isFacebookShareLink(link)) {
+                        Engine.prefetch(link, s.allowHdr, s.preferH264, s.secureDns)
+                    }
                 }
             }
         }
@@ -204,12 +226,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clear() {
         job?.cancel()
+        lastSucceededClip = null
         _state.update { HomeState(clipboardLink = it.clipboardLink, profile = it.profile) }
     }
 
     /** A link shared from another app. May download right away, depending on settings. */
     fun onShared(text: String) {
-        val link = Format.findLink(text) ?: text
+        val link = Format.findLink(text)?.let(Platforms::normalizeUrl) ?: text
         dismissedClip = link
         _state.update { it.copy(clipboardLink = null) }
         viewModelScope.launch {
@@ -234,28 +257,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun analyze(raw: String = _state.value.input, keepTrail: Boolean = false, then: ((Media) -> Unit)? = null) {
-        val link = Format.findLink(raw)
+        val extracted = Format.findLink(raw)
         if (raw.isBlank()) { _state.update { it.copy(error = str(R.string.err_paste_first), errorKind = ErrorKind.INVALID_URL) }; return }
-        if (link == null) { _state.update { it.copy(error = str(R.string.err_not_a_link), errorKind = ErrorKind.INVALID_URL) }; return }
+        if (extracted == null) { _state.update { it.copy(error = str(R.string.err_not_a_link), errorKind = ErrorKind.INVALID_URL) }; return }
+        val link = Platforms.normalizeUrl(extracted)
         if (link == dismissedClip || link == _state.value.clipboardLink) dismissClipboard()
         // Paid streaming with copy protection: say so at once instead of trying.
         if (Platforms.isDrmService(link)) {
             _state.update { it.copy(input = link, loading = false, media = null, pick = null, error = str(R.string.err_drm_service), errorKind = ErrorKind.DRM, errorDetail = null, canTryBrowser = false, signInSite = null) }
-            return
-        }
-
-        // Facebook share/r links are redirect tokens, not extractor URLs. Resolve them in
-        // WebView first so Facebook can redirect to the real Reel/post URL with the user's session.
-        if (Platforms.isFacebookShareLink(link)) {
-            job?.cancel()
-            _state.update {
-                it.copy(
-                    input = link, loading = false, media = null, pick = null,
-                    error = "Opening the Facebook share link in Browser Mode. Wait for the post to load, then tap Download.",
-                    errorKind = ErrorKind.INVALID_URL, errorDetail = null, canTryBrowser = true, signInSite = null,
-                )
-            }
-            _openBrowser.tryEmit(link)
             return
         }
         // Trying again after an error, or looking up the same link again: really ask the site.
@@ -270,9 +279,41 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 val s = settings.current()
+                var targetUrl = link
+
+                // Facebook /share/r/, /share/v/, /share/p/, and fb.watch/ links are redirect tokens.
+                // Resolve them on-device first (using local Facebook cookies if signed in) so public
+                // links analyze seamlessly without kicking the user out; fall back to Browser Mode
+                // only when Facebook requires browser JS or sign-in to resolve the canonical Reel/post.
+                if (Platforms.isFacebookShareLink(targetUrl)) {
+                    _state.update { it.copy(loadingNote = "Resolving Facebook share link…") }
+                    val fbAuth = SiteCookies.cookieHeaderFor(targetUrl)
+                    val resolution = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.klipzu.app.engine.FacebookUrl.resolveShareRedirect(targetUrl, fbAuth?.first, fbAuth?.second)
+                    }
+                    when (resolution) {
+                        is com.klipzu.app.engine.FacebookUrl.RedirectResolution.Resolved -> {
+                            targetUrl = resolution.canonicalUrl
+                            _state.update { it.copy(input = targetUrl, loadingNote = null) }
+                        }
+                        is com.klipzu.app.engine.FacebookUrl.RedirectResolution.NeedsBrowser -> {
+                            _state.update {
+                                it.copy(
+                                    input = targetUrl, loading = false, loadingNote = null, media = null, pick = null,
+                                    error = "This Facebook share link needs Browser Mode to finish redirecting. Wait for the video to load, then tap Download.",
+                                    errorKind = ErrorKind.AUTH, errorDetail = resolution.reason, canTryBrowser = true,
+                                    signInSite = if (!SiteCookies.isSignedIn(targetUrl)) "facebook.com" else null,
+                                )
+                            }
+                            _openBrowser.tryEmit(targetUrl)
+                            return@launch
+                        }
+                    }
+                }
+
                 Engine.collectionLimit = s.maxCollection
                 val media = try {
-                    Engine.analyze(link, s.allowHdr, s.preferH264, s.secureDns)
+                    Engine.analyze(targetUrl, s.allowHdr, s.preferH264, s.secureDns)
                 } catch (e: EngineException) {
                     // The site may have changed: get the newest engine (at most hourly) and try once more.
                     if (!Errors.looksOutdated(e.raw) || System.currentTimeMillis() - s.lastEngineUpdate < 60 * 60 * 1000L) throw e
@@ -281,14 +322,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     settings.update { it.copy(lastEngineUpdate = System.currentTimeMillis()) }
                     if (!updated) throw e
                     _state.update { it.copy(loadingNote = str(R.string.loading_trying_again)) }
-                    Engine.analyze(link, s.allowHdr, s.preferH264, s.secureDns)
+                    Engine.analyze(targetUrl, s.allowHdr, s.preferH264, s.secureDns)
                 }
                 val pref = if (s.maxHeight > 0) media.qualities.firstOrNull { it.short <= s.maxHeight } else null
                 _state.update {
                     it.copy(
+                        input = targetUrl,
                         loading = false, media = media, loadingNote = null, saveAs = Downloads.SaveAs.AS_IS,
                         mode = pickKind(media, s.defaultKind),
                         quality = pref ?: media.qualities.firstOrNull(),
+                        audioOption = defaultAudioOption(media, s),
                         pick = media.collection?.let { c -> CollectionPick(c, selected = Collections.selectable(c).map { e -> e.index }.toSet()) },
                     )
                 }
@@ -318,6 +361,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setMode(mode: Media.Kind) = _state.update { it.copy(mode = mode) }
     fun setQuality(q: Quality) = _state.update { it.copy(quality = q, profile = Profile.CUSTOM) }
+    fun setAudioOption(opt: com.klipzu.app.engine.AudioOption) = _state.update { it.copy(audioOption = opt) }
 
     fun download(kind: Media.Kind = _state.value.mode, photoIndex: Int? = null, saveAs: String? = null) {
         val media = _state.value.media ?: return
@@ -327,7 +371,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun downloadWith(media: Media, kind: Media.Kind, profile: Profile, photoIndex: Int? = null, how: String = Downloads.SaveAs.AS_IS) {
         val quality = if (kind == Media.Kind.VIDEO) (_state.value.quality?.takeIf { _state.value.media == media } ?: media.qualities.firstOrNull()) else null
-        val result = Downloads.enqueue(getApplication(), media, kind, quality, photoIndex, how, profile)
+        val audioOpt = if (kind == Media.Kind.AUDIO) (_state.value.audioOption?.takeIf { _state.value.media == media } ?: media.audioOptions.firstOrNull()) else null
+        val result = Downloads.enqueue(getApplication(), media, kind, quality, photoIndex, how, profile, audioOpt)
         if (result.duplicate) { say(R.string.already_in_queue, toDownloads = true); return }
         when {
             how == Downloads.SaveAs.LIVE -> say(R.string.toast_making_live, toDownloads = true)

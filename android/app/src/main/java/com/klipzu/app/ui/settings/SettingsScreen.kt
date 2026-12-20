@@ -102,9 +102,10 @@ fun SettingsScreen(settings: Settings) {
         "all" to "All",
         "queue" to stringResource(R.string.set_queue),
         "quality" to stringResource(R.string.set_quality),
+        "browser" to "Browser & Ad blocking",
+        "sharing" to stringResource(R.string.set_sharing),
         "files" to stringResource(R.string.set_files),
         "network" to stringResource(R.string.set_network),
-        "sharing" to stringResource(R.string.set_sharing),
         "player" to stringResource(R.string.set_player),
         "tools" to stringResource(R.string.set_tools),
         "look" to stringResource(R.string.set_look),
@@ -119,7 +120,7 @@ fun SettingsScreen(settings: Settings) {
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
         Text(
-            "Choose a category to manage downloads, playback, storage and privacy.",
+            "Choose a category to manage downloads, browser ad blocking, storage, playback and privacy.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = Space.screen, end = Space.screen, bottom = Space.m),
@@ -187,6 +188,24 @@ fun SettingsScreen(settings: Settings) {
         Toggle(stringResource(R.string.set_sponsor), stringResource(R.string.set_sponsor_desc), s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } }
         Toggle(stringResource(R.string.set_turbo), stringResource(R.string.set_turbo_desc), s.turbo) { v -> set { it.copy(turbo = v) } }
 
+        }
+
+        if (show("browser")) {
+        // Browser & Ad blocking
+        Section("Browser & Ad blocking")
+        Toggle(
+            "Block ads and trackers in Browser Mode",
+            "Blocks ad networks, popunders, and tracking scripts while keeping Facebook playback, sign-in, and video CDNs working.",
+            s.browserAdBlock,
+        ) { v -> set { it.copy(browserAdBlock = v) } }
+        val rulesCount = remember { com.klipzu.app.ui.browser.AdBlockEngine.get(context).ruleCount }
+        Info(
+            "Filter rules",
+            "$rulesCount active rules (bundled + cached last-known-good). Tap to reset to bundled defaults.",
+        ) {
+            val fresh = com.klipzu.app.ui.browser.AdBlockEngine.resetToBundled(context)
+            Toast.makeText(context, "Reset to ${fresh.ruleCount} built-in filter rules.", Toast.LENGTH_SHORT).show()
+        }
         }
 
         if (show("files")) {

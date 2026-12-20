@@ -110,12 +110,16 @@ fun DownloadsScreen() {
     val selecting = selected.isNotEmpty()
 
     val pending = all.filter { it.isPending }
+    val processing = pending.filter { it.isProcessing }
+    val inProgress = pending.filter { !it.isProcessing }
     val finished = all.filter { !it.isPending }
     val kinds = listOf(null to R.string.filter_all, "VIDEO" to R.string.filter_videos, "AUDIO" to R.string.filter_audio, "PHOTOS" to R.string.filter_photos, "FAILED" to R.string.filter_failed)
         .filter { (k, _) -> k == null || (if (k == "FAILED") finished.any { it.status == Status.FAILED } else finished.any { it.kind == k }) }
     val shown = finished.filter { item ->
         when (filter) { null -> true; "FAILED" -> item.status == Status.FAILED; else -> item.kind == filter }
     }.filter { q -> query.isBlank() || q.title.contains(query.trim(), true) || q.site.contains(query.trim(), true) || q.creator?.contains(query.trim(), true) == true }
+    val shownFailed = if (filter == null) shown.filter { it.status == Status.FAILED } else emptyList()
+    val shownCompleted = if (filter == null) shown.filter { it.status != Status.FAILED } else shown
 
     Column(Modifier.fillMaxSize()) {
         if (selecting) {
@@ -143,17 +147,26 @@ fun DownloadsScreen() {
         }
 
         LazyColumn(contentPadding = PaddingValues(horizontal = Space.screen, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            if (pending.isNotEmpty()) {
-                item("qh") { SectionHeader(stringResource(R.string.in_progress, pending.size), Modifier.padding(start = 0.dp)) }
-                items(pending, key = { it.id }) { item ->
+            if (inProgress.isNotEmpty()) {
+                item("qh") { SectionHeader(stringResource(R.string.in_progress, inProgress.size), Modifier.padding(start = 0.dp)) }
+                items(inProgress, key = { it.id }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
-                        onDetails = { details = item })
+                        onDetails = { details = item },
+                        onDelete = { confirmDelete = setOf(item.id) })
+                }
+            }
+            if (processing.isNotEmpty()) {
+                item("ph") { SectionHeader("Processing (${processing.size})", Modifier.padding(start = 0.dp)) }
+                items(processing, key = { it.id }) { item ->
+                    DownloadRow(item, context, item.id in selected, selecting,
+                        onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
+                        onDetails = { details = item },
+                        onDelete = { confirmDelete = setOf(item.id) })
                 }
             }
             item("fh") {
                 Column {
-                    if (pending.isNotEmpty() && finished.isNotEmpty()) SectionHeader(stringResource(R.string.finished), Modifier.padding(start = 0.dp))
                     if (kinds.size > 2) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                             kinds.forEach { (k, label) ->
@@ -177,10 +190,25 @@ fun DownloadsScreen() {
                     }
                 }
             }
-            items(shown, key = { it.id }) { item ->
-                DownloadRow(item, context, item.id in selected, selecting,
-                    onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
-                    onDetails = { details = item })
+            if (shownFailed.isNotEmpty()) {
+                item("failh") { SectionHeader("${stringResource(R.string.filter_failed)} (${shownFailed.size})", Modifier.padding(start = 0.dp)) }
+                items(shownFailed, key = { it.id }) { item ->
+                    DownloadRow(item, context, item.id in selected, selecting,
+                        onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
+                        onDetails = { details = item },
+                        onDelete = { confirmDelete = setOf(item.id) })
+                }
+            }
+            if (shownCompleted.isNotEmpty()) {
+                if (pending.isNotEmpty() || shownFailed.isNotEmpty()) {
+                    item("doneh") { SectionHeader("${stringResource(R.string.finished)} (${shownCompleted.size})", Modifier.padding(start = 0.dp)) }
+                }
+                items(shownCompleted, key = { it.id }) { item ->
+                    DownloadRow(item, context, item.id in selected, selecting,
+                        onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
+                        onDetails = { details = item },
+                        onDelete = { confirmDelete = setOf(item.id) })
+                }
             }
         }
     }
@@ -241,7 +269,8 @@ private fun statusText(item: DownloadItem): String = when (item.status) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadRow(
-    item: DownloadItem, context: Context, checked: Boolean, selecting: Boolean, onSelect: () -> Unit, onDetails: () -> Unit,
+    item: DownloadItem, context: Context, checked: Boolean, selecting: Boolean,
+    onSelect: () -> Unit, onDetails: () -> Unit, onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     // Files deleted or moved in another app: say so instead of failing to open.
@@ -277,12 +306,14 @@ private fun DownloadRow(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                     )
                 }
-                if (!selecting) RowActions(item, context, missing, onDetails, menu, { menu = it })
+                if (!selecting) RowActions(item, context, missing, onDetails, onDelete, menu, { menu = it })
             }
             when (item.status) {
                 Status.QUEUED, Status.PREPARING, Status.RUNNING, Status.PAUSED -> {
                     Spacer(Modifier.height(10.dp))
                     when {
+                        item.isProcessing ->
+                            LinearProgressIndicator(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small))
                         item.status == Status.PAUSED || item.waiting != null ->
                             LinearProgressIndicator(progress = { item.progress / 100f }, modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small))
                         item.progress > 0f && item.status == Status.RUNNING ->
@@ -294,10 +325,10 @@ private fun DownloadRow(
                     Text(
                         listOfNotNull(
                             status,
-                            item.progress.takeIf { it > 0 && item.status != Status.QUEUED }?.let { "${it.toInt()}%" },
-                            if (item.downloadedBytes > 0) listOfNotNull(Format.size(item.downloadedBytes), Format.size(item.totalBytes.takeIf { it > 0 })).joinToString(" / ") else null,
-                            Format.speed(item.speedBps),
-                            Format.eta(item.etaSec)?.let { stringResource(R.string.time_left, it) },
+                            item.progress.takeIf { it > 0 && item.status != Status.QUEUED && !item.isProcessing }?.let { "${it.toInt()}%" },
+                            if (item.downloadedBytes > 0 && !item.isProcessing) listOfNotNull(Format.size(item.downloadedBytes), Format.size(item.totalBytes.takeIf { it > 0 })).joinToString(" / ") else null,
+                            Format.speed(item.speedBps).takeIf { !item.isProcessing },
+                            Format.eta(item.etaSec)?.takeIf { !item.isProcessing }?.let { stringResource(R.string.time_left, it) },
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -324,7 +355,10 @@ private fun StatusLine(icon: ImageVector, text: String, color: Color) {
 }
 
 @Composable
-private fun RowActions(item: DownloadItem, context: Context, missing: Boolean, onDetails: () -> Unit, menu: Boolean, setMenu: (Boolean) -> Unit) {
+private fun RowActions(
+    item: DownloadItem, context: Context, missing: Boolean,
+    onDetails: () -> Unit, onDelete: () -> Unit, menu: Boolean, setMenu: (Boolean) -> Unit,
+) {
     when (item.status) {
         Status.QUEUED, Status.PREPARING, Status.RUNNING -> Row {
             IconButton(onClick = { Downloads.pause(item.id) }) { Icon(Icons.Rounded.Pause, stringResource(R.string.pause)) }
@@ -334,7 +368,10 @@ private fun RowActions(item: DownloadItem, context: Context, missing: Boolean, o
             IconButton(onClick = { Downloads.resume(context, item.id) }) { Icon(Icons.Rounded.PlayArrow, stringResource(R.string.resume)) }
             IconButton(onClick = { Downloads.cancel(item.id) }) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel)) }
         }
-        Status.FAILED, Status.CANCELLED -> IconButton(onClick = { Downloads.retry(context, item.id) }) { Icon(Icons.Rounded.Refresh, stringResource(R.string.retry)) }
+        Status.FAILED, Status.CANCELLED -> Row {
+            IconButton(onClick = { Downloads.retry(context, item.id) }) { Icon(Icons.Rounded.Refresh, stringResource(R.string.retry)) }
+            IconButton(onClick = { History.remove(setOf(item.id)) }) { Icon(Icons.Rounded.Delete, stringResource(R.string.delete)) }
+        }
         Status.DONE -> Box {
             IconButton(onClick = { setMenu(true) }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more)) }
             DropdownMenu(expanded = menu, onDismissRequest = { setMenu(false) }) {
@@ -365,6 +402,11 @@ private fun RowActions(item: DownloadItem, context: Context, missing: Boolean, o
                 DropdownMenuItem(text = { Text(stringResource(R.string.remove_from_list)) }, leadingIcon = { Icon(Icons.Rounded.PlaylistRemove, null) }, onClick = {
                     setMenu(false); History.remove(setOf(item.id))
                 })
+                if (item.files.isNotEmpty()) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.delete_files)) }, leadingIcon = { Icon(Icons.Rounded.Delete, null) }, onClick = {
+                        setMenu(false); onDelete()
+                    })
+                }
             }
         }
     }
