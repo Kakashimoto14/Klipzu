@@ -4,12 +4,12 @@ import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
 
 /**
- * Brave Shields-style in-page cosmetic hiding, anti-popunder/clickjacking defusers, and
- * MIME-matched noop/VAST responses for Android WebView (zero `@JavascriptInterface` exposure).
+ * Brave Shields-style in-page zero-video-ad engine, cosmetic hiding, anti-popunder/clickjacking
+ * defusers, YouTube JSON ad pruning, VAST/IMA surrogates, and MIME-matched noop responses
+ * for Android WebView (zero `@JavascriptInterface` exposure).
  */
 object BraveShieldsJs {
 
-    // 1x1 transparent GIF so blocked ad images collapse cleanly without broken-image icons
     private val TRANSPARENT_GIF = byteArrayOf(
         0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00,
         0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
@@ -21,10 +21,16 @@ object BraveShieldsJs {
     private val EMPTY_JS = "/* kl-shield */".toByteArray(Charsets.UTF_8)
     private val EMPTY_BYTES = ByteArray(0)
 
+    /** Brave-style privacy headers sent with page loads. */
+    val PRIVACY_HEADERS: Map<String, String> = mapOf(
+        "DNT" to "1",
+        "Sec-GPC" to "1",
+    )
+
     /**
      * Returns a clean, MIME-matched empty/surrogate response for a blocked ad/tracker request so
      * pages don't stall waiting on failed scripts or show broken image frames.
-     * For VAST/VMAP video ad requests, returns an empty `<VAST version="3.0"/>` XML document so
+     * For VAST/VMAP/IMA video ad requests, returns an empty `<VAST version="3.0"/>` XML document so
      * video players skip pre-roll ads immediately.
      */
     fun emptyResponseFor(url: String, engine: AdBlockEngine): WebResourceResponse {
@@ -45,6 +51,8 @@ object BraveShieldsJs {
                 WebResourceResponse("image/gif", null, 200, "OK", headers, ByteArrayInputStream(TRANSPARENT_GIF))
             path.endsWith(".json") ->
                 WebResourceResponse("application/json", "utf-8", 200, "OK", headers, ByteArrayInputStream("{}".toByteArray()))
+            path.endsWith(".xml") ->
+                WebResourceResponse("application/xml", "utf-8", 200, "OK", headers, ByteArrayInputStream(EMPTY_VAST_XML))
             path.endsWith(".html") || path.endsWith(".htm") ->
                 WebResourceResponse("text/html", "utf-8", 200, "OK", headers, ByteArrayInputStream(EMPTY_BYTES))
             else ->
@@ -53,11 +61,17 @@ object BraveShieldsJs {
     }
 
     /**
-     * Builds the JavaScript payload injected on `onPageStarted` / `onPageFinished` when Shields are UP:
-     * 1. Injects `<style id="klipzu-shields-cosmetic">` with compiled global + site-specific CSS rules.
-     * 2. Installs idempotent anti-popunder (`window.open`) + anti-adblock defusers.
-     * 3. Runs a lightweight throttled `MutationObserver` to neutralize transparent clickjacking overlays
-     *    over video players and auto-skip YouTube ad slots, returning the hidden element count.
+     * Builds the idempotent Brave Shields JavaScript payload injected early (`onPageCommitVisible`,
+     * `onPageStarted`, `onProgressChanged`, and `onPageFinished`):
+     * 1. Injects `<style id="klipzu-shields-cosmetic">` with global + site-specific cosmetic CSS.
+     * 2. Prunes YouTube ad JSON (`adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`)
+     *    across `ytInitialPlayerResponse`, `JSON.parse`, and `Response.prototype.json`.
+     * 3. Intercepts `fetch` & `XMLHttpRequest` for VAST/VMAP/VPAID/IMA/preroll/midroll ad tags,
+     *    returning instant empty `<VAST version="3.0"/>` XML so streaming players skip ads cleanly.
+     * 4. Installs `google.ima` surrogate stub + anti-adblock / popunder / push-notification defusers.
+     * 5. Runs a lightweight `MutationObserver` + active `<video>` ad guard to skip/mute any in-player
+     *    ad (`ad-showing`, `vjs-ad-playing`, `jw-flag-ads`, `fluid_ad_playing`, or ad-URL `<video>`),
+     *    and removes transparent clickjacking overlays stacked over video players.
      */
     fun buildInjectScript(
         css: String,
@@ -81,15 +95,19 @@ object BraveShieldsJs {
                   if (st.textContent !== css) st.textContent = css;
                 }
 
-                // 2. Neutralize common anti-adblock & popunder script globals (idempotent)
-                if (!window.__klipzuShieldsDefused) {
-                  window.__klipzuShieldsDefused = true;
+                // 2. Install idempotent Brave Shields scriptlet layer (YouTube JSON prune + VAST/IMA + anti-popunder)
+                if (!window.__klipzuShieldsV3) {
+                  window.__klipzuShieldsV3 = true;
+                  var noop = function() { return false; };
+                  var hostNow = (location.hostname || '').toLowerCase();
+                  var isYouTube = hostNow.indexOf('youtube.com') !== -1;
+
+                  // 2a. Neutralize anti-adblock & popunder script traps
                   try { window.canRunAds = true; } catch (_) {}
                   try { window.isAdBlockActive = false; } catch (_) {}
                   try { window.adblock = false; } catch (_) {}
                   try { window.google_ad_status = 1; } catch (_) {}
-                  var noop = function() { return false; };
-                  var trapNames = ['popMagic', 'BetterJsPop', 'ExoLoader', 'blockAdBlock', 'fuckAdBlock', 'sniffAdBlock'];
+                  var trapNames = ['popMagic', 'BetterJsPop', 'ExoLoader', 'blockAdBlock', 'fuckAdBlock', 'sniffAdBlock', 'Pu'];
                   for (var t = 0; t < trapNames.length; t++) {
                     try {
                       Object.defineProperty(window, trapNames[t], {
@@ -100,7 +118,188 @@ object BraveShieldsJs {
                     } catch (_) {}
                   }
 
-                  // 3. Guard window.open against popunders / cross-site ad tabs
+                  // 2b. Block spammy "Allow notifications to watch video" push-ad prompts (like Brave)
+                  if (typeof window.Notification === 'function') {
+                    try {
+                      window.Notification.requestPermission = function(cb) {
+                        if (typeof cb === 'function') { try { cb('denied'); } catch (_) {} }
+                        return Promise.resolve('denied');
+                      };
+                    } catch (_) {}
+                  }
+
+                  // 2c. YouTube JSON Ad Pruner (strips adPlacements / playerAds / adSlots before player boots)
+                  function pruneYoutubeAds(obj, depth) {
+                    if (!obj || typeof obj !== 'object' || (depth || 0) > 8) return obj;
+                    if (Array.isArray(obj)) {
+                      for (var i = obj.length - 1; i >= 0; i--) {
+                        var it = obj[i];
+                        if (it && typeof it === 'object' && (
+                          it.adSlotRenderer || it.promotedSparklesWebRenderer ||
+                          it.promotedSparklesTextSearchRenderer || it.inFeedAdLayoutRenderer ||
+                          it.promotedVideoRenderer || it.statementBannerRenderer ||
+                          it.brandVideoSingletonRenderer
+                        )) {
+                          obj.splice(i, 1);
+                        } else {
+                          pruneYoutubeAds(it, (depth || 0) + 1);
+                        }
+                      }
+                      return obj;
+                    }
+                    if ('adPlacements' in obj) obj.adPlacements = [];
+                    if ('playerAds' in obj) obj.playerAds = [];
+                    if ('adSlots' in obj) obj.adSlots = [];
+                    if ('adBreakHeartbeatParams' in obj) delete obj.adBreakHeartbeatParams;
+                    if ('adBreakParams' in obj) delete obj.adBreakParams;
+                    if (obj.playerResponse) pruneYoutubeAds(obj.playerResponse, (depth || 0) + 1);
+                    if (obj.contents) pruneYoutubeAds(obj.contents, (depth || 0) + 1);
+                    return obj;
+                  }
+
+                  if (isYouTube) {
+                    try { if (window.ytInitialPlayerResponse) pruneYoutubeAds(window.ytInitialPlayerResponse, 0); } catch (_) {}
+                    try { if (window.ytInitialData) pruneYoutubeAds(window.ytInitialData, 0); } catch (_) {}
+                    try {
+                      var origJsonParse = JSON.parse;
+                      JSON.parse = function(text, reviver) {
+                        var parsed = origJsonParse.call(JSON, text, reviver);
+                        if (parsed && typeof parsed === 'object' && ('adPlacements' in parsed || 'playerAds' in parsed || 'adSlots' in parsed || 'playerResponse' in parsed)) {
+                          pruneYoutubeAds(parsed, 0);
+                        }
+                        return parsed;
+                      };
+                    } catch (_) {}
+                  }
+
+                  // 2d. Universal VAST / VMAP / IMA / Video-Ad fetch & XHR interceptor
+                  var AD_NET_RE = /(\/pagead\/|\/gampad\/|imasdk\.googleapis\.com|doubleclick\.net|googlesyndication\.com|\/vast(\.xml|\.php|\?|\/)|\/vmap(\.xml|\?|\/)|\/vpaid\/|\/preroll|\/midroll|\/postroll|\/adtag|\/ad_tag|\/ad_break|exoclick|exosrv|exdynsrv|realsrv|magsrv|pemsrv|tsyndicate|adsterra|cpmrate|cpmgate|popads\.net|popcash|propellerads|monetag|juicyads|trafficjunky|trafficstars|springserve|spotx|fwmrm\.net|adsco\.re|yomeno\.xyz|vkcdnservice|mnaspm|xlirdr|doublepimp)/i;
+                  var EMPTY_VAST = '<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>';
+
+                  if (typeof window.fetch === 'function') {
+                    var origFetch = window.fetch;
+                    window.fetch = function(input, init) {
+                      try {
+                        var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                        if (reqUrl && AD_NET_RE.test(reqUrl)) {
+                          var isXml = /vast|vmap|gampad|xml/i.test(reqUrl);
+                          return Promise.resolve(new Response(isXml ? EMPTY_VAST : '{}', {
+                            status: 200,
+                            headers: { 'Content-Type': isXml ? 'application/xml' : 'application/json' }
+                          }));
+                        }
+                        var p = origFetch.apply(window, arguments);
+                        if (isYouTube && reqUrl && reqUrl.indexOf('/youtubei/v1/') !== -1) {
+                          return p.then(function(res) {
+                            try {
+                              var origJson = res.json.bind(res);
+                              res.json = function() {
+                                return origJson().then(function(data) { return pruneYoutubeAds(data, 0); });
+                              };
+                            } catch (_) {}
+                            return res;
+                          });
+                        }
+                        return p;
+                      } catch (_) {
+                        return origFetch.apply(window, arguments);
+                      }
+                    };
+                  }
+
+                  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+                    var origXhrOpen = XMLHttpRequest.prototype.open;
+                    var origXhrSend = XMLHttpRequest.prototype.send;
+                    XMLHttpRequest.prototype.open = function(method, url) {
+                      this.__klUrl = typeof url === 'string' ? url : String(url || '');
+                      return origXhrOpen.apply(this, arguments);
+                    };
+                    XMLHttpRequest.prototype.send = function() {
+                      if (this.__klUrl && AD_NET_RE.test(this.__klUrl)) {
+                        var self = this;
+                        var isXml = /vast|vmap|gampad|xml/i.test(this.__klUrl);
+                        var body = isXml ? EMPTY_VAST : '{}';
+                        try {
+                          Object.defineProperty(self, 'readyState', { value: 4, configurable: true });
+                          Object.defineProperty(self, 'status', { value: 200, configurable: true });
+                          Object.defineProperty(self, 'responseText', { value: body, configurable: true });
+                          Object.defineProperty(self, 'response', { value: body, configurable: true });
+                        } catch (_) {}
+                        setTimeout(function() {
+                          try { if (typeof self.onreadystatechange === 'function') self.onreadystatechange(); } catch (_) {}
+                          try { if (typeof self.onload === 'function') self.onload(); } catch (_) {}
+                        }, 0);
+                        return;
+                      }
+                      return origXhrSend.apply(this, arguments);
+                    };
+                  }
+
+                  // 2e. Neutralize tracker sendBeacon calls
+                  if (navigator && typeof navigator.sendBeacon === 'function') {
+                    var origBeacon = navigator.sendBeacon.bind(navigator);
+                    navigator.sendBeacon = function(url, data) {
+                      if (typeof url === 'string' && (AD_NET_RE.test(url) || /analytics|telemetry|pixel|track|beacon|metrics|collect/i.test(url))) {
+                        return true;
+                      }
+                      return origBeacon(url, data);
+                    };
+                  }
+
+                  // 2f. Lightweight google.ima surrogate so IMA video players resume content immediately
+                  try {
+                    if (!window.google) window.google = {};
+                    if (!window.google.ima) {
+                      var Evt = {
+                        Type: {
+                          ALL_ADS_COMPLETED: 'allAdsCompleted',
+                          CONTENT_RESUME_REQUESTED: 'contentResumeRequested',
+                          CONTENT_PAUSE_REQUESTED: 'contentPauseRequested',
+                          COMPLETE: 'complete',
+                          AD_ERROR: 'adError'
+                        }
+                      };
+                      var FakeManager = function() { this._l = {}; };
+                      FakeManager.prototype = {
+                        addEventListener: function(t, cb) { (this._l[t] = this._l[t] || []).push(cb); },
+                        removeEventListener: noop,
+                        init: noop,
+                        start: function() {
+                          var cbs = (this._l.contentResumeRequested || []).concat(this._l.allAdsCompleted || []);
+                          cbs.forEach(function(fn) { try { fn({ type: 'allAdsCompleted' }); } catch (_) {} });
+                        },
+                        destroy: noop, resize: noop, pause: noop, resume: noop, setVolume: noop, getRemainingTime: function(){ return 0; }
+                      };
+                      var FakeLoader = function() { this._l = {}; };
+                      FakeLoader.prototype = {
+                        addEventListener: function(t, cb) { (this._l[t] = this._l[t] || []).push(cb); },
+                        requestAds: function() {
+                          var self = this;
+                          setTimeout(function() {
+                            var mgr = new FakeManager();
+                            (self._l.adsManagerLoaded || []).forEach(function(fn) {
+                              try { fn({ getAdsManager: function() { return mgr; } }); } catch (_) {}
+                            });
+                            mgr.start();
+                          }, 0);
+                        },
+                        contentComplete: noop, destroy: noop
+                      };
+                      window.google.ima = {
+                        AdDisplayContainer: function() { this.initialize = noop; this.destroy = noop; },
+                        AdsLoader: FakeLoader,
+                        AdsManagerLoadedEvent: { Type: { ADS_MANAGER_LOADED: 'adsManagerLoaded' } },
+                        AdErrorEvent: { Type: { AD_ERROR: 'adError' } },
+                        AdEvent: Evt,
+                        AdsRequest: function() {},
+                        AdsRenderingSettings: function() {},
+                        ViewMode: { NORMAL: 'normal', FULLSCREEN: 'fullscreen' },
+                        settings: { setVpaidMode: noop, setLocale: noop, setDisableCustomPlaybackForIOS10Plus: noop }
+                      };
+                    }
+                  } catch (_) {}
+
+                  // 2g. Guard window.open against popunders & cross-site ad tabs
                   if (${if (blockPopups) "true" else "false"} && typeof window.open === 'function') {
                     var origOpen = window.open;
                     var oauthHosts = ['accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com', 'facebook.com', 'github.com'];
@@ -119,32 +318,62 @@ object BraveShieldsJs {
                   }
                 }
 
-                // 4. Clean dynamic ad overlays, transparent clickjacking shields, & YouTube ad slots
+                // 3. Sweep active in-player video ads, ad iframes, & clickjacking overlays
                 var aggressive = ${if (aggressive) "true" else "false"};
-                var hiddenNow = 0;
+                var AD_SRC_RE = /(doubleclick|googlesyndication|imasdk|vast|vmap|vpaid|preroll|midroll|postroll|ad_video|videoad|video_ad|adcreative|ad_creative|exoclick|exosrv|exdynsrv|realsrv|magsrv|pemsrv|tsyndicate|adsterra|cpmrate|cpmgate|popads|juicyads|trafficjunky|trafficstars|springserve|spotx|fwmrm|oad=)/i;
 
                 function sweepAds() {
                   var count = 0;
                   try {
-                    // YouTube mobile / web ad skipper (matches Brave's built-in YouTube ad shield)
-                    var host = location.hostname || '';
-                    if (host.indexOf('youtube.com') !== -1) {
-                      var skipBtns = document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, button[class*="skip-ad"]');
-                      for (var b = 0; b < skipBtns.length; b++) {
-                        try { skipBtns[b].click(); count++; } catch (_) {}
-                      }
-                      var adPlayer = document.querySelector('.ad-showing video');
-                      if (adPlayer && isFinite(adPlayer.duration) && adPlayer.duration > 0) {
-                        adPlayer.muted = true;
-                        adPlayer.currentTime = adPlayer.duration;
-                        count++;
+                    // 3a. Click any skip-ad button across YouTube, JWPlayer, FluidPlayer, Video.js, Dailymotion
+                    var skipSel = '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .fluid_ad_skip, .jw-skip, .vjs-skip-ad, button[class*="skip-ad"], button[class*="skipAd"], [class*="ad-skip"]';
+                    var skipBtns = document.querySelectorAll(skipSel);
+                    for (var b = 0; b < skipBtns.length; b++) {
+                      try { skipBtns[b].click(); count++; } catch (_) {}
+                    }
+
+                    // 3b. Instantly fast-forward any playing video ad (YouTube, JW, VideoJS, FluidPlayer, or ad-URL <video>)
+                    var adVideos = document.querySelectorAll('.ad-showing video, .ad-interrupting video, .jw-flag-ads video, .vjs-ad-playing video, .fluid_ad_playing video, video');
+                    for (var vIdx = 0; vIdx < adVideos.length; vIdx++) {
+                      var vid = adVideos[vIdx];
+                      var inAdWrap = vid.closest && vid.closest('.ad-showing, .ad-interrupting, .jw-flag-ads, .vjs-ad-playing, .fluid_ad_playing, .ima-ad-container, .video-ad');
+                      var srcStr = (vid.currentSrc || vid.src || '');
+                      var isAdSrc = srcStr && AD_SRC_RE.test(srcStr);
+                      if (inAdWrap || isAdSrc) {
+                        try {
+                          vid.muted = true;
+                          if (isFinite(vid.duration) && vid.duration > 0 && vid.currentTime < vid.duration - 0.1) {
+                            vid.currentTime = vid.duration;
+                          }
+                          if (isAdSrc && !inAdWrap) {
+                            vid.pause();
+                            vid.removeAttribute('src');
+                            vid.style.setProperty('display', 'none', 'important');
+                          }
+                          count++;
+                        } catch (_) {}
                       }
                     }
 
-                    // Remove transparent full-screen clickjacking overlays over video players
+                    // 3c. Remove third-party ad iframes & transparent clickjacking overlays over video players
                     if (aggressive && document.body) {
                       var vw = window.innerWidth || 360;
                       var vh = window.innerHeight || 640;
+
+                      // Block stacked ad iframes
+                      var iframes = document.querySelectorAll('iframe');
+                      for (var f = 0; f < iframes.length && f < 60; f++) {
+                        var ifr = iframes[f];
+                        var isrc = ifr.getAttribute('src') || '';
+                        if (isrc && AD_SRC_RE.test(isrc)) {
+                          ifr.style.setProperty('display', 'none', 'important');
+                          ifr.style.setProperty('pointer-events', 'none', 'important');
+                          try { ifr.src = 'about:blank'; } catch (_) {}
+                          count++;
+                        }
+                      }
+
+                      // Block transparent click-hijack shields stacked over players or full screen
                       var nodes = document.querySelectorAll('a[target="_blank"], div[style*="z-index"], iframe[style*="z-index"]');
                       for (var i = 0; i < nodes.length && i < 120; i++) {
                         var el = nodes[i];
@@ -154,13 +383,13 @@ object BraveShieldsJs {
                         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
                         var pos = cs.position;
                         var z = parseInt(cs.zIndex, 10) || 0;
-                        if ((pos === 'fixed' || pos === 'absolute') && z >= 9999) {
+                        if ((pos === 'fixed' || pos === 'absolute') && z >= 99) {
                           var r = el.getBoundingClientRect();
-                          var coversScreen = r.width >= vw * 0.65 && r.height >= vh * 0.45;
+                          var coversArea = r.width >= vw * 0.55 && r.height >= 160;
                           var textLen = (el.textContent || '').trim().length;
                           var bgTransparent = cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent' || parseFloat(cs.opacity) < 0.08;
-                          var isBlankOverlayLink = el.tagName === 'A' && coversScreen && textLen < 8;
-                          var isEmptyOverlay = coversScreen && textLen === 0 && bgTransparent && !el.querySelector('img, svg, canvas');
+                          var isBlankOverlayLink = el.tagName === 'A' && coversArea && textLen < 8;
+                          var isEmptyOverlay = coversArea && z >= 999 && textLen === 0 && bgTransparent && !el.querySelector('img, svg, canvas');
                           if (isBlankOverlayLink || isEmptyOverlay) {
                             el.style.setProperty('display', 'none', 'important');
                             el.style.setProperty('pointer-events', 'none', 'important');
@@ -171,14 +400,14 @@ object BraveShieldsJs {
                       }
                     }
 
-                    // Count matched hidden ad slots for Shields UI breakdown
-                    var matched = document.querySelectorAll('ins.adsbygoogle, [id^="google_ads_iframe"], [id^="div-gpt-ad"], .OUTBRAIN, [id^="taboola-"], amp-ad, ad-slot-renderer, ytm-promoted-sparkles-web-renderer, shreddit-ad-post');
+                    // 3d. Count matched cosmetic-hidden ad slots for Shields UI
+                    var matched = document.querySelectorAll('ins.adsbygoogle, [id^="google_ads_iframe"], [id^="div-gpt-ad"], .OUTBRAIN, [id^="taboola-"], amp-ad, ad-slot-renderer, ytm-promoted-sparkles-web-renderer, shreddit-ad-post, .ima-ad-container, .fluid_ad_container');
                     count += matched.length;
                   } catch (_) {}
                   return count;
                 }
 
-                hiddenNow = sweepAds();
+                var hiddenNow = sweepAds();
 
                 if (!window.__klipzuShieldsObserver && typeof MutationObserver !== 'undefined' && document.documentElement) {
                   var timer = null;
@@ -187,11 +416,21 @@ object BraveShieldsJs {
                     timer = setTimeout(function() {
                       timer = null;
                       sweepAds();
-                    }, 350);
+                    }, 250);
                   });
                   obs.observe(document.documentElement, { childList: true, subtree: true });
                   window.__klipzuShieldsObserver = obs;
                 }
+
+                // Lightweight video-ad guard for mid-roll ads (only runs when <video> is present)
+                if (!window.__klipzuVideoGuard) {
+                  window.__klipzuVideoGuard = setInterval(function() {
+                    try {
+                      if (document.querySelector('video')) sweepAds();
+                    } catch (_) {}
+                  }, 700);
+                }
+
                 return hiddenNow;
               } catch (e) {
                 return 0;
@@ -200,7 +439,7 @@ object BraveShieldsJs {
         """.trimIndent()
     }
 
-    /** Removes injected cosmetic stylesheet when the user turns Shields DOWN for a site. */
+    /** Removes injected cosmetic stylesheet & stops observers when the user turns Shields DOWN. */
     const val REMOVE_COSMETIC_JS = """
         (function() {
           try {
@@ -209,6 +448,10 @@ object BraveShieldsJs {
             if (window.__klipzuShieldsObserver) {
               window.__klipzuShieldsObserver.disconnect();
               window.__klipzuShieldsObserver = null;
+            }
+            if (window.__klipzuVideoGuard) {
+              clearInterval(window.__klipzuVideoGuard);
+              window.__klipzuVideoGuard = null;
             }
           } catch (_) {}
         })();

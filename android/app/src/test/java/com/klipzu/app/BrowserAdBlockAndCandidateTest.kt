@@ -193,4 +193,39 @@ class BrowserAdBlockAndCandidateTest {
             AdBlockEngine.stripTrackingParams("https://www.facebook.com/reel/1130066219853409/?fbclid=XYZ&utm_medium=social"),
         )
     }
+
+    @Test
+    fun shieldsV3BlocksInVideoAdsYoutubeStreamsAndUpgradesHttps() {
+        val blocker = bundledEngine()
+        assertTrue("Expected Shields v3+", blocker.rulesVersion >= 3)
+        assertTrue("Expected 400+ network rules", blocker.networkRuleCount >= 400)
+
+        val ytPage = "https://m.youtube.com/watch?v=abc123"
+        val streamPage = "https://movies-stream.example/watch/99"
+
+        // YouTube video-ad playback streams & ad endpoints MUST be blocked while real videos play!
+        assertTrue(blocker.shouldBlock("https://rr2---sn-abc.googlevideo.com/videoplayback?expire=1&oad=1&ctier=L", ytPage))
+        assertTrue(blocker.shouldBlock("https://m.youtube.com/api/stats/ads?adunit=1", ytPage))
+        assertTrue(blocker.shouldBlock("https://m.youtube.com/ptracking?video_id=1", ytPage))
+        assertFalse(blocker.shouldBlock("https://rr2---sn-abc.googlevideo.com/videoplayback?expire=1&itag=18&mime=video/mp4", ytPage))
+
+        // Rotating streaming-site video-ad .mp4/.m3u8 payloads MUST be blocked, while real movies play!
+        assertTrue(blocker.shouldBlock("https://cdn-random-9.unlisted.xyz/preroll/casino_ad.mp4", streamPage))
+        assertTrue(blocker.shouldBlock("https://cdn-random-9.unlisted.xyz/vast/video_ad_720p.m3u8", streamPage))
+        assertTrue(blocker.shouldBlock("https://pl99887766.profitablecpmrate.com/a/b/invoke.js", streamPage))
+        assertTrue(blocker.shouldBlock("https://vast.yomeno.xyz/vast.xml", streamPage))
+        assertFalse(blocker.shouldBlock("https://edge-video-01.independent-host.net/movies/episode_01_1080p.mp4", streamPage))
+
+        // Brave HTTPS upgrade upgrades public HTTP links while keeping localhost untouched
+        assertEquals("https://example.com/watch?v=1", AdBlockEngine.upgradeToHttps("http://example.com/watch?v=1"))
+        assertEquals("http://localhost:8080/test", AdBlockEngine.upgradeToHttps("http://localhost:8080/test"))
+        assertEquals("http://192.168.1.5/video.mp4", AdBlockEngine.upgradeToHttps("http://192.168.1.5/video.mp4"))
+
+        // BraveShieldsJs scriptlet payload includes YouTube JSON ad pruner, VAST fetch/XHR intercept, & google.ima surrogate
+        val script = com.klipzu.app.ui.browser.BraveShieldsJs.buildInjectScript("ins.adsbygoogle{display:none}", aggressive = true, blockPopups = true)
+        assertTrue(script.contains("pruneYoutubeAds"))
+        assertTrue(script.contains("adPlacements"))
+        assertTrue(script.contains("window.google.ima"))
+        assertTrue(script.contains("EMPTY_VAST"))
+    }
 }

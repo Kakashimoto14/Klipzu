@@ -2,6 +2,8 @@ package com.klipzu.app.music
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -28,15 +30,17 @@ data class NowPlaying(
     val speed: Float = 1f,
     val queue: List<Track> = emptyList(),
     val index: Int = 0,
+    val sleepEndMs: Long = 0L,
     val error: String? = null,
 ) {
+    val hasSleepTimer: Boolean get() = sleepEndMs > System.currentTimeMillis()
     override fun equals(other: Any?) = other is NowPlaying && other.hashCode() == hashCode()
-    override fun hashCode(): Int = listOf(connected, hasMedia, isPlaying, title, artist, album, artwork?.size, uri, durationMs, shuffle, repeat, speed, queue, index, error).hashCode()
+    override fun hashCode(): Int = listOf(connected, hasMedia, isPlaying, title, artist, album, artwork?.size, uri, durationMs, shuffle, repeat, speed, queue, index, sleepEndMs, error).hashCode()
 }
 
 /**
  * The app's side of the music player: a Media3 controller connected to [MusicService].
- * Every button here really drives the player in the service.
+ * Every button here really drives the player in the service, plus sleep timer and relative seeking.
  */
 object MusicPlayer {
     private var controller: MediaController? = null
@@ -44,6 +48,14 @@ object MusicPlayer {
     private val pending = mutableListOf<(MediaController) -> Unit>()
     private val _state = MutableStateFlow(NowPlaying())
     val state: StateFlow<NowPlaying> = _state
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var sleepEndAtMs: Long = 0L
+    private val sleepRunnable = Runnable {
+        sleepEndAtMs = 0L
+        controller?.pause()
+        publish()
+    }
 
     /** Connects to the music service (starting it if needed). Safe to call often. */
     fun connect(context: Context) {
@@ -81,6 +93,7 @@ object MusicPlayer {
             val item: MediaItem = c.getMediaItemAt(i)
             Track(item.mediaId, item.mediaMetadata.title?.toString(), item.mediaMetadata.artist?.toString(), item.mediaMetadata.albumTitle?.toString(), 0)
         }
+        val activeSleep = if (sleepEndAtMs > System.currentTimeMillis()) sleepEndAtMs else 0L
         _state.value = NowPlaying(
             connected = true,
             hasMedia = c.mediaItemCount > 0,
@@ -96,6 +109,7 @@ object MusicPlayer {
             speed = c.playbackParameters.speed,
             queue = queue,
             index = c.currentMediaItemIndex,
+            sleepEndMs = activeSleep,
             error = if (c.playerError != null) _state.value.error else null,
         )
     }
@@ -121,7 +135,13 @@ object MusicPlayer {
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } } }
     fun next() { controller?.seekToNext() }
     fun previous() { controller?.seekToPrevious() }
-    fun seekTo(ms: Long) { controller?.seekTo(ms) }
+    fun seekTo(ms: Long) { controller?.seekTo(ms.coerceAtLeast(0L)) }
+    fun seekRelative(deltaMs: Long) {
+        controller?.let { c ->
+            val dur = c.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+            c.seekTo((c.currentPosition + deltaMs).coerceIn(0L, dur))
+        }
+    }
     fun playAt(index: Int) { controller?.let { it.seekTo(index, 0); it.play() } }
     fun setShuffle(on: Boolean) { controller?.shuffleModeEnabled = on }
     fun cycleRepeat() {
@@ -134,12 +154,29 @@ object MusicPlayer {
         }
     }
     fun setSpeed(speed: Float) { controller?.setPlaybackSpeed(speed) }
+
+    /** Pauses music automatically after [minutes] minutes (0 cancels the sleep timer). */
+    fun setSleepTimer(minutes: Int) {
+        mainHandler.removeCallbacks(sleepRunnable)
+        if (minutes <= 0) {
+            sleepEndAtMs = 0L
+        } else {
+            val delayMs = minutes * 60_000L
+            sleepEndAtMs = System.currentTimeMillis() + delayMs
+            mainHandler.postDelayed(sleepRunnable, delayMs)
+        }
+        publish()
+    }
+
     fun removeAt(index: Int) { controller?.removeMediaItem(index) }
     fun move(from: Int, to: Int) {
         val c = controller ?: return
         if (to < 0 || to >= c.mediaItemCount) return
         c.moveMediaItem(from, to)
     }
-    fun stop() { controller?.let { it.stop(); it.clearMediaItems() } }
+    fun stop() {
+        setSleepTimer(0)
+        controller?.let { it.stop(); it.clearMediaItems() }
+    }
     fun clearError() { _state.value = _state.value.copy(error = null) }
 }

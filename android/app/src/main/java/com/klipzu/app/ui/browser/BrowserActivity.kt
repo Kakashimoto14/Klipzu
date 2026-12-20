@@ -448,12 +448,13 @@ class BrowserActivity : ComponentActivity() {
 
     private fun navigateTo(rawInput: String) {
         val resolved = MediaCandidateEngine.resolveBrowserInput(rawInput)
-        val target = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(resolved) else resolved
+        val upgraded = if (adBlockingEnabled) AdBlockEngine.upgradeToHttps(resolved) else resolved
+        val target = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
         bannerNotice = null
         pageUrl = target
         syncShieldsVolatiles(target)
         addressText = displayUrl(target)
-        webView?.loadUrl(target)
+        webView?.loadUrl(target, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
     private fun isVideoReadyOnPage(): Boolean {
@@ -1495,13 +1496,18 @@ class BrowserActivity : ComponentActivity() {
         settings.userAgentString = settings.userAgentString.replace("; wv", "").replace(Regex("""Version/\d+\.\d+ """), "")
         userAgent = settings.userAgentString
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        // Brave-style cross-site cookie blocking: block 3rd-party tracker cookies unless in explicit sign-in mode
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, signInSite != null || !shieldsUpVolatile)
 
         webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView?, title: String?) { pageTitle = title }
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 loadProgress = newProgress
                 pageLoading = newProgress < 100
+                // Re-inject Brave Shields early during page load & SPA transitions before video players boot
+                if (signInSite == null && view != null && (newProgress == 25 || newProgress == 60)) {
+                    injectShieldsCosmetics(view, pageUrl)
+                }
             }
 
             override fun onCreateWindow(
@@ -1536,8 +1542,9 @@ class BrowserActivity : ComponentActivity() {
                 }
                 // Legitimate user-tapped target="_blank" link -> load smoothly in the same WebView
                 if (targetUrl != null) {
-                    val cleaned = if (shieldsUpVolatile && shieldsStripTrackersVolatile) AdBlockEngine.stripTrackingParams(targetUrl) else targetUrl
-                    view?.loadUrl(cleaned)
+                    val upgraded = if (shieldsUpVolatile) AdBlockEngine.upgradeToHttps(targetUrl) else targetUrl
+                    val cleaned = if (shieldsUpVolatile && shieldsStripTrackersVolatile) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
+                    view?.loadUrl(cleaned, BraveShieldsJs.PRIVACY_HEADERS)
                 }
                 return false
             }
@@ -1578,11 +1585,12 @@ class BrowserActivity : ComponentActivity() {
                     return true
                 }
 
-                // Strip cross-site tracking query parameters (fbclid, gclid, utm_*) on main-frame navigation
-                if (request.isForMainFrame && shieldsUpVolatile && shieldsStripTrackersVolatile) {
-                    val cleaned = AdBlockEngine.stripTrackingParams(rawUrl)
-                    if (cleaned != rawUrl && view != null) {
-                        view.loadUrl(cleaned)
+                // Upgrade http -> https & strip tracking query parameters on main-frame navigation
+                if (request.isForMainFrame && shieldsUpVolatile) {
+                    var target = AdBlockEngine.upgradeToHttps(rawUrl)
+                    if (shieldsStripTrackersVolatile) target = AdBlockEngine.stripTrackingParams(target)
+                    if (target != rawUrl && view != null) {
+                        view.loadUrl(target, BraveShieldsJs.PRIVACY_HEADERS)
                         return true
                     }
                 }
@@ -1628,6 +1636,14 @@ class BrowserActivity : ComponentActivity() {
                     }
                 }
                 return null
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                val activeUrl = url?.takeIf { it.startsWith("http") } ?: pageUrl
+                if (signInSite == null && view != null) {
+                    injectShieldsCosmetics(view, activeUrl)
+                }
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -1676,7 +1692,7 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
         }
-        loadUrl(pageUrl)
+        loadUrl(pageUrl, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
     private fun finishSignIn(site: String) {

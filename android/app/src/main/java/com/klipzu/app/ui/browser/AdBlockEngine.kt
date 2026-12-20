@@ -7,12 +7,12 @@ import java.io.File
 import java.net.URI
 
 /**
- * Brave Shields-inspired browser ad, tracker, popup, and cosmetic filter engine backed by
+ * Brave Shields-inspired browser ad, video-ad, tracker, popup, and cosmetic filter engine backed by
  * maintainable ABP/EasyList/uBlock-compatible rules (`assets/adblock/rules.txt` + version-checked
  * last-known-good cache on disk).
  *
- * Pure rule parsing, network evaluation, popup/redirect evaluation, tracking-param stripping,
- * and cosmetic CSS generation are 100% JVM-testable without Android dependencies.
+ * Pure rule parsing, network evaluation, video-ad detection, popup/redirect evaluation,
+ * tracking-param stripping, HTTPS upgrade, and cosmetic CSS generation are 100% JVM-testable.
  */
 class AdBlockEngine private constructor(
     private val blockedDomains: Set<String>,
@@ -45,10 +45,10 @@ class AdBlockEngine private constructor(
 
     /**
      * Decides whether a subresource request [url] should be blocked.
-     * - Never blocks main-frame page navigation (`isMainFrame == true`) — use [evaluateNavigation] / [evaluatePopup] for those.
-     * - Never blocks explicit media CDN / essential site exceptions (`@@||domain^`).
-     * - Blocks known ad/tracker/popunder domains (`||domain^`), `$3p` domains, `$aggressive` domains,
-     *   unambiguous ad/VAST/prebid paths, and (in Aggressive mode) third-party ad/tracker subdomains & URL heuristics.
+     * - Never blocks main-frame page navigation (`isMainFrame == true`) — use [evaluateNavigation] / [evaluatePopup].
+     * - Blocks YouTube video-ad streams (`googlevideo.com/videoplayback?...&oad=...`) and explicit
+     *   in-player VAST/preroll/midroll/creative ad videos EVEN when the file ends in `.mp4`/`.m3u8`!
+     * - Never blocks legitimate video CDNs (`@@||domain^`) for real non-ad content playback.
      */
     fun evaluate(
         url: String,
@@ -63,13 +63,26 @@ class AdBlockEngine private constructor(
         if (scheme != "http" && scheme != "https") return Decision(false)
         val host = uri.host?.lowercase()?.trimEnd('.') ?: return Decision(false)
 
+        val lowerPath = (uri.rawPath ?: "").lowercase()
+        val lowerQuery = (uri.rawQuery ?: "").lowercase()
+        val lowerPathAndQuery = if (lowerQuery.isEmpty()) lowerPath else "$lowerPath?$lowerQuery"
+
+        // 0. YouTube & video-platform explicit ad playback endpoints (checked BEFORE CDN exceptions so
+        //    real YouTube videos on googlevideo.com/youtube.com play while YouTube ad beacons/streams are blocked!)
+        if (host.endsWith("googlevideo.com") && YOUTUBE_AD_PLAYBACK_QUERY.containsMatchIn(lowerQuery)) {
+            return Decision(true, "youtube_video_ad", "googlevideo_oad", host = host)
+        }
+        if ((host.endsWith("youtube.com") || host.endsWith("youtu.be")) && YOUTUBE_AD_PATHS.any { lowerPathAndQuery.contains(it) }) {
+            return Decision(true, "youtube_ad_endpoint", "youtube_ad_path", host = host)
+        }
+
         val pageHost = pageUrl?.let { runCatching { URI(it).host?.lowercase()?.trimEnd('.') }.getOrNull() }
         val pageSite = pageUrl?.let { Engine.siteKey(it) }
         val reqSite = Engine.siteKey(url)
         val isThirdParty = pageSite != null && reqSite != null && pageSite != reqSite
 
-        // 1. Check domain-level rules & exceptions (more-specific rule wins: e.g., an.facebook.com is blocked
-        //    even though www.facebook.com is whitelisted; fbcdn.net is whitelisted so FB videos never break).
+        // 1. Check domain-level rules & exceptions (more-specific rule wins: e.g. an.facebook.com is blocked
+        //    even though www.facebook.com is whitelisted; fbcdn.net is whitelisted so FB Reels never break).
         val matchedBlocked = matchDomainSet(host, blockedDomains)
             ?: matchDomainSet(host, popupDomains)
             ?: if (isThirdParty) matchDomainSet(host, thirdPartyOnlyDomains) else null
@@ -86,11 +99,11 @@ class AdBlockEngine private constructor(
             return Decision(true, "blocked_domain", "||$matchedBlocked^", category = cat, host = host)
         }
 
-        // 2. Aggressive Brave-style subdomain heuristics (e.g., ads.example.com, popunder.stream.xyz,
-        //    tracker.site.net, telemetry.foo.io) — never blocks exact page host or whitelisted video CDNs.
+        // 2. Aggressive Brave-style subdomain heuristics (catches rotating streaming-site ad domains like
+        //    ads.foo.xyz, vast.bar.top, popunder.baz.net, rtb.cdn.cc, pl12345.cpmrate.com, etc.)
         if (aggressive && host != pageHost) {
             val subLabel = host.substringBefore('.')
-            if (isThirdParty && (subLabel in AGGRESSIVE_3P_SUBDOMAINS || AD_NUMBERED_SUBDOMAIN.matches(subLabel))) {
+            if (isThirdParty && (subLabel in AGGRESSIVE_3P_SUBDOMAINS || AD_NUMBERED_SUBDOMAIN.matches(subLabel) || ROTATING_AD_HOST.containsMatchIn(host))) {
                 return Decision(true, "aggressive_ad_subdomain", "$subLabel.*", host = host)
             }
             if (!isThirdParty && subLabel in FIRST_PARTY_AD_SUBDOMAINS) {
@@ -98,13 +111,14 @@ class AdBlockEngine private constructor(
             }
         }
 
-        val lowerPath = (uri.rawPath ?: "").lowercase()
-        val lowerQuery = (uri.rawQuery ?: "").lowercase()
-        val lowerPathAndQuery = if (lowerQuery.isEmpty()) lowerPath else "$lowerPath?$lowerQuery"
-
-        // Never heuristic-block actual media streams (.mp4/.m3u8/.mpd/.webm/.m4a/.mp3/videoplayback)
-        // on non-blacklisted hosts so Klipzu can still play & download videos from ANY website!
         val looksLikeMediaPayload = MEDIA_STREAM_EXT.containsMatchIn(lowerPath) || lowerPath.contains("videoplayback")
+
+        // 2b. Unambiguous VIDEO AD payloads (pre-roll / mid-roll / VAST / VPAID / ad-creative `.mp4`/`.m3u8`!)
+        //     Blocks rotating streaming-site pre-roll video ads EVEN when served as `.mp4` on an unlisted CDN,
+        //     while NEVER touching real video URLs (like `/videos/ep1.mp4` or `/streams/clip_720p.mp4`).
+        if (isThirdParty && VIDEO_AD_PAYLOAD_PATTERN.containsMatchIn(lowerPathAndQuery)) {
+            return Decision(true, "video_ad_stream", "video_ad_pattern", host = host)
+        }
 
         // 3. Path & query pattern matching
         if (isThirdParty) {
@@ -168,12 +182,10 @@ class AdBlockEngine private constructor(
 
         val currentSite = currentPageUrl?.let { Engine.siteKey(it) }
         val targetSite = Engine.siteKey(targetUrl)
-        // Never block same-site navigation or explicit exceptions / OAuth login hosts
         if (currentSite != null && currentSite == targetSite) return Decision(false, host = host)
         if (matchDomainSet(host, exceptionDomains) != null) return Decision(false, "exception", host = host)
         if (matchDomainSet(host, OAUTH_ALLOW_HOSTS) != null) return Decision(false, "oauth", host = host)
 
-        // Block cross-site navigation to known popup/popunder/ad domains!
         val matchedPopup = matchDomainSet(host, popupDomains)
         if (matchedPopup != null) {
             return Decision(true, "popup_redirect", "||$matchedPopup^", BlockCategory.POPUP_OR_REDIRECT, host = host)
@@ -181,6 +193,9 @@ class AdBlockEngine private constructor(
         val matchedBlocked = matchDomainSet(host, blockedDomains)
         if (matchedBlocked != null) {
             return Decision(true, "ad_redirect", "||$matchedBlocked^", BlockCategory.POPUP_OR_REDIRECT, host = host)
+        }
+        if (ROTATING_AD_HOST.containsMatchIn(host)) {
+            return Decision(true, "rotating_ad_redirect", "rotating_ad_host", BlockCategory.POPUP_OR_REDIRECT, host = host)
         }
 
         val lowerPath = ((uri.rawPath ?: "") + "?" + (uri.rawQuery ?: "")).lowercase()
@@ -248,8 +263,6 @@ class AdBlockEngine private constructor(
         }
         if (all.isEmpty()) return ""
 
-        // Chunk selectors in groups of 40 so one malformed/unsupported selector in an older WebView
-        // never invalidates the entire CSS rule block!
         val sb = StringBuilder(all.size * 32)
         val list = all.toList()
         var i = 0
@@ -271,7 +284,8 @@ class AdBlockEngine private constructor(
      */
     fun isVastXmlRequest(url: String): Boolean {
         val lower = url.lowercase()
-        return lower.contains("vast") || lower.contains("vmap") || lower.contains("/gampad/ads")
+        return lower.contains("vast") || lower.contains("vmap") || lower.contains("/gampad/ads") ||
+            lower.contains("adtag") || lower.contains("ad_tag") || lower.contains("vpaid")
     }
 
     companion object {
@@ -280,19 +294,33 @@ class AdBlockEngine private constructor(
         private const val CACHE_REL_PATH = "adblock/rules-cached.txt"
 
         private val VERSION_RE = Regex("""^!\s*Version:\s*(\d+)""", RegexOption.IGNORE_CASE)
+        private val YOUTUBE_AD_PLAYBACK_QUERY = Regex("""(^|&)(oad|adformat|ctier=l)(&|=|$)""", RegexOption.IGNORE_CASE)
+        private val YOUTUBE_AD_PATHS = listOf(
+            "/pagead/", "/api/stats/ads", "/ptracking", "/get_midroll_info",
+            "/youtubei/v1/log_event", "/pcs/activeview", "/ad_data_204",
+        )
+        private val VIDEO_AD_PAYLOAD_PATTERN = Regex(
+            """(/|_|-|\?)(preroll|pre-roll|midroll|mid-roll|postroll|post-roll|vast|vpaid|vmap|adbreak|ad_break|ad-break|ad_video|advideo|video_ad|videoad|adcreative|ad_creative|outstream|instream_ad|sponsored_video|promo_ad)(/|_|-|\.|\?|=|$)""",
+            RegexOption.IGNORE_CASE,
+        )
         private val AD_QUERY_PARAM = Regex(
-            "[?&](adunit|ad_slot|adurl|ad_type|vast_url|vpaid|tracking_id|pixel_id|ad_id|ad_break|prebid|popunder|clickid|click_id)=",
+            "[?&](adunit|ad_slot|adurl|ad_type|vast_url|vpaid|vmap|ad_tag|adtag|tracking_id|pixel_id|ad_id|ad_break|prebid|popunder|clickid|click_id|zoneid|zone_id)=",
             RegexOption.IGNORE_CASE,
         )
         private val MEDIA_STREAM_EXT = Regex("""\.(mp4|m4v|m4s|m4a|mp3|webm|mkv|mov|m3u8|mpd|ts|aac|opus)(\?|$)""", RegexOption.IGNORE_CASE)
-        private val AD_NUMBERED_SUBDOMAIN = Regex("""^(ads?|adserver|banner|pop|track|trk|clk|imgad|stat|stats)\d{1,3}$""")
+        private val AD_NUMBERED_SUBDOMAIN = Regex("""^(ads?|adserver|banner|pop|track|trk|clk|imgad|stat|stats|pl|zone|vast|rtb)\d{1,12}$""")
+        private val ROTATING_AD_HOST = Regex(
+            """(cpmrate|cpmgate|highcpm|profitablecpm|effectivegate|effectiverate|preferredrate|creativeformat|performanceformat|popunder|onclicka|exdynsrv|realsrv|magsrv|pemsrv|tsyndicate|doublepimp|xlirdr|mnaspm|adsterra|propeller|monetag|hilltopads|clickadu|clickadilla)""",
+            RegexOption.IGNORE_CASE,
+        )
         private val POPUP_REDIRECT_PATH = Regex(
-            """/(popunder|popup|click\.php|afu\.php|go\.php|out\.php|r\.php|redirect\.php|exit\.php|lander|offer|inpagepush)([/?]|$)""",
+            """/(popunder|popup|click\.php|afu\.php|go\.php|out\.php|r\.php|redirect\.php|exit\.php|lander|offer|inpagepush|smartlink|directlink)([/?]|$)""",
             RegexOption.IGNORE_CASE,
         )
 
         private val DEFAULT_ALWAYS_AD_PATHS = listOf(
-            "/pagead/", "/gampad/", "/vast.xml", "/vpaid/", "/ads/vast", "/ad_break", "/ptracking",
+            "/pagead/", "/gampad/", "/vast.xml", "/vpaid/", "/vmap.xml", "/ads/vast",
+            "/ad_break", "/ptracking", "/api/stats/ads", "/get_midroll_info",
         )
 
         private val AGGRESSIVE_3P_SUBDOMAINS = setOf(
@@ -302,12 +330,13 @@ class AdBlockEngine private constructor(
             "promo", "promos", "sponsor", "sponsored", "tracker", "trackers", "tracking",
             "track", "trk", "telemetry", "metrics", "analytics", "pixel", "pixels",
             "beacon", "beacons", "click", "clicks", "clk", "syndication", "vast", "vpaid",
-            "prebid", "bidder", "rtb", "hb", "ssp", "dsp", "dmp", "retarget", "aff", "affiliate",
+            "vmap", "prebid", "bidder", "rtb", "hb", "ssp", "dsp", "dmp", "retarget",
+            "aff", "affiliate", "creative", "creatives", "deliver", "delivery", "go", "out",
         )
 
         private val FIRST_PARTY_AD_SUBDOMAINS = setOf(
             "ads", "adserver", "adservice", "adsystem", "adtrack", "analytics", "telemetry",
-            "metrics", "pixel", "pixels", "popunder", "popups", "banners",
+            "metrics", "pixel", "pixels", "popunder", "popups", "banners", "vast", "vpaid",
         )
 
         private val AGGRESSIVE_3P_PATH_PATTERNS = listOf(
@@ -317,11 +346,13 @@ class AdBlockEngine private constructor(
             "/outbrain", "/taboola", "/mgid", "/exoclick", "/adsterra", "/propeller",
             "/doubleclick", "/googlesyndication", "/adframe", "/adslot", "/adunit",
             "/sponsored/", "/nativead", "/inpagepush", "/push-ad", "/vast?", "/vmap?",
+            "/preroll", "/midroll", "/vast.php", "/vast/", "/vpaid/", "/adtag", "/ad_tag",
+            "/invoke.js", "/syndication/",
         )
 
         private val AGGRESSIVE_1P_AD_PATHS = listOf(
-            "/pagead/", "/gampad/", "/adserver/", "/ads/vast", "/vast.xml", "/vpaid/",
-            "/adsbygoogle", "/popunder.js", "/inpagepush", "/api/stats/ads",
+            "/pagead/", "/gampad/", "/adserver/", "/ads/vast", "/vast.xml", "/vmap.xml", "/vpaid/",
+            "/adsbygoogle", "/popunder.js", "/inpagepush", "/api/stats/ads", "/preroll", "/midroll",
         )
 
         private val AGGRESSIVE_COSMETIC_SELECTORS = listOf(
@@ -330,10 +361,18 @@ class AdBlockEngine private constructor(
             "iframe[src*='adnxs.com']",
             "iframe[src*='exoclick']",
             "iframe[src*='exosrv']",
+            "iframe[src*='exdynsrv']",
+            "iframe[src*='realsrv']",
+            "iframe[src*='magsrv']",
+            "iframe[src*='pemsrv']",
+            "iframe[src*='tsyndicate']",
             "iframe[src*='popads']",
             "iframe[src*='adsterra']",
+            "iframe[src*='cpmrate']",
+            "iframe[src*='cpmgate']",
             "iframe[src*='juicyads']",
             "iframe[src*='trafficjunky']",
+            "iframe[src*='trafficstars']",
             "iframe[src*='taboola']",
             "iframe[src*='outbrain']",
             "iframe[src*='mgid']",
@@ -344,6 +383,24 @@ class AdBlockEngine private constructor(
             "a[href*='adsterra']",
             "a[href*='exoclick']",
             "a[href*='propellerads']",
+            "a[href*='1xbet']",
+            "a[href*='chaturbate']",
+            "a[href*='stripchat']",
+            ".vjs-ad-playing .vjs-ad-overlay",
+            ".jw-flag-ads .jw-media",
+            ".jw-ad-label",
+            ".fluid_ad_container",
+            ".fluid_ad_skip",
+            ".vast-blocker",
+            ".ima-ad-container",
+            "[class*='video-ad-']",
+            "[id*='video-ad-']",
+            "[class*='preroll']",
+            "[id*='preroll']",
+            "[class*='vast_']",
+            "[id*='vast_']",
+            "[class*='exo_']",
+            "[id*='exo_']",
         )
 
         private val OAUTH_ALLOW_HOSTS = setOf(
@@ -398,6 +455,16 @@ class AdBlockEngine private constructor(
             return if (kept.isEmpty()) "$base$fragment" else "$base?${kept.joinToString("&")}$fragment"
         }
 
+        /** Brave-style HTTPS upgrade for public web URLs (leaves localhost/LAN IPs untouched). */
+        fun upgradeToHttps(rawUrl: String): String {
+            if (!rawUrl.startsWith("http://", ignoreCase = true)) return rawUrl
+            val host = runCatching { URI(rawUrl).host?.lowercase() }.getOrNull() ?: return rawUrl
+            if (host == "localhost" || host == "127.0.0.1" || host.startsWith("192.168.") || host.startsWith("10.")) {
+                return rawUrl
+            }
+            return "https://" + rawUrl.substring(7)
+        }
+
         @Volatile
         private var instance: AdBlockEngine? = null
 
@@ -406,11 +473,11 @@ class AdBlockEngine private constructor(
             val blocked = HashSet<String>(512)
             val thirdPartyOnly = HashSet<String>(64)
             val aggressiveOnly = HashSet<String>(64)
-            val popups = HashSet<String>(128)
+            val popups = HashSet<String>(192)
             val exceptions = HashSet<String>(64)
-            val patterns = ArrayList<String>(48)
+            val patterns = ArrayList<String>(64)
             val alwaysPatterns = LinkedHashSet<String>(DEFAULT_ALWAYS_AD_PATHS)
-            val globalCosmetic = LinkedHashSet<String>(128)
+            val globalCosmetic = LinkedHashSet<String>(160)
             val domainCosmetic = HashMap<String, MutableList<String>>()
             val cosmeticEx = HashMap<String, MutableSet<String>>()
             var version = 1
@@ -426,7 +493,6 @@ class AdBlockEngine private constructor(
                 }
                 if (line.startsWith("#") && !line.startsWith("##") && !line.startsWith("#@#")) return@forEach
 
-                // 1. Cosmetic exception rules (`domain#@#selector`)
                 val cosExIdx = line.indexOf("#@#")
                 if (cosExIdx >= 0) {
                     val domainsPart = line.substring(0, cosExIdx).trim()
@@ -440,7 +506,6 @@ class AdBlockEngine private constructor(
                     return@forEach
                 }
 
-                // 2. Cosmetic hiding rules (`##selector` or `domain1,domain2##selector`)
                 val cosIdx = line.indexOf("##")
                 if (cosIdx >= 0 && !line.startsWith("@@") && !line.startsWith("||")) {
                     val domainsPart = line.substring(0, cosIdx).trim()
@@ -463,7 +528,6 @@ class AdBlockEngine private constructor(
                     return@forEach
                 }
 
-                // 3. Network rules (with optional `$options` suffix)
                 val dollarIdx = line.lastIndexOf('$')
                 val body = if (dollarIdx > 0) line.substring(0, dollarIdx).trim() else line
                 val opts = if (dollarIdx > 0) {
@@ -553,10 +617,6 @@ class AdBlockEngine private constructor(
             }
         }
 
-        /**
-         * Safely replaces cached rules only if [newRulesText] parses into a non-empty valid ruleset;
-         * preserves the previous last-known-good rules on any failure.
-         */
         fun updateCachedRules(context: Context, newRulesText: String): Boolean {
             val parsed = runCatching { parse(newRulesText) }.getOrNull() ?: return false
             if (parsed.ruleCount < 10) return false
@@ -574,7 +634,6 @@ class AdBlockEngine private constructor(
             }.getOrDefault(false)
         }
 
-        /** Resets cached rules back to the bundled ruleset shipped in the APK. */
         fun resetToBundled(context: Context): AdBlockEngine {
             runCatching { File(context.filesDir, CACHE_REL_PATH).delete() }
             synchronized(this) { instance = null }
@@ -621,7 +680,7 @@ class AdBlockEngine private constructor(
         }
 
         private val FALLBACK_RULES = """
-            ! Version: 2
+            ! Version: 3
             @@||fbcdn.net^
             @@||fbsbx.com^
             @@||googlevideo.com^
