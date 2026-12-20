@@ -238,9 +238,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
         // Facebook share/r links are redirect tokens, not extractor URLs. Resolve them in
         // WebView first so Facebook can redirect to the real Reel/post URL with the user's session.
-        val facebookShare = Platforms.of(link) == Platforms.Platform.FACEBOOK &&
-            runCatching { java.net.URI(link).path.orEmpty().startsWith("/share/r/") }.getOrDefault(false)
-        if (facebookShare) {
+        if (Platforms.isFacebookShareLink(link)) {
             job?.cancel()
             _state.update {
                 it.copy(
