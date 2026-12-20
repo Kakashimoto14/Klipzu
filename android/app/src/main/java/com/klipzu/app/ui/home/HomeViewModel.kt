@@ -235,6 +235,23 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(input = link, loading = false, media = null, pick = null, error = str(R.string.err_drm_service), errorKind = ErrorKind.DRM, errorDetail = null, canTryBrowser = false, signInSite = null) }
             return
         }
+
+        // Facebook share/r links are redirect tokens, not extractor URLs. Resolve them in
+        // WebView first so Facebook can redirect to the real Reel/post URL with the user's session.
+        val facebookShare = Platforms.of(link) == Platforms.Platform.FACEBOOK &&
+            runCatching { java.net.URI(link).path.orEmpty().startsWith("/share/r/") }.getOrDefault(false)
+        if (facebookShare) {
+            job?.cancel()
+            _state.update {
+                it.copy(
+                    input = link, loading = false, media = null, pick = null,
+                    error = "Opening the Facebook share link in Browser Mode. Wait for the post to load, then tap Download.",
+                    errorKind = ErrorKind.INVALID_URL, errorDetail = null, canTryBrowser = true, signInSite = null,
+                )
+            }
+            _openBrowser.tryEmit(link)
+            return
+        }
         // Trying again after an error, or looking up the same link again: really ask the site.
         if (_state.value.error != null || _state.value.media?.url == link) Engine.forget(link)
         job?.cancel()
