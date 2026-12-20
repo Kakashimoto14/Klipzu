@@ -1,12 +1,14 @@
 package com.klipzu.app.ui.home
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -89,6 +91,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -124,20 +127,19 @@ import com.klipzu.app.update.AppUpdater
 
 private data class SiteTile(
     val label: String,
-    val badge: String,
     val url: String,
-    val tint: Color,
+    @param:DrawableRes val logoRes: Int,
 )
 
 private val HOME_SITES = listOf(
-    SiteTile("Facebook", "f", "https://m.facebook.com/", Color(0xFF1877F2)),
-    SiteTile("YouTube", "YT", "https://m.youtube.com/", Color(0xFFFF0033)),
-    SiteTile("TikTok", "TT", "https://www.tiktok.com/", Color(0xFF00C2B2)),
-    SiteTile("Instagram", "IG", "https://www.instagram.com/", Color(0xFFE1306C)),
-    SiteTile("X", "X", "https://x.com/", Color(0xFF6B7280)),
-    SiteTile("Reddit", "r/", "https://www.reddit.com/", Color(0xFFFF4500)),
-    SiteTile("Vimeo", "V", "https://vimeo.com/", Color(0xFF1AB7EA)),
-    SiteTile("Web", "Web", "https://www.google.com/", Color(0xFF5C7CFA)),
+    SiteTile("Facebook", "https://m.facebook.com/", R.drawable.ic_logo_facebook),
+    SiteTile("YouTube", "https://m.youtube.com/", R.drawable.ic_logo_youtube),
+    SiteTile("TikTok", "https://www.tiktok.com/", R.drawable.ic_logo_tiktok),
+    SiteTile("Instagram", "https://www.instagram.com/", R.drawable.ic_logo_instagram),
+    SiteTile("X", "https://x.com/", R.drawable.ic_logo_x),
+    SiteTile("Reddit", "https://www.reddit.com/", R.drawable.ic_logo_reddit),
+    SiteTile("Vimeo", "https://vimeo.com/", R.drawable.ic_logo_vimeo),
+    SiteTile("Google", "https://www.google.com/", R.drawable.ic_logo_google),
 )
 
 @Suppress("DEPRECATION")
@@ -424,23 +426,11 @@ private fun QuickSitesGrid(onOpenSite: (String) -> Unit) {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(44.dp),
-                                    shape = CircleShape,
-                                    color = site.tint.copy(alpha = 0.14f),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (site.label == "Web") {
-                                            Icon(Icons.Rounded.Public, null, Modifier.size(20.dp), tint = site.tint)
-                                        } else {
-                                            Text(
-                                                site.badge,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = site.tint,
-                                            )
-                                        }
-                                    }
-                                }
+                                Image(
+                                    painter = painterResource(site.logoRes),
+                                    contentDescription = site.label,
+                                    modifier = Modifier.size(46.dp).clip(CircleShape),
+                                )
                                 Text(
                                     site.label,
                                     style = MaterialTheme.typography.labelSmall,
@@ -644,7 +634,16 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
     KlipzuCard(modifier = Modifier.animateContentSize()) {
         // 1. Clean media header
         Row(Modifier.padding(Space.l), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-            Box(Modifier.width(96.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+            Box(
+                Modifier.width(96.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                val fallbackIcon = when (media.kind) {
+                    Media.Kind.AUDIO -> Icons.Rounded.AudioFile
+                    Media.Kind.PHOTOS -> Icons.Rounded.Image
+                    Media.Kind.VIDEO -> Icons.Rounded.Movie
+                }
+                Icon(fallbackIcon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(30.dp))
                 AsyncImage(model = media.thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 val badge = when {
                     media.kind != Media.Kind.PHOTOS -> Format.duration(media.durationSec)

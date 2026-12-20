@@ -193,4 +193,103 @@ class BrowserAdBlockAndCandidateTest {
             AdBlockEngine.stripTrackingParams("https://www.facebook.com/reel/1130066219853409/?fbclid=XYZ&utm_medium=social"),
         )
     }
+
+    @Test
+    fun shieldsV3BlocksInVideoAdsYoutubeStreamsAndUpgradesHttps() {
+        val blocker = bundledEngine()
+        assertTrue("Expected Shields v3+", blocker.rulesVersion >= 3)
+        assertTrue("Expected 400+ network rules", blocker.networkRuleCount >= 400)
+
+        val ytPage = "https://m.youtube.com/watch?v=abc123"
+        val streamPage = "https://movies-stream.example/watch/99"
+
+        // YouTube video-ad playback streams & ad endpoints MUST be blocked while real videos play!
+        assertTrue(blocker.shouldBlock("https://rr2---sn-abc.googlevideo.com/videoplayback?expire=1&oad=1&ctier=L", ytPage))
+        assertTrue(blocker.shouldBlock("https://m.youtube.com/api/stats/ads?adunit=1", ytPage))
+        assertTrue(blocker.shouldBlock("https://m.youtube.com/ptracking?video_id=1", ytPage))
+        assertFalse(blocker.shouldBlock("https://rr2---sn-abc.googlevideo.com/videoplayback?expire=1&itag=18&mime=video/mp4", ytPage))
+
+        // Rotating streaming-site video-ad .mp4/.m3u8 payloads MUST be blocked, while real movies play!
+        assertTrue(blocker.shouldBlock("https://cdn-random-9.unlisted.xyz/preroll/casino_ad.mp4", streamPage))
+        assertTrue(blocker.shouldBlock("https://cdn-random-9.unlisted.xyz/vast/video_ad_720p.m3u8", streamPage))
+        assertTrue(blocker.shouldBlock("https://pl99887766.profitablecpmrate.com/a/b/invoke.js", streamPage))
+        assertTrue(blocker.shouldBlock("https://vast.yomeno.xyz/vast.xml", streamPage))
+        assertFalse(blocker.shouldBlock("https://edge-video-01.independent-host.net/movies/episode_01_1080p.mp4", streamPage))
+
+        // Brave HTTPS upgrade upgrades public HTTP links while keeping localhost untouched
+        assertEquals("https://example.com/watch?v=1", AdBlockEngine.upgradeToHttps("http://example.com/watch?v=1"))
+        assertEquals("http://localhost:8080/test", AdBlockEngine.upgradeToHttps("http://localhost:8080/test"))
+        assertEquals("http://192.168.1.5/video.mp4", AdBlockEngine.upgradeToHttps("http://192.168.1.5/video.mp4"))
+
+        // BraveShieldsJs scriptlet payload includes YouTube JSON ad pruner, VAST fetch/XHR intercept, & google.ima surrogate
+        val script = com.klipzu.app.ui.browser.BraveShieldsJs.buildInjectScript("ins.adsbygoogle{display:none}", aggressive = true, blockPopups = true)
+        assertTrue(script.contains("pruneYoutubeAds"))
+        assertTrue(script.contains("adPlacements"))
+        assertTrue(script.contains("window.google.ima"))
+        assertTrue(script.contains("EMPTY_VAST"))
+    }
+
+    @Test
+    fun browserMediaHelperExtractsSmartTitlesThumbnailsAndSizes() {
+        val shortsUrl = "https://m.youtube.com/shorts/dQw4w9WgXcQ?feature=share"
+        assertEquals("dQw4w9WgXcQ", com.klipzu.app.ui.browser.BrowserMediaHelper.extractYouTubeVideoId(shortsUrl))
+        assertEquals(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            com.klipzu.app.ui.browser.BrowserMediaHelper.resolveThumbnail(listOf(null, ""), shortsUrl),
+        )
+
+        // Never returns generic "YouTube" when a real title or author/id exists
+        assertEquals(
+            "Oh bae look at this wig",
+            com.klipzu.app.ui.browser.BrowserMediaHelper.smartTitle(
+                listOf("YouTube", "(2) Oh bae look at this wig - YouTube"),
+                shortsUrl,
+            ),
+        )
+        assertEquals(
+            "CreatorName · YouTube",
+            com.klipzu.app.ui.browser.BrowserMediaHelper.smartTitle(
+                listOf("YouTube", "m.youtube.com"),
+                shortsUrl,
+                uploader = "CreatorName",
+            ),
+        )
+
+        // Audio options include accurate duration-based size estimates (~1.4 MB for 59s @ 192kbps)
+        val audioOpts = com.klipzu.app.ui.browser.BrowserMediaHelper.buildDirectAudioOptions(
+            "https://cdn.example.com/clip.mp4",
+            emptyMap(),
+            durationSec = 59.0,
+        )
+        assertEquals(4, audioOpts.size)
+        val mp3192 = audioOpts.first()
+        assertNotNull(mp3192.sizeBytes)
+        assertTrue(mp3192.sizeBytes!! in 1_300_000L..1_500_000L)
+        assertEquals("720p", com.klipzu.app.ui.browser.BrowserMediaHelper.resolutionLabel(720))
+        assertEquals("1080p", com.klipzu.app.ui.browser.BrowserMediaHelper.resolutionLabel(1080))
+    }
+
+    @Test
+    fun youtubeVideoplaybackAudioAndBufferDeduplication() {
+        val blocker = bundledEngine()
+        val engine = MediaCandidateEngine(blocker)
+        val ytPage = "https://m.youtube.com/shorts/dQw4w9WgXcQ"
+        val now = 1_750_000_000_000L
+
+        val audio1 = engine.observe(
+            "https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1900000000&id=1&itag=140&mime=audio%2Fmp4&rn=1&rbuf=0&ump=1&srfvp=1",
+            ytPage,
+            nowMs = now,
+        )
+        assertNotNull(audio1)
+        assertEquals(MediaCandidateEngine.Kind.AUDIO, audio1!!.kind)
+
+        // Same stream with rotating YouTube buffer params (rn, rbuf, cpn, pot) MUST deduplicate
+        engine.observe(
+            "https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1900000000&id=1&itag=140&mime=audio%2Fmp4&rn=9&rbuf=12400&cpn=xyz&pot=abc",
+            ytPage,
+            nowMs = now + 500L,
+        )
+        assertEquals(1, engine.ranked(nowMs = now + 500L).size)
+    }
 }

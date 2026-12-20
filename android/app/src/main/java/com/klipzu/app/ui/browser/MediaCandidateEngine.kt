@@ -203,11 +203,13 @@ class MediaCandidateEngine(
     private fun classifyKind(url: String, uri: URI, mimeType: String?, source: Source): Kind? {
         val mime = mimeType?.lowercase().orEmpty()
         val path = uri.rawPath.orEmpty().lowercase()
+        val lowerUrl = url.lowercase()
         return when {
             path.endsWith(".m3u8") || "mpegurl" in mime -> Kind.HLS
             path.endsWith(".mpd") || "dash+xml" in mime -> Kind.DASH
-            VIDEO_EXT.containsMatchIn(url) || mime.startsWith("video/") -> Kind.PROGRESSIVE_VIDEO
+            lowerUrl.contains("mime=audio") || lowerUrl.contains("mime%3daudio") -> Kind.AUDIO
             AUDIO_EXT.containsMatchIn(url) || mime.startsWith("audio/") -> Kind.AUDIO
+            VIDEO_EXT.containsMatchIn(url) || mime.startsWith("video/") -> Kind.PROGRESSIVE_VIDEO
             source == Source.HTML5_VIDEO_DOM -> Kind.PROGRESSIVE_VIDEO
             // Known video CDN playback endpoints without extension (e.g. googlevideo /videoplayback, fbcdn /v/)
             VIDEO_ENDPOINT_HINT.containsMatchIn(url) -> Kind.PROGRESSIVE_VIDEO
@@ -292,6 +294,7 @@ class MediaCandidateEngine(
         private val VOLATILE_QUERY_KEYS = setOf(
             "bytestart", "byteend", "range", "_", "cb", "cachebuster", "rnd", "t", "ts",
             "fbclid", "utm_source", "utm_medium", "utm_campaign", "nc_cat", "ccb",
+            "rn", "rbuf", "ump", "srfvp", "cver", "cpn", "pot", "alr",
         )
         private val KNOWN_CDN_SUFFIXES = listOf(
             "fbcdn.net", "fbsbx.com", "cdninstagram.com", "tiktokcdn.com", "tiktokcdn-us.com",

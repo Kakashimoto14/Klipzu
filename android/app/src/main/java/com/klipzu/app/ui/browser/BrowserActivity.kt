@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -30,6 +31,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +73,6 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -105,10 +106,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -118,6 +122,7 @@ import androidx.webkit.ProxyController
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import coil3.compose.AsyncImage
+import com.klipzu.app.R
 import com.klipzu.app.data.Profile
 import com.klipzu.app.data.Redact
 import com.klipzu.app.data.Settings
@@ -143,6 +148,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -175,17 +181,23 @@ class BrowserActivity : ComponentActivity() {
         private const val EXTRA_SIGN_IN = "sign_in"
         private const val TAG = "KlipzuBrowser"
 
+        data class QuickSite(
+            val name: String,
+            val url: String,
+            @param:DrawableRes val logoRes: Int,
+        )
+
         val QUICK_SITES = listOf(
-            "Facebook" to "https://m.facebook.com/",
-            "YouTube" to "https://m.youtube.com/",
-            "TikTok" to "https://www.tiktok.com/",
-            "Instagram" to "https://www.instagram.com/",
-            "X" to "https://x.com/",
-            "Bilibili" to "https://m.bilibili.com/",
-            "Reddit" to "https://www.reddit.com/",
-            "Vimeo" to "https://vimeo.com/",
-            "SoundCloud" to "https://m.soundcloud.com/",
-            "Google" to "https://www.google.com/",
+            QuickSite("Facebook", "https://m.facebook.com/", R.drawable.ic_logo_facebook),
+            QuickSite("YouTube", "https://m.youtube.com/", R.drawable.ic_logo_youtube),
+            QuickSite("TikTok", "https://www.tiktok.com/", R.drawable.ic_logo_tiktok),
+            QuickSite("Instagram", "https://www.instagram.com/", R.drawable.ic_logo_instagram),
+            QuickSite("X", "https://x.com/", R.drawable.ic_logo_x),
+            QuickSite("Bilibili", "https://m.bilibili.com/", R.drawable.ic_logo_bilibili),
+            QuickSite("Reddit", "https://www.reddit.com/", R.drawable.ic_logo_reddit),
+            QuickSite("Vimeo", "https://vimeo.com/", R.drawable.ic_logo_vimeo),
+            QuickSite("SoundCloud", "https://m.soundcloud.com/", R.drawable.ic_logo_soundcloud),
+            QuickSite("Google", "https://www.google.com/", R.drawable.ic_logo_google),
         )
 
         fun open(context: Context, url: String = "https://www.google.com/") {
@@ -203,22 +215,31 @@ class BrowserActivity : ComponentActivity() {
 
         /**
          * Read-only DOM probe (NO @JavascriptInterface):
-         * 1. Reads `<video>` / `<source>` URLs, poster thumbnail, duration, and active playback state
-         * 2. Reads canonical URL, `og:title`, and `og:image`
-         * 3. On Facebook pages, extracts embedded `browser_native_*` / `playable_url*` / `dash_manifest`
-         *    snippets straight from the already-rendered authenticated `<script>` tags!
+         * 1. Reads live SPA `location.href`, active `<video>` URLs, resolution (`videoHeight`), duration, & poster
+         * 2. Extracts smart active title & author across YouTube Shorts/Watch SPAs, Facebook, TikTok, and generic sites
+         * 3. Resolves best thumbnail (`poster`, YouTube `videoDetails`, `og:image`, `twitter:image`, or live `<video>` frame)
+         * 4. On Facebook pages, extracts embedded `browser_native_*` / `playable_url*` / `dash_manifest` scripts
          */
         private val DOM_PROBE_JS = """
             (function() {
               try {
+                var href = location.href || null;
                 var urls = [];
                 var poster = null;
                 var duration = null;
+                var videoHeight = 0;
                 var hasVideoEl = false;
+                var activeVid = null;
                 var vids = document.querySelectorAll('video');
                 for (var i = 0; i < vids.length; i++) {
                   var v = vids[i];
+                  var rect = v.getBoundingClientRect ? v.getBoundingClientRect() : { width: 0, height: 0, top: 0 };
+                  var visible = rect.width > 80 && rect.height > 80 && rect.bottom > 0 && rect.top < (window.innerHeight || 900);
                   if (v.videoWidth > 120 || v.readyState >= 1 || v.currentSrc || v.src) hasVideoEl = true;
+                  if ((!v.paused && visible) || (!activeVid && visible && (v.readyState >= 1 || v.videoHeight > 0))) {
+                    activeVid = v;
+                  }
+                  if (v.videoHeight > videoHeight) videoHeight = v.videoHeight;
                   if (!poster && v.poster && v.poster.indexOf('http') === 0) poster = v.poster;
                   if (!duration && v.duration && isFinite(v.duration) && v.duration > 0) duration = v.duration;
                   if (v.currentSrc && v.currentSrc.indexOf('http') === 0) urls.push(v.currentSrc);
@@ -228,6 +249,12 @@ class BrowserActivity : ComponentActivity() {
                     if (srcs[j].src && srcs[j].src.indexOf('http') === 0) urls.push(srcs[j].src);
                   }
                 }
+                if (activeVid) {
+                  if (activeVid.duration && isFinite(activeVid.duration) && activeVid.duration > 0) duration = activeVid.duration;
+                  if (activeVid.videoHeight > 0) videoHeight = activeVid.videoHeight;
+                  if (activeVid.poster && activeVid.poster.indexOf('http') === 0) poster = activeVid.poster;
+                }
+
                 var canon = null;
                 var linkEl = document.querySelector('link[rel="canonical"]');
                 if (linkEl && linkEl.href) canon = linkEl.href;
@@ -235,15 +262,79 @@ class BrowserActivity : ComponentActivity() {
                   var og = document.querySelector('meta[property="og:url"]');
                   if (og && og.content) canon = og.content;
                 }
-                var ogTitle = null;
-                var ogT = document.querySelector('meta[property="og:title"]');
-                if (ogT && ogT.content) ogTitle = ogT.content;
-                var ogImg = null;
-                var ogI = document.querySelector('meta[property="og:image"]');
-                if (ogI && ogI.content) ogImg = ogI.content;
+
+                function firstText(sels) {
+                  for (var k = 0; k < sels.length; k++) {
+                    var el = document.querySelector(sels[k]);
+                    if (el) {
+                      var t = (el.textContent || el.getAttribute('content') || '').replace(/\s+/g, ' ').trim();
+                      if (t.length >= 2) return t;
+                    }
+                  }
+                  return null;
+                }
+
+                var activeTitle = null;
+                var author = null;
+                var ytThumb = null;
+                var host = (location.hostname || '').toLowerCase();
+
+                if (host.indexOf('youtube.com') !== -1) {
+                  // YouTube Shorts & Watch mobile SPA live DOM title & channel
+                  activeTitle = firstText([
+                    'ytm-reel-video-renderer[is-active] yt-shorts-video-title-view-model',
+                    'ytm-reel-video-renderer[is-active] h2.reel-player-header-title',
+                    'ytm-reel-video-renderer[is-active] .ytShortsVideoTitleViewModelShortsVideoTitle',
+                    'ytm-reel-video-renderer[is-active] .reel-player-header-title',
+                    'yt-shorts-video-title-view-model',
+                    '.ytShortsVideoTitleViewModelShortsVideoTitle',
+                    'h2.reel-player-header-title',
+                    '.slim-video-information-title .yt-core-attributed-string',
+                    '.slim-video-information-title',
+                    'h2.slim-video-information-title',
+                    'h1.ytd-watch-metadata'
+                  ]);
+                  author = firstText([
+                    'ytm-reel-video-renderer[is-active] .ytReelChannelBarViewModelChannelName',
+                    '.ytReelChannelBarViewModelChannelName',
+                    '.slim-owner-channel-name',
+                    'ytm-reel-player-header-renderer a'
+                  ]);
+                  try {
+                    var vd = window.ytInitialPlayerResponse && window.ytInitialPlayerResponse.videoDetails;
+                    if (vd) {
+                      var idInHref = (href || '').match(/(?:shorts\/|[?&]v=)([A-Za-z0-9_-]{11})/);
+                      if (!idInHref || vd.videoId === idInHref[1]) {
+                        if (!activeTitle && vd.title) activeTitle = vd.title;
+                        if (!author && vd.author) author = vd.author;
+                        var thumbs = vd.thumbnail && vd.thumbnail.thumbnails;
+                        if (thumbs && thumbs.length > 0) ytThumb = thumbs[thumbs.length - 1].url;
+                      }
+                    }
+                  } catch (_) {}
+                }
+
+                var ogTitle = firstText(['meta[property="og:title"]', 'meta[name="twitter:title"]']);
+                var h1Title = firstText(['h1', 'article h2', '[data-testid*="title"]']);
+                var ogImg = firstText(['meta[property="og:image"]', 'meta[name="twitter:image"]', 'meta[property="og:image:secure_url"]']);
+
+                var bestThumb = poster || ytThumb || ogImg || null;
+                var frameData = null;
+                // Fallback live frame snapshot ONLY if no HTTP thumbnail exists on a generic site
+                if (!bestThumb && host.indexOf('youtube.com') === -1 && activeVid && activeVid.videoWidth > 60 && activeVid.videoHeight > 60) {
+                  try {
+                    var cv = document.createElement('canvas');
+                    var w = 320;
+                    var h = Math.max(120, Math.round(w * (activeVid.videoHeight / activeVid.videoWidth)));
+                    cv.width = w;
+                    cv.height = h;
+                    cv.getContext('2d').drawImage(activeVid, 0, 0, w, h);
+                    frameData = cv.toDataURL('image/jpeg', 0.65);
+                  } catch (_) {}
+                }
 
                 var fbChunks = [];
-                if (location.hostname.indexOf('facebook.com') !== -1) {
+                if (host.indexOf('facebook.com') !== -1) {
                   var scripts = document.querySelectorAll('script');
                   for (var s = 0; s < scripts.length; s++) {
                     var txt = scripts[s].textContent || '';
@@ -259,26 +350,37 @@ class BrowserActivity : ComponentActivity() {
                   }
                 }
                 return JSON.stringify({
+                  href: href,
                   canonical: canon,
-                  title: ogTitle || document.title || null,
-                  thumbnail: poster || ogImg,
+                  activeTitle: activeTitle,
+                  ogTitle: ogTitle,
+                  h1Title: h1Title,
+                  docTitle: document.title || null,
+                  author: author,
+                  thumbnail: bestThumb,
+                  frameData: frameData,
                   duration: duration,
+                  videoHeight: videoHeight,
                   hasVideoEl: hasVideoEl,
                   videos: urls,
                   fbHtml: fbChunks.join('\n')
                 });
               } catch (e) {
-                return JSON.stringify({ canonical: null, videos: [], hasVideoEl: false, fbHtml: '' });
+                return JSON.stringify({ href: location.href || null, canonical: null, videos: [], hasVideoEl: false, fbHtml: '' });
               }
             })();
         """.trimIndent()
     }
 
     private data class DomSnapshot(
+        val href: String?,
         val canonical: String?,
         val title: String?,
+        val author: String?,
         val thumbnail: String?,
+        val frameDataUrl: String?,
         val durationSec: Double?,
+        val videoHeight: Int?,
         val hasVideoEl: Boolean,
         val videos: List<String>,
         val fbHtml: String,
@@ -394,6 +496,16 @@ class BrowserActivity : ComponentActivity() {
         shieldsBlockPopupsVolatile = shieldsBlockPopups
         shieldsCosmeticVolatile = shieldsCosmeticFilter
         shieldsStripTrackersVolatile = shieldsStripTrackers
+        val acceptThirdParty = signInSite != null || !shieldsUpVolatile
+        webView?.let { wv ->
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, acceptThirdParty) }
+            } else {
+                runOnUiThread {
+                    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, acceptThirdParty) }
+                }
+            }
+        }
     }
 
     private fun recordBlockedDecision(decision: AdBlockEngine.Decision) {
@@ -448,19 +560,23 @@ class BrowserActivity : ComponentActivity() {
 
     private fun navigateTo(rawInput: String) {
         val resolved = MediaCandidateEngine.resolveBrowserInput(rawInput)
-        val target = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(resolved) else resolved
+        val upgraded = if (adBlockingEnabled) AdBlockEngine.upgradeToHttps(resolved) else resolved
+        val target = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
         bannerNotice = null
         pageUrl = target
         syncShieldsVolatiles(target)
         addressText = displayUrl(target)
-        webView?.loadUrl(target)
+        webView?.loadUrl(target, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
     private fun isVideoReadyOnPage(): Boolean {
         if (signInSite != null) return false
         if (rankedCandidates.any { it.kind != MediaCandidateEngine.Kind.AUDIO && it.confidence >= 50 }) return true
-        val norm = FacebookUrl.normalize(effectivePageUrl())
+        val liveUrl = effectivePageUrl()
+        if (BrowserMediaHelper.extractYouTubeVideoId(liveUrl) != null) return true
+        val norm = FacebookUrl.normalize(liveUrl)
         if (norm.isCanonicalMedia && domHasVideo) return true
+        if (domHasVideo && com.klipzu.app.ui.Platforms.isSupportedAutoAnalyzeUrl(liveUrl)) return true
         return domHasVideo && rankedCandidates.isNotEmpty()
     }
 
@@ -791,7 +907,6 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
-    @OptIn(ExperimentalLayoutApi::class)
     @androidx.compose.runtime.Composable
     private fun QuickSitesSheet(onPick: (String) -> Unit) {
         Column(
@@ -804,16 +919,35 @@ class BrowserActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Space.s),
-                verticalArrangement = Arrangement.spacedBy(Space.s),
-            ) {
-                QUICK_SITES.forEach { (name, url) ->
-                    AssistChip(
-                        onClick = { onPick(url) },
-                        label = { Text(name) },
-                        leadingIcon = { Icon(Icons.Rounded.Public, null, Modifier.size(16.dp)) },
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                QUICK_SITES.chunked(5).forEach { rowSites ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        rowSites.forEach { site ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { onPick(site.url) }
+                                    .padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Image(
+                                    painter = painterResource(site.logoRes),
+                                    contentDescription = site.name,
+                                    modifier = Modifier.size(44.dp).clip(CircleShape),
+                                )
+                                Text(
+                                    site.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(Space.xl))
@@ -843,25 +977,51 @@ class BrowserActivity : ComponentActivity() {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
-                        .width(88.dp)
+                        .width(96.dp)
                         .aspectRatio(16f / 10f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 ) {
-                    AsyncImage(
-                        model = media.thumbnail,
+                    Icon(
+                        if (media.hasVideo) Icons.Rounded.Movie else Icons.Rounded.MusicNote,
                         contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.align(Alignment.Center).size(26.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                     )
+                    val thumbModel: Any? = remember(media.thumbnail) {
+                        val t = media.thumbnail
+                        if (t != null && t.startsWith("data:image/", ignoreCase = true) && t.contains("base64,")) {
+                            runCatching { android.util.Base64.decode(t.substringAfter("base64,"), android.util.Base64.DEFAULT) }.getOrNull()
+                        } else t
+                    }
+                    if (thumbModel != null) {
+                        AsyncImage(
+                            model = thumbModel,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     Format.duration(media.durationSec)?.let { dur ->
-                        Pill(dur, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+                        Pill(
+                            dur,
+                            Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                            color = Color.Black.copy(alpha = 0.74f),
+                            contentColor = Color.White,
+                        )
                     }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(media.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        Text(media.site, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            listOfNotNull(media.uploader, media.site).distinct().joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                         if (extraStreamCount > 1) {
                             TextButton(onClick = onSwitchSource) { Text("Other streams ($extraStreamCount)") }
                         }
@@ -1049,15 +1209,29 @@ class BrowserActivity : ComponentActivity() {
         if (extracting) return@withLock
         extracting = true
         try {
+            // Sync live SPA URL (critical for YouTube Shorts/Watch, Facebook Reels, TikTok!)
+            val liveHref = domSnap?.href?.takeIf { it.startsWith("http") }
+            if (liveHref != null && liveHref != pageUrl) {
+                pageUrl = liveHref
+                syncShieldsVolatiles(liveHref)
+                if (!addressFocused) addressText = displayUrl(liveHref)
+            }
+
             refreshCandidateList()
             val resolvedUrl = effectivePageUrl()
             val fbNorm = FacebookUrl.normalize(resolvedUrl)
             val cookieHeader = buildCookieHeader(listOf(pageUrl, resolvedUrl, "https://www.facebook.com/", "https://m.facebook.com/"))
+            val smartFallbackTitle = BrowserMediaHelper.smartTitle(
+                candidates = listOf(domSnap?.title, pageTitle),
+                pageUrl = resolvedUrl,
+                uploader = domSnap?.author,
+            )
+            val smartFallbackThumb = BrowserMediaHelper.resolveThumbnail(
+                candidates = listOf(domSnap?.thumbnail, pageThumbnail),
+                pageUrl = resolvedUrl,
+            ) ?: domSnap?.frameDataUrl
 
             // 1. FACEBOOK FAST PATH (completely avoids yt-dlp's curl_cffi impersonation crash!):
-            //    a) Parse embedded JSON/DASH directly from the live authenticated WebView DOM
-            //    b) Combine with captured fbcdn.net streams (stripped of MSE bytestart/byteend)
-            //    c) Fall back to native OkHttp FacebookExtractor.extract()
             if (fbNorm.isFacebook) {
                 if (fbNorm.needsRedirectResolution && rankedCandidates.isEmpty() && domSnap?.fbHtml.isNullOrBlank()) {
                     bannerNotice = "Waiting for Facebook to finish loading the Reel. Play the video, then tap Download."
@@ -1069,13 +1243,14 @@ class BrowserActivity : ComponentActivity() {
                     FacebookExtractor.extract(
                         url = resolvedUrl,
                         cookieHeader = cookieHeader,
-                        fallbackTitle = domSnap.title ?: pageTitle,
+                        fallbackTitle = smartFallbackTitle,
                         preloadedHtml = fbHtml,
                     )
                 }
                 if (domMedia != null && (domMedia.hasVideo || domMedia.hasAudio)) {
                     downloadSheetMedia = domMedia.copy(
-                        thumbnail = domMedia.thumbnail ?: domSnap.thumbnail ?: pageThumbnail,
+                        title = BrowserMediaHelper.smartTitle(listOf(domMedia.title, domSnap.title, pageTitle), resolvedUrl, domMedia.uploader ?: domSnap.author),
+                        thumbnail = BrowserMediaHelper.resolveThumbnail(listOf(domMedia.thumbnail, smartFallbackThumb), resolvedUrl) ?: domSnap.frameDataUrl,
                         durationSec = domMedia.durationSec ?: domSnap.durationSec ?: pageDurationSec,
                     )
                     return@withLock
@@ -1086,8 +1261,8 @@ class BrowserActivity : ComponentActivity() {
                 if (fbStreams.isNotEmpty()) {
                     val streamMedia = FacebookExtractor.buildFromCapturedStreams(
                         pageUrl = resolvedUrl,
-                        title = domSnap?.title ?: pageTitle,
-                        thumbnail = domSnap?.thumbnail ?: pageThumbnail,
+                        title = smartFallbackTitle,
+                        thumbnail = smartFallbackThumb,
                         durationSec = domSnap?.durationSec ?: pageDurationSec,
                         streams = fbStreams,
                         cookieHeader = cookieHeader,
@@ -1102,11 +1277,12 @@ class BrowserActivity : ComponentActivity() {
                 val nativeMedia = FacebookExtractor.extract(
                     url = resolvedUrl,
                     cookieHeader = cookieHeader,
-                    fallbackTitle = domSnap?.title ?: pageTitle,
+                    fallbackTitle = smartFallbackTitle,
                 )
                 if (nativeMedia != null && (nativeMedia.hasVideo || nativeMedia.hasAudio)) {
                     downloadSheetMedia = nativeMedia.copy(
-                        thumbnail = nativeMedia.thumbnail ?: domSnap?.thumbnail ?: pageThumbnail,
+                        title = BrowserMediaHelper.smartTitle(listOf(nativeMedia.title, domSnap?.title, pageTitle), resolvedUrl, nativeMedia.uploader ?: domSnap?.author),
+                        thumbnail = BrowserMediaHelper.resolveThumbnail(listOf(nativeMedia.thumbnail, smartFallbackThumb), resolvedUrl) ?: domSnap?.frameDataUrl,
                         durationSec = nativeMedia.durationSec ?: domSnap?.durationSec ?: pageDurationSec,
                     )
                     return@withLock
@@ -1116,22 +1292,32 @@ class BrowserActivity : ComponentActivity() {
                 return@withLock
             }
 
-            // 2. UNIVERSAL ANY-SITE PATH (YouTube, TikTok, Instagram, X, Bilibili, streaming/news/any web site):
+            // 2. UNIVERSAL ANY-SITE PATH (YouTube Shorts/Watch, TikTok, Instagram, X, Bilibili, any web site):
             val s = appSettings.current()
             val extras = RequestExtras(
                 cookiesFile = writeCookies(listOf(pageUrl, resolvedUrl)).absolutePath,
                 userAgent = userAgent,
                 referer = null,
-                pageTitle = domSnap?.title ?: pageTitle,
+                pageTitle = smartFallbackTitle,
             )
 
-            // 2a. Try yt-dlp on the canonical page URL first (gets all qualities & metadata for 1,800+ sites)
-            val pageMedia = runCatching {
-                Engine.analyze(resolvedUrl, s.allowHdr, s.preferH264, s.secureDns, extras)
+            // 2a. Try yt-dlp on the live canonical/SPA page URL first (gets all qualities, exact sizes, thumbnail, & title!)
+            // Normalize mobile YouTube host to www.youtube.com so InnerTube/yt-dlp resolves full streams cleanly,
+            // and if mobile WebView cookies fail (consent/stale session), retry once with a clean public lookup.
+            val analyzeUrl = resolvedUrl.replaceFirst(Regex("(?i)^https?://m\\.youtube\\.com/"), "https://www.youtube.com/")
+            val pageMedia = (runCatching {
+                Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, extras)
             }.getOrNull()?.takeIf { it.hasVideo || it.hasAudio || it.photos.isNotEmpty() }
+                ?: runCatching {
+                    Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, null)
+                }.getOrNull()?.takeIf { it.hasVideo || it.hasAudio || it.photos.isNotEmpty() })
 
             if (pageMedia != null) {
-                downloadSheetMedia = pageMedia
+                downloadSheetMedia = pageMedia.copy(
+                    title = BrowserMediaHelper.smartTitle(listOf(pageMedia.title, domSnap?.title, pageTitle), resolvedUrl, pageMedia.uploader ?: domSnap?.author),
+                    thumbnail = BrowserMediaHelper.resolveThumbnail(listOf(pageMedia.thumbnail, smartFallbackThumb), resolvedUrl) ?: domSnap?.frameDataUrl,
+                    durationSec = pageMedia.durationSec ?: domSnap?.durationSec ?: pageDurationSec,
+                )
                 return@withLock
             }
 
@@ -1163,49 +1349,67 @@ class BrowserActivity : ComponentActivity() {
 
     private suspend fun extractSingleStreamInner(cand: MediaCandidateEngine.Candidate, domSnap: DomSnapshot?) {
         val s = appSettings.current()
-        val cookieHeader = buildCookieHeader(listOf(pageUrl, cand.url))
+        val resolvedUrl = effectivePageUrl()
+        val cookieHeader = buildCookieHeader(listOf(pageUrl, resolvedUrl, cand.url))
         val headers = buildMap {
             userAgent?.let { put("User-Agent", it) }
-            put("Referer", pageUrl)
+            put("Referer", resolvedUrl)
             if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
         }
 
-        // For progressive direct MP4/WebM streams, build a direct downloadable Media immediately
-        // (works on ANY website even if yt-dlp doesn't support the site or hits anti-bot!)
+        val smartTitle = BrowserMediaHelper.smartTitle(
+            candidates = listOf(domSnap?.title, pageTitle, cand.titleHint),
+            pageUrl = resolvedUrl,
+            uploader = domSnap?.author,
+        )
+        val smartThumb = BrowserMediaHelper.resolveThumbnail(
+            candidates = listOf(domSnap?.thumbnail, pageThumbnail),
+            pageUrl = resolvedUrl,
+        ) ?: domSnap?.frameDataUrl
+        val durSec = domSnap?.durationSec ?: pageDurationSec
+
+        // For progressive direct MP4/WebM streams, probe real HEAD/Range Content-Length + build full quality & audio options!
         if (cand.kind == MediaCandidateEngine.Kind.PROGRESSIVE_VIDEO) {
-            val h = cand.qualityHint?.removeSuffix("p")?.toIntOrNull() ?: 720
-            val title = domSnap?.title?.takeIf { it.isNotBlank() } ?: pageTitle?.takeIf { it.isNotBlank() } ?: "Video from ${currentHost(pageUrl)}"
+            val probedSize = cand.estimatedSizeBytes ?: BrowserMediaHelper.probeContentLength(cand.url, headers)
+            val resLabel = cand.qualityHint ?: BrowserMediaHelper.resolutionLabel(domSnap?.videoHeight) ?: "HD Video"
+            val h = resLabel.removeSuffix("p").toIntOrNull() ?: domSnap?.videoHeight?.takeIf { it >= 144 } ?: 720
+            val estVideoBytes = probedSize ?: durSec?.takeIf { it > 0.5 }?.let { d ->
+                val kbps = when {
+                    h >= 1080 -> 3200.0
+                    h >= 720 -> 1800.0
+                    h >= 480 -> 900.0
+                    else -> 500.0
+                }
+                (d * kbps * 1000.0 / 8.0).toLong()
+            }
             val q = Quality(
                 height = h,
-                label = cand.qualityHint ?: "Video",
-                sizeBytes = cand.estimatedSizeBytes,
+                label = resLabel,
+                sizeBytes = estVideoBytes,
                 formatId = "direct_0",
                 hasAudio = true,
                 short = h,
                 container = "MP4",
-                sizeIsEstimate = cand.estimatedSizeBytes == null,
+                sizeIsEstimate = probedSize == null,
                 needsMerge = false,
                 directVideoUrl = cand.url,
                 directHeaders = headers,
             )
-            val audioOpts = listOf(
-                AudioOption("direct_mp3_192", "MP3 · 192 kbps", "mp3", "192K", "MP3", "192 kbps", null, true, true, cand.url, headers),
-                AudioOption("direct_orig", "Original audio", "original", "0", "M4A", "Source quality", null, true, false, cand.url, headers),
-            )
+            val audioOpts = BrowserMediaHelper.buildDirectAudioOptions(cand.url, headers, durSec)
             downloadSheetMedia = Media(
-                url = pageUrl,
+                url = resolvedUrl,
                 id = cand.canonicalKey.hashCode().toString(),
-                title = title,
-                uploader = null,
-                durationSec = domSnap?.durationSec ?: pageDurationSec,
-                thumbnail = domSnap?.thumbnail ?: pageThumbnail,
-                site = currentHost(pageUrl),
+                title = smartTitle,
+                uploader = domSnap?.author,
+                durationSec = durSec,
+                thumbnail = smartThumb,
+                site = currentHost(resolvedUrl),
                 isTikTok = false,
                 qualities = listOf(q),
                 hasVideo = true,
                 hasAudio = true,
                 photos = emptyList(),
-                audioSizeBytes = null,
+                audioSizeBytes = audioOpts.firstOrNull()?.sizeBytes,
                 audioOptions = audioOpts,
             )
             return
@@ -1213,16 +1417,20 @@ class BrowserActivity : ComponentActivity() {
 
         // For HLS (.m3u8) / DASH (.mpd) streams, hand to yt-dlp with the browser's cookies + referer.
         val extras = RequestExtras(
-            cookiesFile = writeCookies(listOf(pageUrl, cand.url)).absolutePath,
+            cookiesFile = writeCookies(listOf(pageUrl, resolvedUrl, cand.url)).absolutePath,
             userAgent = userAgent,
-            referer = pageUrl,
-            pageTitle = domSnap?.title ?: pageTitle,
+            referer = resolvedUrl,
+            pageTitle = smartTitle,
         )
         val media = runCatching {
             Engine.analyze(cand.url, s.allowHdr, s.preferH264, s.secureDns, extras)
         }.getOrNull()
         if (media != null && (media.hasVideo || media.hasAudio)) {
-            downloadSheetMedia = media
+            downloadSheetMedia = media.copy(
+                title = BrowserMediaHelper.smartTitle(listOf(media.title, smartTitle), resolvedUrl, media.uploader ?: domSnap?.author),
+                thumbnail = BrowserMediaHelper.resolveThumbnail(listOf(media.thumbnail, smartThumb), resolvedUrl) ?: domSnap?.frameDataUrl,
+                durationSec = media.durationSec ?: durSec,
+            )
         } else {
             bannerNotice = "Couldn't extract that stream. Try playing the video or picking another stream."
         }
@@ -1233,29 +1441,49 @@ class BrowserActivity : ComponentActivity() {
             val snap = runCatching {
                 val decoded = json.parseToJsonElement(raw ?: "null").jsonPrimitive.content
                 val obj = json.parseToJsonElement(decoded).jsonObject
+                val href = obj["href"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }
                 val canon = obj["canonical"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }
-                val title = obj["title"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-                val thumb = obj["thumbnail"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }
+                val activeTitle = obj["activeTitle"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                val ogTitle = obj["ogTitle"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                val h1Title = obj["h1Title"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                val docTitle = obj["docTitle"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                val author = obj["author"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                val rawThumb = obj["thumbnail"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }
+                val frameData = obj["frameData"]?.jsonPrimitive?.content?.takeIf { it.startsWith("data:image/") }
                 val dur = obj["duration"]?.jsonPrimitive?.doubleOrNull
+                val vidH = obj["videoHeight"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 144 }
                 val hasVid = obj["hasVideoEl"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
                 val vids = obj["videos"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }.orEmpty()
                 val fbHtml = obj["fbHtml"]?.jsonPrimitive?.content.orEmpty()
 
+                val activeUrl = href ?: effectivePageUrl()
+                if (href != null && href != pageUrl) {
+                    pageUrl = href
+                    syncShieldsVolatiles(href)
+                    if (!addressFocused) addressText = displayUrl(href)
+                }
+                val smartT = BrowserMediaHelper.cleanTitleCandidate(activeTitle)
+                    ?: BrowserMediaHelper.cleanTitleCandidate(ogTitle)
+                    ?: BrowserMediaHelper.cleanTitleCandidate(h1Title)
+                    ?: BrowserMediaHelper.cleanTitleCandidate(docTitle)
+                val resolvedThumb = BrowserMediaHelper.resolveThumbnail(listOf(rawThumb), activeUrl)
+
                 if (canon != null) canonicalPageUrl = canon
-                if (thumb != null) pageThumbnail = thumb
+                if (smartT != null) pageTitle = smartT
+                if (resolvedThumb != null) pageThumbnail = resolvedThumb
                 if (dur != null && dur > 0.0) pageDurationSec = dur
                 if (hasVid) domHasVideo = true
 
                 vids.forEach { vUrl ->
                     candidateEngine.observe(
                         url = vUrl,
-                        pageUrl = effectivePageUrl(),
+                        pageUrl = activeUrl,
                         source = MediaCandidateEngine.Source.HTML5_VIDEO_DOM,
-                        titleHint = title ?: pageTitle,
+                        titleHint = smartT ?: pageTitle,
                     )
                 }
                 refreshCandidateList()
-                DomSnapshot(canon, title, thumb, dur, hasVid, vids, fbHtml)
+                DomSnapshot(href, canon, smartT, author, resolvedThumb, frameData, dur, vidH, hasVid, vids, fbHtml)
             }.getOrNull()
             onDone?.invoke(snap)
         }
@@ -1495,13 +1723,18 @@ class BrowserActivity : ComponentActivity() {
         settings.userAgentString = settings.userAgentString.replace("; wv", "").replace(Regex("""Version/\d+\.\d+ """), "")
         userAgent = settings.userAgentString
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        // Brave-style cross-site cookie blocking: block 3rd-party tracker cookies unless in explicit sign-in mode
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, signInSite != null || !shieldsUpVolatile)
 
         webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView?, title: String?) { pageTitle = title }
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 loadProgress = newProgress
                 pageLoading = newProgress < 100
+                // Re-inject Brave Shields early during page load & SPA transitions before video players boot
+                if (signInSite == null && view != null && (newProgress == 25 || newProgress == 60)) {
+                    injectShieldsCosmetics(view, pageUrl)
+                }
             }
 
             override fun onCreateWindow(
@@ -1536,8 +1769,9 @@ class BrowserActivity : ComponentActivity() {
                 }
                 // Legitimate user-tapped target="_blank" link -> load smoothly in the same WebView
                 if (targetUrl != null) {
-                    val cleaned = if (shieldsUpVolatile && shieldsStripTrackersVolatile) AdBlockEngine.stripTrackingParams(targetUrl) else targetUrl
-                    view?.loadUrl(cleaned)
+                    val upgraded = if (shieldsUpVolatile) AdBlockEngine.upgradeToHttps(targetUrl) else targetUrl
+                    val cleaned = if (shieldsUpVolatile && shieldsStripTrackersVolatile) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
+                    view?.loadUrl(cleaned, BraveShieldsJs.PRIVACY_HEADERS)
                 }
                 return false
             }
@@ -1578,11 +1812,12 @@ class BrowserActivity : ComponentActivity() {
                     return true
                 }
 
-                // Strip cross-site tracking query parameters (fbclid, gclid, utm_*) on main-frame navigation
-                if (request.isForMainFrame && shieldsUpVolatile && shieldsStripTrackersVolatile) {
-                    val cleaned = AdBlockEngine.stripTrackingParams(rawUrl)
-                    if (cleaned != rawUrl && view != null) {
-                        view.loadUrl(cleaned)
+                // Upgrade http -> https & strip tracking query parameters on main-frame navigation
+                if (request.isForMainFrame && shieldsUpVolatile) {
+                    var target = AdBlockEngine.upgradeToHttps(rawUrl)
+                    if (shieldsStripTrackersVolatile) target = AdBlockEngine.stripTrackingParams(target)
+                    if (target != rawUrl && view != null) {
+                        view.loadUrl(target, BraveShieldsJs.PRIVACY_HEADERS)
                         return true
                     }
                 }
@@ -1628,6 +1863,40 @@ class BrowserActivity : ComponentActivity() {
                     }
                 }
                 return null
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                val nextUrl = url?.takeIf { it.startsWith("http") } ?: return
+                if (nextUrl != pageUrl) {
+                    val prevBase = pageUrl.substringBefore('#')
+                    val nextBase = nextUrl.substringBefore('#')
+                    pageUrl = nextUrl
+                    syncShieldsVolatiles(nextUrl)
+                    if (!addressFocused) addressText = displayUrl(nextUrl)
+                    if (prevBase != nextBase) {
+                        canonicalPageUrl = null
+                        pageThumbnail = BrowserMediaHelper.youTubeThumbnailFor(nextUrl)
+                        pageDurationSec = null
+                        bannerNotice = null
+                        candidateEngine.onNavigate(nextUrl, clearPrevious = true)
+                        rankedCandidates.clear()
+                    }
+                    canGoBack = view?.canGoBack() == true
+                    canGoForward = view?.canGoForward() == true
+                    if (signInSite == null && view != null) {
+                        injectShieldsCosmetics(view, nextUrl)
+                        probeDom(view)
+                    }
+                }
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                val activeUrl = url?.takeIf { it.startsWith("http") } ?: pageUrl
+                if (signInSite == null && view != null) {
+                    injectShieldsCosmetics(view, activeUrl)
+                }
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -1676,7 +1945,7 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
         }
-        loadUrl(pageUrl)
+        loadUrl(pageUrl, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
     private fun finishSignIn(site: String) {
