@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -30,6 +31,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +73,6 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -109,7 +110,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -119,6 +122,7 @@ import androidx.webkit.ProxyController
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import coil3.compose.AsyncImage
+import com.klipzu.app.R
 import com.klipzu.app.data.Profile
 import com.klipzu.app.data.Redact
 import com.klipzu.app.data.Settings
@@ -177,17 +181,23 @@ class BrowserActivity : ComponentActivity() {
         private const val EXTRA_SIGN_IN = "sign_in"
         private const val TAG = "KlipzuBrowser"
 
+        data class QuickSite(
+            val name: String,
+            val url: String,
+            @param:DrawableRes val logoRes: Int,
+        )
+
         val QUICK_SITES = listOf(
-            "Facebook" to "https://m.facebook.com/",
-            "YouTube" to "https://m.youtube.com/",
-            "TikTok" to "https://www.tiktok.com/",
-            "Instagram" to "https://www.instagram.com/",
-            "X" to "https://x.com/",
-            "Bilibili" to "https://m.bilibili.com/",
-            "Reddit" to "https://www.reddit.com/",
-            "Vimeo" to "https://vimeo.com/",
-            "SoundCloud" to "https://m.soundcloud.com/",
-            "Google" to "https://www.google.com/",
+            QuickSite("Facebook", "https://m.facebook.com/", R.drawable.ic_logo_facebook),
+            QuickSite("YouTube", "https://m.youtube.com/", R.drawable.ic_logo_youtube),
+            QuickSite("TikTok", "https://www.tiktok.com/", R.drawable.ic_logo_tiktok),
+            QuickSite("Instagram", "https://www.instagram.com/", R.drawable.ic_logo_instagram),
+            QuickSite("X", "https://x.com/", R.drawable.ic_logo_x),
+            QuickSite("Bilibili", "https://m.bilibili.com/", R.drawable.ic_logo_bilibili),
+            QuickSite("Reddit", "https://www.reddit.com/", R.drawable.ic_logo_reddit),
+            QuickSite("Vimeo", "https://vimeo.com/", R.drawable.ic_logo_vimeo),
+            QuickSite("SoundCloud", "https://m.soundcloud.com/", R.drawable.ic_logo_soundcloud),
+            QuickSite("Google", "https://www.google.com/", R.drawable.ic_logo_google),
         )
 
         fun open(context: Context, url: String = "https://www.google.com/") {
@@ -897,7 +907,6 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
-    @OptIn(ExperimentalLayoutApi::class)
     @androidx.compose.runtime.Composable
     private fun QuickSitesSheet(onPick: (String) -> Unit) {
         Column(
@@ -910,16 +919,35 @@ class BrowserActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Space.s),
-                verticalArrangement = Arrangement.spacedBy(Space.s),
-            ) {
-                QUICK_SITES.forEach { (name, url) ->
-                    AssistChip(
-                        onClick = { onPick(url) },
-                        label = { Text(name) },
-                        leadingIcon = { Icon(Icons.Rounded.Public, null, Modifier.size(16.dp)) },
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                QUICK_SITES.chunked(5).forEach { rowSites ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        rowSites.forEach { site ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { onPick(site.url) }
+                                    .padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Image(
+                                    painter = painterResource(site.logoRes),
+                                    contentDescription = site.name,
+                                    modifier = Modifier.size(44.dp).clip(CircleShape),
+                                )
+                                Text(
+                                    site.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(Space.xl))
