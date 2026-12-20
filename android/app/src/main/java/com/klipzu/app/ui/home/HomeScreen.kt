@@ -143,8 +143,8 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
             // The welcome line steps aside once there's a result, so it sits right under the link box.
             AnimatedVisibility(idle) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.home_title), style = MaterialTheme.typography.displaySmall)
-                    Text(stringResource(R.string.home_subtitle), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.home_title), style = MaterialTheme.typography.headlineLarge)
+                    Text(stringResource(R.string.home_subtitle), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -225,7 +225,11 @@ private fun LinkBox(
     input: String, loading: Boolean, hasError: Boolean, engine: Engine.State,
     onInput: (String) -> Unit, onPaste: () -> Unit, onClear: () -> Unit, onGo: () -> Unit,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.animateContentSize(),
+    ) {
         Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
             OutlinedTextField(
                 value = input,

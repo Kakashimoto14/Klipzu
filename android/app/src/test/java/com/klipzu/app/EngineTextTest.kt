@@ -20,6 +20,7 @@ class EngineTextTest {
         assertEquals(ErrorKind.SERVER, Errors.classify("ERROR: HTTP Error 503: Service Unavailable"))
         assertEquals(ErrorKind.UNSUPPORTED, Errors.classify("ERROR: Unsupported URL: https://example.com/"))
         assertEquals(ErrorKind.NO_SPACE, Errors.classify("OSError: [Errno 28] No space left on device"))
+        assertEquals(ErrorKind.STORAGE, Errors.classify("OSError: [Errno 36] File name too long"))
         assertEquals(ErrorKind.DRM, Errors.classify("ERROR: This video is DRM protected"))
         assertEquals(ErrorKind.NETWORK, Errors.classify("ERROR: <urlopen error [Errno -2] Name or service not known>"))
         assertEquals(ErrorKind.UNKNOWN, Errors.classify(""))

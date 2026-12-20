@@ -27,9 +27,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
@@ -38,9 +36,9 @@ import com.klipzu.app.R
 import com.klipzu.app.download.Downloads
 import com.klipzu.app.library.LibraryScreen
 import com.klipzu.app.library.LibraryViewModel
+import com.klipzu.app.music.MusicScreen
 import com.klipzu.app.music.MiniPlayer
 import com.klipzu.app.music.MusicPlayer
-import com.klipzu.app.music.MusicScreen
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -81,11 +79,10 @@ enum class Tab(val key: String, val label: Int, val icon: ImageVector, val selec
     HOME("home", R.string.tab_home, Icons.Outlined.Home, Icons.Rounded.Home),
     DOWNLOADS("downloads", R.string.tab_downloads, Icons.Outlined.Download, Icons.Rounded.Download),
     LIBRARY("library", R.string.tab_library, Icons.Outlined.VideoLibrary, Icons.Rounded.VideoLibrary),
-    MUSIC("music", R.string.tab_music, Icons.Outlined.LibraryMusic, Icons.Rounded.LibraryMusic),
     SETTINGS("settings", R.string.tab_settings, Icons.Outlined.Settings, Icons.Rounded.Settings);
 
     companion object {
-        fun of(key: String?) = entries.firstOrNull { it.key == key }
+        fun of(key: String?) = if (key == "music") LIBRARY else entries.firstOrNull { it.key == key }
     }
 }
 
@@ -159,7 +156,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
-        Tab.of(intent.getStringExtra(EXTRA_TAB))?.let { tab.value = it; if (it == Tab.MUSIC) nowPlaying.value = true }
+        Tab.of(intent.getStringExtra(EXTRA_TAB))?.let { tab.value = it; if (intent.getStringExtra(EXTRA_TAB) == "music") nowPlaying.value = true }
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
@@ -247,7 +244,7 @@ private fun Root(
                 val label = context.getString(t.label)
                 item(
                     selected = t == tab,
-                    onClick = { if (t == Tab.MUSIC && tab == Tab.MUSIC) onNowPlaying(false); onTab(t) },
+                    onClick = { onTab(t) },
                     label = { Text(label, maxLines = 1) },
                     icon = {
                         if (t == Tab.DOWNLOADS && active > 0) {
@@ -266,7 +263,7 @@ private fun Root(
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                if (!(tab == Tab.MUSIC && nowPlaying)) MiniPlayer(onOpen = { onNowPlaying(true); onTab(Tab.MUSIC) })
+                if (!(tab == Tab.LIBRARY && nowPlaying)) MiniPlayer(onOpen = { onNowPlaying(true); onTab(Tab.LIBRARY) })
             },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
@@ -285,8 +282,7 @@ private fun Root(
                             onDownloadStarted = { askNotifications() },
                         )
                         Tab.DOWNLOADS -> DownloadsScreen()
-                        Tab.LIBRARY -> LibraryScreen(library)
-                        Tab.MUSIC -> MusicScreen(library, nowPlaying, onNowPlaying)
+                        Tab.LIBRARY -> LibraryScreen(library, nowPlaying, onNowPlaying)
                         Tab.SETTINGS -> SettingsScreen(settings)
                     }
                 }
