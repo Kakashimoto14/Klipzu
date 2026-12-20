@@ -59,7 +59,6 @@ import com.klipzu.app.net.DohProxy
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.data.ThemeMode
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -116,7 +115,6 @@ class BrowserActivity : ComponentActivity() {
     private var pageUrl = ""
     private var pageTitle: String? = null
     private var userAgent: String? = null
-    private var autoJob: Job? = null
     private var done = false
     private var proxied = false
     private var adBlockingEnabled by mutableStateOf(true)
@@ -258,7 +256,6 @@ class BrowserActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 url?.let { if (it.startsWith("http")) { pageUrl = it; if (it !in visited) visited += it } }
                 if (signInSite != null) return
-                autoJob?.cancel()
                 busy = false
                 status = if (candidates.isEmpty()) "Page ready. Play the video, then tap Download." else "Video detected. Tap Download when ready."
             }
