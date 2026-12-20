@@ -167,9 +167,9 @@ class BrowserActivity : ComponentActivity() {
                     }
                 }
                 if (signInSite == null) {
-                    androidx.compose.material3.Button(onClick = { lifecycleScope.launch { attempt(candidates.firstOrNull() ?: pageUrl, manual = true) } }, enabled = !busy && pageUrl.startsWith("http"), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    androidx.compose.material3.Button(onClick = { lifecycleScope.launch { attempt(pageUrl, manual = true) } }, enabled = !busy && pageUrl.startsWith("http"), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                         Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
-                        Text(if (candidates.isEmpty()) "Check page for video" else "Download detected video")
+                        Text("Download this page's video")
                     }
                 }
                 if (candidates.isNotEmpty()) {
@@ -200,7 +200,7 @@ class BrowserActivity : ComponentActivity() {
             url.contains(".mpd", true) -> "Stream"
             else -> "Video"
         }
-        val q = Regex("""(\d{3,4})[pP]""").find(url)?.groupValues?.get(1)?.let { " ${it}p" } ?: ""
+        val q = Regex("""(?:^|[/_-])(\d{3,4})[pP](?:[/_.?&-]|$)""").find(url)?.groupValues?.get(1)?.let { " ${it}p" } ?: ""
         return "$kind$q #${i + 1}"
     }
 
@@ -271,8 +271,26 @@ class BrowserActivity : ComponentActivity() {
         return Regex("[?&](adunit|ad_slot|adurl|tracking_id|pixel_id)=", RegexOption.IGNORE_CASE).containsMatchIn(url)
     }
 
+    private fun isLikelyMediaForPage(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
+        if (uri.scheme !in listOf("http", "https")) return false
+        if (!MEDIA.containsMatchIn(url) || SKIP.containsMatchIn(url) || isAdOrTracker(host, uri.path.orEmpty(), url)) return false
+        val pageHost = runCatching { URI(pageUrl).host?.lowercase()?.removePrefix("www.") }.getOrNull() ?: return false
+        val pageSite = Engine.siteKey("https://$pageHost") ?: pageHost
+        val mediaSite = Engine.siteKey("https://$host") ?: host
+        val knownCdn = when (pageSite) {
+            "facebook.com" -> host.endsWith(".fbcdn.net") || host == "fbcdn.net" || host.endsWith(".fbsbx.com")
+            "instagram.com" -> host.endsWith(".cdninstagram.com") || host.endsWith(".fbcdn.net")
+            "tiktok.com" -> host.endsWith(".tiktokcdn.com") || host.endsWith(".byteoversea.com") || host.endsWith(".ibytedtos.com")
+            "youtube.com" -> host.endsWith(".googlevideo.com") || host == "youtube.com"
+            else -> false
+        }
+        return mediaSite == pageSite || knownCdn
+    }
+
     private fun onMediaSeen(url: String) {
-        if (url in candidates || candidates.size >= 30) return
+        if (url in candidates || candidates.size >= 12 || !isLikelyMediaForPage(url)) return
         // Passive detection only; the user explicitly starts extraction with Download.
         candidates.add(url)
         candidates.sortByDescending { score(it) }
@@ -283,7 +301,7 @@ class BrowserActivity : ComponentActivity() {
         var s = 0
         if (url.contains(".m3u8", true)) s += 3000
         if (url.contains("master", true)) s += 2000
-        Regex("""(\d{3,4})[pP]""").find(url)?.groupValues?.get(1)?.toIntOrNull()?.let { s += it }
+        Regex("""(?:^|[/_-])(\d{3,4})[pP](?:[/_.?&-]|$)""").find(url)?.groupValues?.get(1)?.toIntOrNull()?.let { s += it }
         return s
     }
 
