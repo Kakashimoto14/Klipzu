@@ -102,9 +102,10 @@ fun SettingsScreen(settings: Settings) {
         "all" to "All",
         "queue" to stringResource(R.string.set_queue),
         "quality" to stringResource(R.string.set_quality),
+        "browser" to "Browser & Ad blocking",
+        "sharing" to stringResource(R.string.set_sharing),
         "files" to stringResource(R.string.set_files),
         "network" to stringResource(R.string.set_network),
-        "sharing" to stringResource(R.string.set_sharing),
         "player" to stringResource(R.string.set_player),
         "tools" to stringResource(R.string.set_tools),
         "look" to stringResource(R.string.set_look),
@@ -119,7 +120,7 @@ fun SettingsScreen(settings: Settings) {
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
         Text(
-            "Choose a category to manage downloads, playback, storage and privacy.",
+            "Choose a category to manage downloads, browser ad blocking, storage, playback and privacy.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = Space.screen, end = Space.screen, bottom = Space.m),
@@ -187,6 +188,55 @@ fun SettingsScreen(settings: Settings) {
         Toggle(stringResource(R.string.set_sponsor), stringResource(R.string.set_sponsor_desc), s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } }
         Toggle(stringResource(R.string.set_turbo), stringResource(R.string.set_turbo_desc), s.turbo) { v -> set { it.copy(turbo = v) } }
 
+        }
+
+        if (show("browser")) {
+        // Browser & Ad blocking (Klipzu Shields)
+        Section("Browser & Ad blocking")
+        Toggle(
+            "Klipzu Shields (ad & tracker blocking)",
+            "Blocks ad networks, pre-roll VAST ads, popunders, and trackers while keeping Facebook, YouTube, and video CDNs working.",
+            s.browserAdBlock,
+        ) { v -> set { it.copy(browserAdBlock = v) } }
+        if (s.browserAdBlock) {
+            Toggle(
+                "Aggressive blocking",
+                "Blocks third-party ad subdomains, first-party telemetry, and stricter ad patterns (like Brave Shields Aggressive).",
+                s.browserShieldsAggressive,
+            ) { v -> set { it.copy(browserShieldsAggressive = v) } }
+            Toggle(
+                "Block popups & ad redirects",
+                "Stops popunders, scam tabs, and clickjacking redirects when tapping Play on streaming sites.",
+                s.browserBlockPopups,
+            ) { v -> set { it.copy(browserBlockPopups = v) } }
+            Toggle(
+                "Hide ad boxes & banners",
+                "Injects cosmetic CSS rules and clears empty ad frames, sticky banners, and invisible overlays.",
+                s.browserCosmeticFilter,
+            ) { v -> set { it.copy(browserCosmeticFilter = v) } }
+            Toggle(
+                "Strip tracking parameters",
+                "Removes fbclid, gclid, and utm_* trackers from links when browsing.",
+                s.browserStripTrackers,
+            ) { v -> set { it.copy(browserStripTrackers = v) } }
+        }
+        val shields = remember { com.klipzu.app.ui.browser.AdBlockEngine.get(context) }
+        Info(
+            "Filter rules (Shields v${shields.rulesVersion})",
+            "${shields.networkRuleCount} network + ${shields.cosmeticRuleCount} cosmetic rules. Tap to reset to bundled defaults.",
+        ) {
+            val fresh = com.klipzu.app.ui.browser.AdBlockEngine.resetToBundled(context)
+            Toast.makeText(context, "Reset to ${fresh.ruleCount} built-in Shields rules.", Toast.LENGTH_SHORT).show()
+        }
+        if (s.browserShieldsAllowlist.isNotEmpty()) {
+            Info(
+                "Sites with Shields down (${s.browserShieldsAllowlist.size})",
+                s.browserShieldsAllowlist.sorted().joinToString(", ") + ". Tap to turn Shields back on for all sites.",
+            ) {
+                set { it.copy(browserShieldsAllowlist = emptySet()) }
+                Toast.makeText(context, "Klipzu Shields turned back on for all sites.", Toast.LENGTH_SHORT).show()
+            }
+        }
         }
 
         if (show("files")) {

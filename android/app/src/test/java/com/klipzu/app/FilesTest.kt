@@ -32,7 +32,42 @@ class FilesTest {
 
     @Test fun nameIsNeverEmptyOrHuge() {
         assertEquals("Klipzu.mp4", MediaFile.fromTemplate("{title}", mapOf("title" to "???"), "mp4"))
-        assertTrue(MediaFile.fromTemplate("{title}", mapOf("title" to "a".repeat(500)), "mp4").length <= 130)
+        assertEquals("Klipzu.mp4", MediaFile.fromTemplate("{title}", mapOf("title" to "   "), "mp4"))
+        val ascii = MediaFile.fromTemplate("{title}", mapOf("title" to "a".repeat(500)), "mp4")
+        assertTrue(ascii.toByteArray(Charsets.UTF_8).size <= MediaFile.MAX_FILENAME_BYTES)
+        assertTrue(ascii.endsWith(".mp4"))
+    }
+
+    @Test fun handlesLongEmojiFilipinoUnicodeAndReservedNamesWithinUtf8ByteBudget() {
+        val emojiTitle = "🔥🎬😂".repeat(120)
+        val emojiOut = MediaFile.fromTemplate("{title}", mapOf("title" to emojiTitle), "mp4")
+        assertTrue("UTF-8 bytes must stay under Android limit", emojiOut.toByteArray(Charsets.UTF_8).size <= MediaFile.MAX_FILENAME_BYTES)
+        assertTrue(emojiOut.endsWith(".mp4"))
+        // Verify no dangling/broken UTF-16 surrogates from truncation
+        assertFalse(emojiOut.any { it == '\uFFFD' })
+        for (i in emojiOut.indices) {
+            if (Character.isHighSurrogate(emojiOut[i])) {
+                assertTrue(i + 1 < emojiOut.length && Character.isLowSurrogate(emojiOut[i + 1]))
+            }
+        }
+
+        val filipino = "Paano magluto ng Sinigang na Baboy sa Niño's Kitchen — Pinakamasarap sa Pilipinas! ".repeat(5)
+        val filOut = MediaFile.fromTemplate("{title}", mapOf("title" to filipino), "mp4")
+        assertTrue(filOut.contains("Niño"))
+        assertTrue(filOut.toByteArray(Charsets.UTF_8).size <= MediaFile.MAX_FILENAME_BYTES)
+
+        val withControls = "Normal\u0000Title\u202EWith\uFEFFBidi"
+        val cleanCtrl = MediaFile.fromTemplate("{title}", mapOf("title" to withControls), "mp4")
+        assertFalse(cleanCtrl.contains('\u0000'))
+        assertFalse(cleanCtrl.contains('\u202E'))
+        assertFalse(cleanCtrl.contains('\uFEFF'))
+
+        val reserved = MediaFile.fromTemplate("{title}", mapOf("title" to "CON"), "mp4")
+        assertFalse(reserved.equals("CON.mp4", ignoreCase = true))
+
+        val numberedMax = MediaFile.numbered(emojiOut, 99)
+        assertTrue(numberedMax.toByteArray(Charsets.UTF_8).size <= MediaFile.MAX_FILENAME_BYTES)
+        assertTrue(numberedMax.endsWith(" (99).mp4"))
     }
 
     @Test fun numberedCopies() {

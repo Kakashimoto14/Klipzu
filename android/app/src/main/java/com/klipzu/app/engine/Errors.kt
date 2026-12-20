@@ -3,7 +3,8 @@ package com.klipzu.app.engine
 /** What went wrong, so the app can say what to do next. */
 enum class ErrorKind {
     INVALID_URL, UNSUPPORTED, UNAVAILABLE, PRIVATE, AUTH, AGE, DRM, GEO, LIVE, RATE_LIMIT, SERVER, NETWORK, OFFLINE,
-    BLOCKED, EXTRACTOR, NO_FORMAT, STORAGE, NO_SPACE, FFMPEG, CANCELLED, UNKNOWN,
+    BLOCKED, EXTRACTOR, NO_FORMAT, NO_MEDIA, EXPIRED_URL, UNSUPPORTED_CODEC, INVALID_MEDIA, VERIFICATION_FAILED,
+    STORAGE, STORAGE_PERMISSION, NO_SPACE, FFMPEG, CANCELLED, UNKNOWN,
 }
 
 /** Turns yt-dlp's stderr into one plain sentence. */
@@ -14,24 +15,31 @@ object Errors {
         if (text.isBlank()) return ErrorKind.UNKNOWN
         val line = text.lines().lastOrNull { it.startsWith("ERROR:") } ?: text
         fun has(re: String) = Regex(re, RegexOption.IGNORE_CASE).containsMatchIn(line)
+        fun hasAny(re: String) = Regex(re, RegexOption.IGNORE_CASE).containsMatchIn(text)
         return when {
             has("cancel") && !has("http error") -> ErrorKind.CANCELLED
             has("no space left|enospc|not enough (free )?space") -> ErrorKind.NO_SPACE
             has("enametoolong|file name too long|errno 36") -> ErrorKind.STORAGE
+            has("permission denied|eacces|operation not permitted|storage permission") -> ErrorKind.STORAGE_PERMISSION
+            has("read-only file system|couldn.t save|erofs") -> ErrorKind.STORAGE
             has("\\bdrm\\b|widevine|playready|fairplay") -> ErrorKind.DRM
-            has("confirm you.?re not a bot|sign in to confirm|login required|log in|sign in to view|cookies|account") -> ErrorKind.AUTH
+            has("confirm you.?re not a bot|sign in to confirm|login required|log in|sign in to view|cookies|account|must be logged in|authentication required") -> ErrorKind.AUTH
             has("age.?restrict|confirm your age|inappropriate for some users") -> ErrorKind.AGE
             has("private") -> ErrorKind.PRIVATE
             has("geo|not available in your country") -> ErrorKind.GEO
             has("live event will begin|is_live|live stream") -> ErrorKind.LIVE
             has("HTTP Error 429|too many requests|rate.?limit") -> ErrorKind.RATE_LIMIT
             has("HTTP Error 5\\d\\d") -> ErrorKind.SERVER
+            has("url.*expired|signature.*expired|token.*expired|HTTP Error 403.*(expir|signature|fbcdn|googlevideo)|HTTP Error 410.*(expir|fbcdn|cdn)") -> ErrorKind.EXPIRED_URL
             has("HTTP Error 404|HTTP Error 410|removed|deleted|does not exist|unavailable") -> ErrorKind.UNAVAILABLE
             has("unsupported url") -> ErrorKind.UNSUPPORTED
             has("is not a valid url|invalid url|no scheme") -> ErrorKind.INVALID_URL
+            has("unsupported codec|unknown decoder|decoder .* not found|codec not currently supported") -> ErrorKind.UNSUPPORTED_CODEC
+            has("invalid data found when processing input|error opening input files|moov atom not found|web page or error message instead of media|stream playlist/manifest instead of a media file|no video stream") -> ErrorKind.INVALID_MEDIA
+            has("verification failed|too small .* incomplete|empty file|no playable media tracks|could not be opened by android media parser") -> ErrorKind.VERIFICATION_FAILED
+            has("no media (detected|found)|couldn.t find a video") -> ErrorKind.NO_MEDIA
             has("requested format is not available|no video formats") -> ErrorKind.NO_FORMAT
-            has("ffmpeg|postprocess|conversion failed") -> ErrorKind.FFMPEG
-            has("permission denied|read-only file system|couldn.t save|eacces|erofs") -> ErrorKind.STORAGE
+            has("ffmpeg|postprocess|conversion failed") || hasAny("error opening input files|invalid data found when processing input") -> ErrorKind.FFMPEG
             isNetwork(text) -> ErrorKind.NETWORK
             looksOutdated(text) -> ErrorKind.EXTRACTOR
             else -> ErrorKind.UNKNOWN
@@ -56,11 +64,32 @@ object Errors {
         return Regex(NETWORK, RegexOption.IGNORE_CASE).containsMatchIn(line)
     }
 
-    /** Refusals a real browser usually gets past: 403s, bot/age/consent checks, pages yt-dlp can't read. */
+    /** True when the failure indicates FFmpeg received invalid/HTML/corrupt input data. */
+    fun isInvalidMediaInput(raw: String?): Boolean = Regex(
+        "invalid data found when processing input|error opening input files|moov atom not found|" +
+            "invalid input|corrupt|incomplete|web page or error message instead of media|" +
+            "stream playlist/manifest instead of a media file|no playable media tracks",
+        RegexOption.IGNORE_CASE,
+    ).containsMatchIn(raw.orEmpty())
+
+    /** True when the failure looks like an expired signed CDN link (403/410 on media fetch). */
+    fun isExpiredCdn(raw: String?): Boolean = Regex(
+        "HTTP Error 403|HTTP Error 410|url.*expired|signature.*expired|token.*expired|forbidden",
+        RegexOption.IGNORE_CASE,
+    ).containsMatchIn(raw.orEmpty())
+
+    /** Refusals a real browser usually gets past: 403s, bot/age/consent checks, impersonation requirements, pages yt-dlp can't read. */
     fun browserMayHelp(raw: String?): Boolean = !isNetwork(raw) && Regex(
         "HTTP Error 403|forbidden|cloudflare|captcha|are you a robot|verify you are human|just a moment|" +
             "age.?restrict|confirm your age|over 18|age.?gate|consent|unsupported url|unable to extract|" +
-            "no video formats|login required|sign in|HTTP Error 401|HTTP Error 406|HTTP Error 451",
+            "no video formats|login required|sign in|HTTP Error 401|HTTP Error 406|HTTP Error 451|" +
+            "impersonat|curl_cffi",
+        RegexOption.IGNORE_CASE,
+    ).containsMatchIn(raw.orEmpty())
+
+    /** True when yt-dlp failed because the extractor demanded browser TLS impersonation (curl_cffi unavailable on Android). */
+    fun isImpersonationError(raw: String?): Boolean = Regex(
+        "attempting impersonation|impersonate target|curl_cffi",
         RegexOption.IGNORE_CASE,
     ).containsMatchIn(raw.orEmpty())
 
@@ -75,7 +104,9 @@ object Errors {
     fun detail(raw: String?): String? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
-        val line = text.lines().lastOrNull { it.startsWith("ERROR:") } ?: text.lines().last()
+        val line = text.lines().lastOrNull { it.startsWith("ERROR:") }
+            ?: text.lines().lastOrNull { !it.trimStart().startsWith("at ") && !it.trimStart().startsWith("File \"") }
+            ?: text.lines().last()
         return line.removePrefix("ERROR:").trim().take(600)
     }
 
@@ -87,14 +118,24 @@ object Errors {
     ).containsMatchIn(raw.orEmpty()) && !isNetwork(raw)
 
     private val rules = listOf(
+        Regex("attempting impersonation|impersonate target|curl_cffi", RegexOption.IGNORE_CASE) to
+            "This site requires browser verification. Open it in Browser Mode, play the video, and tap the Download icon.",
         Regex("confirm you.?re not a bot|sign in to confirm", RegexOption.IGNORE_CASE) to
             "YouTube wants a sign-in check for this video. Try again in a bit, or use a different network.",
-        Regex("private|login required|log in|sign in to view|members.only", RegexOption.IGNORE_CASE) to
+        Regex("private|login required|log in|sign in to view|members.only|must be logged in", RegexOption.IGNORE_CASE) to
             "This post is private or needs a login.",
         Regex("age.?restrict|confirm your age|inappropriate for some users", RegexOption.IGNORE_CASE) to
             "This video is age-restricted.",
-        Regex("drm", RegexOption.IGNORE_CASE) to
+        Regex("\\bdrm\\b|widevine|playready|fairplay", RegexOption.IGNORE_CASE) to
             "This video is DRM-protected, so it can't be downloaded.",
+        Regex("enametoolong|file name too long|errno 36", RegexOption.IGNORE_CASE) to
+            "The video's filename was too long for Android storage. Tap Retry to save it with a shortened name.",
+        Regex("permission denied|eacces|storage permission", RegexOption.IGNORE_CASE) to
+            "Klipzu doesn't have permission to save to that folder. Choose another folder in Settings or grant storage access.",
+        Regex("invalid data found when processing input|error opening input files|moov atom not found", RegexOption.IGNORE_CASE) to
+            "The site returned an invalid or incomplete media stream. Try again, or open the link in Browser Mode.",
+        Regex("unsupported codec|unknown decoder|codec not currently supported", RegexOption.IGNORE_CASE) to
+            "This stream uses a codec that couldn't be processed. Try another resolution or the Compatible video profile.",
         Regex("unsupported url", RegexOption.IGNORE_CASE) to
             "Klipzu couldn't find a video on that page. Try the link to the post itself.",
         Regex("geo|not available in your country", RegexOption.IGNORE_CASE) to
@@ -103,8 +144,10 @@ object Errors {
             "Live streams can't be downloaded until they end.",
         Regex("HTTP Error 429|too many requests", RegexOption.IGNORE_CASE) to
             "The site is rate limiting you. Wait a minute and try again.",
+        Regex("url.*expired|signature.*expired|token.*expired", RegexOption.IGNORE_CASE) to
+            "The video link expired before the download finished. Tap Retry to fetch a fresh link.",
         Regex("HTTP Error 403|forbidden", RegexOption.IGNORE_CASE) to
-            "The site refused the download. Try again, or tap Update engine in Settings.",
+            "The site refused the download (the link may have expired or require sign-in). Tap Retry or try Browser Mode.",
         Regex("HTTP Error 404|HTTP Error 410|removed|deleted|does not exist|unavailable", RegexOption.IGNORE_CASE) to
             "This post was removed or isn't available.",
         Regex("HTTP Error 5\\d\\d", RegexOption.IGNORE_CASE) to
@@ -113,7 +156,7 @@ object Errors {
             "No downloadable video found. Try another quality or tap Update engine in Settings.",
         Regex(NETWORK, RegexOption.IGNORE_CASE) to
             "Couldn't reach the site. Check your internet connection and try again.",
-        Regex("no space left", RegexOption.IGNORE_CASE) to
+        Regex("no space left|enospc", RegexOption.IGNORE_CASE) to
             "Your phone is out of storage.",
     )
 
@@ -121,6 +164,7 @@ object Errors {
         val text = raw.orEmpty()
         val errorLine = text.lines().lastOrNull { it.startsWith("ERROR:") } ?: text
         rules.firstOrNull { (re, _) -> re.containsMatchIn(errorLine) }?.let { return it.second }
+        rules.firstOrNull { (re, _) -> re.containsMatchIn(text) }?.let { return it.second }
         val detail = errorLine
             .removePrefix("ERROR:").trim()
             .replace(Regex("^\\[[^\\]]+\\]\\s*[^:\\s]*:\\s*"), "")
@@ -128,6 +172,10 @@ object Errors {
             .replace(Regex("\\s*(Use|See|Confirm you are on the latest|please report).*$", RegexOption.IGNORE_CASE), "")
             .trim(' ', '.', ';', ':')
             .take(160)
+        // Never leak raw Python/Java tracebacks to end users.
+        if (detail.startsWith("Traceback") || detail.startsWith("at com.") || detail.startsWith("at java.")) {
+            return "Something went wrong while processing the media. Tap Retry or check Details."
+        }
         return if (detail.isNotBlank()) "Couldn't get that: $detail." else "Something went wrong. Check the link and try again."
     }
 }

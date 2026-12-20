@@ -75,8 +75,22 @@ class EngineTextTest {
     @Test fun recognisesFacebookShareRedirects() {
         assertTrue(Platforms.isFacebookShareLink("https://www.facebook.com/share/r/1AHXfmQ5Cj/"))
         assertTrue(Platforms.isFacebookShareLink("https://facebook.com/share/r/abc123"))
+        assertTrue(Platforms.isFacebookShareLink("https://www.facebook.com/share/v/xyz789/"))
+        assertTrue(Platforms.isFacebookShareLink("https://m.facebook.com/share/p/post123/"))
+        assertTrue(Platforms.isFacebookShareLink("https://fb.watch/abc123/"))
         assertFalse(Platforms.isFacebookShareLink("https://www.facebook.com/reel/123456"))
         assertFalse(Platforms.isFacebookShareLink("https://example.com/share/r/abc123"))
+    }
+
+    @Test fun classifiesInvalidMediaExpiredUrlAndNeverExposesTracebacks() {
+        assertEquals(ErrorKind.INVALID_MEDIA, Errors.classify("ERROR: Postprocessing: Error opening input files: Invalid data found when processing input"))
+        assertEquals(ErrorKind.EXPIRED_URL, Errors.classify("ERROR: HTTP Error 403: Forbidden - url signature expired"))
+        assertEquals(ErrorKind.UNSUPPORTED_CODEC, Errors.classify("ERROR: Unsupported codec av01"))
+        assertEquals(ErrorKind.STORAGE_PERMISSION, Errors.classify("OSError: [Errno 13] Permission denied"))
+        assertEquals(ErrorKind.VERIFICATION_FAILED, Errors.classify("Downloaded video is too small (1024 bytes) and appears incomplete or corrupt."))
+
+        val msg = Errors.friendly("Traceback (most recent call last):\n  File \"yt_dlp.py\", line 10")
+        assertFalse(msg.contains("Traceback"))
     }
 
     @Test fun recognisesDrmServicesAndCollections() {

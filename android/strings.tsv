@@ -400,7 +400,7 @@ set_share_audio	Download the audio right away	I-download agad ang audio
 set_clip_suggest	Suggest copied links	Imungkahi ang mga kinopyang link
 set_clip_suggest_desc	When you open Klipzu with a link in your clipboard, offer to use it.	Kapag binuksan mo ang Klipzu na may link sa clipboard, iaalok itong gamitin.
 set_clip_analyze	Look up copied links automatically	Awtomatikong tingnan ang mga kinopyang link
-set_clip_analyze_desc	Only while Klipzu is open. Each link is looked up once.	Habang bukas lang ang Klipzu. Isang beses lang titingnan ang bawat link.
+set_clip_analyze_desc	Only while Klipzu is open. Shows the title, thumbnail, available formats and estimated download sizes. Nothing downloads automatically.	Habang bukas lang ang Klipzu. Ipapakita ang pamagat, thumbnail, mga format at tantiya ng laki ng download. Walang awtomatikong ida-download.
 set_clip_download	Also download them automatically	Awtomatiko ring i-download
 set_clip_download_desc	Starts the download with your default profile. You can cancel it in Downloads.	Sisimulan ang download gamit ang default na profile. Puwede mo itong i-cancel sa Downloads.
 set_player	Player	Player

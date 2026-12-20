@@ -108,6 +108,7 @@ object Downloads {
     fun enqueue(
         context: Context, media: Media, kind: Media.Kind, quality: Quality?,
         photoIndex: Int? = null, saveAs: String = SaveAs.AS_IS, profile: Profile = Profile.CUSTOM,
+        audioOption: com.klipzu.app.engine.AudioOption? = null,
     ): Enqueued {
         val s = settings
         val plan = Profiles.resolve(profile, s)
@@ -130,7 +131,7 @@ object Downloads {
             qualityLabel = when (realKind) {
                 Media.Kind.VIDEO -> (exact?.label ?: cap?.let { "≤${it}p" } ?: quality?.label ?: ctx.getString(R.string.quality_best)) +
                     if (saveAs == SaveAs.LIVE) " · " + ctx.getString(R.string.live_photo) else ""
-                Media.Kind.AUDIO -> ctx.getString(R.string.kind_audio)
+                Media.Kind.AUDIO -> audioOption?.label ?: ctx.getString(R.string.kind_audio)
                 Media.Kind.PHOTOS -> when {
                     saveAs == SaveAs.VIDEO -> ctx.getString(R.string.slideshow_video)
                     saveAs == SaveAs.LIVE -> ctx.getString(R.string.live_photo)
@@ -141,8 +142,21 @@ object Downloads {
             },
             isTikTok = media.isTikTok, photoUrls = photos, photoItems = photoItems, extras = media.extras,
             infoFile = media.infoFile, profile = profile.name,
-            subsOverride = plan.subs, h264Override = plan.h264, audioQualityOverride = plan.audioQuality,
+            subsOverride = plan.subs, h264Override = plan.h264,
+            audioFormatOverride = if (realKind == Media.Kind.AUDIO) audioOption?.format else null,
+            audioQualityOverride = if (realKind == Media.Kind.AUDIO && audioOption != null) audioOption.qualityArg else plan.audioQuality,
             creator = media.uploader, mediaId = media.id, uploadDate = media.uploadDate, chapters = media.chapters,
+            directVideoUrl = if (realKind == Media.Kind.VIDEO) (exact ?: quality)?.directVideoUrl else null,
+            directAudioUrl = when (realKind) {
+                Media.Kind.VIDEO -> (exact ?: quality)?.directAudioUrl
+                Media.Kind.AUDIO -> audioOption?.directAudioUrl ?: media.audioOptions.firstOrNull()?.directAudioUrl
+                else -> null
+            },
+            directHeaders = when (realKind) {
+                Media.Kind.VIDEO -> (exact ?: quality)?.directHeaders.orEmpty()
+                Media.Kind.AUDIO -> audioOption?.directHeaders.orEmpty().ifEmpty { media.audioOptions.firstOrNull()?.directHeaders.orEmpty() }
+                else -> emptyMap()
+            },
         )
         return add(context, item)
     }
@@ -193,10 +207,12 @@ object Downloads {
 
     fun retry(context: Context, id: String) {
         retryAt.remove(id)
+        History.get(id)?.let { Engine.forget(it.url) }
         History.update(id) {
             if (Queue.canMove(it.status, Status.QUEUED)) it.copy(
-                status = Status.QUEUED, progress = 0f, error = null, errorKind = null, errorDetail = null, stage = "",
-                attempts = 0, waiting = null, notice = null,
+                status = Status.QUEUED, progress = 0f, downloadedBytes = 0, totalBytes = 0, speedBps = 0, etaSec = -1,
+                error = null, errorKind = null, errorDetail = null, stage = "", stageCode = "",
+                infoFile = null, attempts = 0, waiting = null, notice = null,
             ) else it
         }
         start(context)
@@ -211,7 +227,7 @@ object Downloads {
             Engine.cancel(id)
             jobs[id]?.cancel()
         }
-        History.update(id) { it.copy(status = Status.PAUSED, stage = "", speedBps = 0, etaSec = -1, waiting = null) }
+        History.update(id) { it.copy(status = Status.PAUSED, stage = "", stageCode = "", speedBps = 0, etaSec = -1, waiting = null) }
     }
 
     fun resume(context: Context, id: String) {
@@ -231,7 +247,7 @@ object Downloads {
         retryAt.remove(id)
         Engine.cancel(id)
         jobs[id]?.cancel()
-        History.update(id) { if (it.isPending) it.copy(status = Status.CANCELLED, stage = "", speedBps = 0, waiting = null) else it }
+        History.update(id) { if (it.isPending) it.copy(status = Status.CANCELLED, stage = "", stageCode = "", speedBps = 0, waiting = null) else it }
         if (::app.isInitialized && !jobs.containsKey(id)) File(app.cacheDir, "dl/$id").deleteRecursively()
     }
 
@@ -279,7 +295,7 @@ object Downloads {
         }
         val next = Queue.nextToStart(History.items.value, jobs.keys, settings.maxConcurrent) { waitingReason(context, it) == null }
         next.forEach { item ->
-            History.update(item.id) { it.copy(status = Status.PREPARING, stage = context.getString(R.string.stage_preparing), waiting = null) }
+            History.update(item.id) { it.copy(status = Status.PREPARING, stage = context.getString(R.string.stage_preparing), stageCode = "", waiting = null) }
             val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 try {
                     run(context.applicationContext, item.id)
@@ -299,7 +315,7 @@ object Downloads {
 
     private fun options(s: AppSettings, item: DownloadItem) = Engine.Options(
         preferH264 = item.h264Override ?: s.preferH264,
-        audioFormat = s.audioFormat,
+        audioFormat = item.audioFormatOverride ?: s.audioFormat,
         audioQuality = item.audioQualityOverride ?: s.audioQuality,
         embedMetadata = s.embedMetadata,
         turbo = s.turbo,
@@ -319,7 +335,7 @@ object Downloads {
             if (freeBytes(context) < MIN_FREE_BYTES + item.totalBytes) {
                 throw EngineException(context.getString(R.string.err_no_space), "no space left on device")
             }
-            History.update(id) { it.copy(status = Status.RUNNING, stage = context.getString(R.string.stage_starting)) }
+            History.update(id) { it.copy(status = Status.RUNNING, stage = context.getString(R.string.stage_starting), stageCode = "DOWNLOADING") }
             val saveOpts = MediaSaver.Options.from(s)
             val saved: List<MediaSaver.Saved> = when (Media.Kind.valueOf(item.kind)) {
                 Media.Kind.PHOTOS -> when (item.saveAs) {
@@ -327,30 +343,89 @@ object Downloads {
                     else -> downloadPhotos(context, item, work, saveOpts)
                 }
                 else -> {
-                    val files = Engine.download(
-                        url = item.url, kind = Media.Kind.valueOf(item.kind), maxHeight = item.maxHeight,
-                        formatId = item.formatId, formatHasAudio = item.formatHasAudio,
-                        isTikTok = item.isTikTok,
-                        options = options(s, item),
-                        secureDns = s.secureDns,
-                        extras = item.extras,
-                        infoFile = item.infoFile,
-                        outDir = work, processId = id,
-                        playlistIndex = item.playlistIndex,
-                    ) { tick ->
+                    val onTick: (com.klipzu.app.engine.Tick) -> Unit = { tick ->
+                        val (stageLabel, stageCode) = when (tick.stage) {
+                            com.klipzu.app.engine.Progress.Stage.MERGING -> "Merging" to "MERGING"
+                            com.klipzu.app.engine.Progress.Stage.CONVERTING -> "Converting" to "CONVERTING"
+                            com.klipzu.app.engine.Progress.Stage.VERIFYING -> "Verifying" to "VERIFYING"
+                            com.klipzu.app.engine.Progress.Stage.POST_PROCESSING -> context.getString(R.string.stage_finishing) to "POST_PROCESSING"
+                            com.klipzu.app.engine.Progress.Stage.DOWNLOADING ->
+                                if ((tick.percent ?: 0f) >= 100f) context.getString(R.string.stage_finishing) to "POST_PROCESSING"
+                                else context.getString(R.string.stage_downloading) to "DOWNLOADING"
+                        }
                         History.update(id) {
                             it.copy(
-                                progress = tick.percent?.coerceIn(0f, 100f) ?: it.progress, etaSec = tick.etaSec,
+                                progress = tick.percent?.coerceIn(0f, 100f) ?: it.progress,
+                                etaSec = tick.etaSec,
                                 downloadedBytes = tick.downloaded.takeIf { b -> b > 0 } ?: it.downloadedBytes,
                                 totalBytes = tick.total.takeIf { b -> b > 0 } ?: it.totalBytes,
-                                speedBps = tick.speedBps,
-                                stage = context.getString(if ((tick.percent ?: 0f) >= 100f) R.string.stage_finishing else R.string.stage_downloading),
+                                speedBps = if (tick.stage == com.klipzu.app.engine.Progress.Stage.DOWNLOADING) tick.speedBps else 0L,
+                                stage = stageLabel,
+                                stageCode = stageCode,
                             )
                         }
                     }
+                    val dlOpts = options(s, item)
+                    val kindEnum = Media.Kind.valueOf(item.kind)
+                    val files = if (item.directVideoUrl != null || item.directAudioUrl != null) {
+                        try {
+                            DirectDownloader.download(
+                                context = context,
+                                kind = kindEnum,
+                                videoUrl = item.directVideoUrl,
+                                audioUrl = item.directAudioUrl,
+                                headers = item.directHeaders,
+                                audioFormat = dlOpts.audioFormat,
+                                audioQuality = dlOpts.audioQuality,
+                                outDir = work,
+                                onProgress = onTick,
+                            )
+                        } catch (e: EngineException) {
+                            // If a signed Facebook direct stream expired, refresh via FacebookExtractor once.
+                            if (com.klipzu.app.engine.FacebookUrl.normalize(item.url).isFacebook && Errors.isExpiredCdn(e.raw)) {
+                                work.listFiles()?.forEach { it.deleteRecursively() }
+                                val fresh = com.klipzu.app.engine.FacebookExtractor.extract(
+                                    url = item.url,
+                                    cookieHeader = com.klipzu.app.data.SiteCookies.cookieHeaderFor(item.url)?.first,
+                                )
+                                val freshQ = fresh?.qualities?.firstOrNull { item.maxHeight == null || it.height <= item.maxHeight } ?: fresh?.qualities?.firstOrNull()
+                                val freshA = fresh?.audioOptions?.firstOrNull()
+                                if (freshQ?.directVideoUrl != null || freshA?.directAudioUrl != null) {
+                                    DirectDownloader.download(
+                                        context = context,
+                                        kind = kindEnum,
+                                        videoUrl = if (kindEnum == Media.Kind.VIDEO) freshQ?.directVideoUrl else null,
+                                        audioUrl = if (kindEnum == Media.Kind.VIDEO) freshQ?.directAudioUrl else freshA?.directAudioUrl,
+                                        headers = freshQ?.directHeaders ?: freshA?.directHeaders.orEmpty(),
+                                        audioFormat = dlOpts.audioFormat,
+                                        audioQuality = dlOpts.audioQuality,
+                                        outDir = work,
+                                        onProgress = onTick,
+                                    )
+                                } else {
+                                    throw e
+                                }
+                            } else {
+                                throw e
+                            }
+                        }
+                    } else {
+                        Engine.download(
+                            url = item.url, kind = kindEnum, maxHeight = item.maxHeight,
+                            formatId = item.formatId, formatHasAudio = item.formatHasAudio,
+                            isTikTok = item.isTikTok,
+                            options = dlOpts,
+                            secureDns = s.secureDns,
+                            extras = item.extras,
+                            infoFile = item.infoFile,
+                            outDir = work, processId = id,
+                            playlistIndex = item.playlistIndex,
+                            onProgress = onTick,
+                        )
+                    }
                     val name = { f: File, suffix: String -> fileName(s.filenameTemplate, item, f, suffix) }
                     if (item.saveAs == SaveAs.LIVE && Media.Kind.valueOf(item.kind) == Media.Kind.VIDEO) {
-                        History.update(id) { it.copy(stage = context.getString(R.string.stage_live_photo), progress = 100f, speedBps = 0) }
+                        History.update(id) { it.copy(stage = context.getString(R.string.stage_live_photo), stageCode = "CONVERTING", progress = 100f, speedBps = 0) }
                         val clip = File(work, "live-clip.mp4")
                         val still = File(work, "live-still.jpg")
                         MotionPhoto.clipFromVideo(context, files.first(), LIVE_SECONDS, clip)
@@ -359,7 +434,7 @@ object Downloads {
                         MotionPhoto.write(still, clip, live)
                         listOf(MediaSaver.save(context, live, name(live, " live"), saveOpts))
                     } else {
-                        History.update(id) { it.copy(stage = context.getString(R.string.stage_saving), progress = 100f, speedBps = 0) }
+                        History.update(id) { it.copy(stage = context.getString(R.string.stage_saving), stageCode = "SAVING", progress = 100f, speedBps = 0) }
                         files.map { MediaSaver.save(context, it, name(it, ""), saveOpts) }
                     }
                 }
@@ -369,7 +444,7 @@ object Downloads {
             val note = saved.mapNotNull { it.note }.distinct().joinToString(" ").ifBlank { null }
             History.update(id) {
                 it.copy(
-                    status = Status.DONE, files = outFiles, stage = "", progress = 100f, error = null, errorKind = null,
+                    status = Status.DONE, files = outFiles, stage = "", stageCode = "", progress = 100f, error = null, errorKind = null,
                     speedBps = 0, etaSec = -1, notice = note, waiting = null,
                     totalBytes = outFiles.sumOf { f -> f.size }, downloadedBytes = outFiles.sumOf { f -> f.size },
                 )
@@ -379,9 +454,9 @@ object Downloads {
             val stopped = e is CancellationException || e is CancelledException
             if (stopped && pausing.remove(id)) {
                 keepWork = true
-                History.update(id) { it.copy(status = Status.PAUSED, stage = "", speedBps = 0, etaSec = -1) }
+                History.update(id) { it.copy(status = Status.PAUSED, stage = "", stageCode = "", speedBps = 0, etaSec = -1) }
             } else if (stopped) {
-                History.update(id) { if (it.status == Status.PAUSED) it else it.copy(status = Status.CANCELLED, stage = "", speedBps = 0) }
+                History.update(id) { if (it.status == Status.PAUSED) it else it.copy(status = Status.CANCELLED, stage = "", stageCode = "", speedBps = 0) }
                 keepWork = History.get(id)?.status == Status.PAUSED
             } else {
                 val raw = (e as? EngineException)?.raw ?: e.message
@@ -389,19 +464,23 @@ object Downloads {
                 Diagnostics.log("download", "${item.site}: ${Redact.link(item.url)} — ${Errors.detail(raw) ?: e.javaClass.simpleName}")
                 val attempts = History.get(id)?.attempts ?: 0
                 if (Queue.shouldAutoRetry(kind, attempts)) {
-                    keepWork = true
+                    keepWork = kind != ErrorKind.EXPIRED_URL
+                    if (kind == ErrorKind.EXPIRED_URL) Engine.forget(item.url)
                     val wait = Queue.retryDelayMs(attempts)
                     retryAt[id] = System.currentTimeMillis() + wait
                     History.update(id) {
-                        it.copy(status = Status.QUEUED, attempts = attempts + 1, stage = "", speedBps = 0, errorKind = kind.name,
-                            waiting = context.getString(R.string.waiting_retry, wait / 1000))
+                        it.copy(
+                            status = Status.QUEUED, attempts = attempts + 1, stage = "", stageCode = "", speedBps = 0, errorKind = kind.name,
+                            infoFile = if (kind == ErrorKind.EXPIRED_URL) null else it.infoFile,
+                            waiting = context.getString(R.string.waiting_retry, wait / 1000),
+                        )
                     }
                     scope.launch { delay(wait + 200); retryAt.remove(id); pumpIfRunning() }
                 } else {
                     History.update(id) {
                         it.copy(
                             status = Status.FAILED, error = e.message ?: context.getString(R.string.err_download_failed),
-                            errorKind = kind.name, errorDetail = Errors.detail(raw)?.let(Redact::text), stage = "", speedBps = 0,
+                            errorKind = kind.name, errorDetail = Errors.detail(raw)?.let(Redact::text), stage = "", stageCode = "", speedBps = 0,
                         )
                     }
                     if (s.notifyFinished) History.get(id)?.let { Notifications.finished(context, it) }
@@ -511,7 +590,7 @@ object Downloads {
         saves.awaitAll().flatten()
     }
 
-    /** Downloads [url] to [base] plus the right extension. Null if the site said no. */
+    /** Downloads [url] to [base] plus the right extension. Null if the site said no or returned non-media. */
     private fun fetch(url: String, headers: Map<String, String>, base: File, video: Boolean = false): File? {
         val req = Request.Builder().url(url).apply {
             header("User-Agent", headers["User-Agent"] ?: UA)
@@ -520,13 +599,22 @@ object Downloads {
         }.build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val type = resp.header("Content-Type").orEmpty()
+            val type = resp.header("Content-Type").orEmpty().lowercase()
+            if (type.startsWith("text/html") || type.startsWith("application/json") || type.startsWith("application/xml")) {
+                return null
+            }
             val ext = when {
                 video || type.startsWith("video") -> if ("quicktime" in type) "mov" else "mp4"
                 "png" in type -> "png"; "webp" in type -> "webp"; "heic" in type -> "heic"; else -> "jpg"
             }
             val f = File(base.parentFile, "${base.name}.$ext")
-            f.outputStream().use { o -> resp.body!!.byteStream().copyTo(o, 256 * 1024) }
+            val body = resp.body ?: return null
+            f.outputStream().use { o -> body.byteStream().copyTo(o, 256 * 1024) }
+            val verifyKind = if (video) Media.Kind.VIDEO else Media.Kind.PHOTOS
+            if (!com.klipzu.app.media.MediaVerifier.verifyFile(f, verifyKind).isValid) {
+                f.delete()
+                return null
+            }
             return f
         }
     }

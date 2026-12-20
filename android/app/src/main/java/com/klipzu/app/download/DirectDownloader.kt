@@ -1,0 +1,230 @@
+package com.klipzu.app.download
+
+import android.content.Context
+import com.klipzu.app.engine.EngineException
+import com.klipzu.app.engine.Media
+import com.klipzu.app.engine.Progress
+import com.klipzu.app.engine.Tick
+import com.klipzu.app.media.Ffmpeg
+import com.klipzu.app.media.MediaVerifier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Direct HTTP stream downloader + FFmpeg merger/converter for media URLs extracted natively
+ * (Facebook Reels/Watch/Posts, Browser Mode detected streams, and direct HTML5 videos).
+ *
+ * Validates HTTP status + Content-Type before writing, reports accurate byte/speed/ETA progress,
+ * merges separate DASH video+audio via bundled FFmpeg, converts audio when requested, and runs
+ * [MediaVerifier.verifyDownload] before returning.
+ */
+object DirectDownloader {
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private const val DEFAULT_UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    suspend fun download(
+        context: Context,
+        kind: Media.Kind,
+        videoUrl: String?,
+        audioUrl: String?,
+        headers: Map<String, String>,
+        audioFormat: String,
+        audioQuality: String,
+        outDir: File,
+        onProgress: (Tick) -> Unit,
+    ): List<File> = withContext(Dispatchers.IO) {
+        outDir.mkdirs()
+        when (kind) {
+            Media.Kind.VIDEO -> {
+                val vUrl = videoUrl ?: throw EngineException("No direct video stream URL available.")
+                val vFile = File(outDir, "klipzu_v.mp4")
+                fetchStream(vUrl, headers, vFile) { done, total, speed ->
+                    val pct = if (total > 0) (done * 100f / total).coerceIn(0f, 99f) else null
+                    val eta = if (speed > 0 && total > done) (total - done) / speed else -1L
+                    onProgress(Tick(pct, eta, done, total, speed, Progress.Stage.DOWNLOADING))
+                }
+                val finalFile = if (!audioUrl.isNullOrBlank() && audioUrl != vUrl) {
+                    val aFile = File(outDir, "klipzu_a.m4a")
+                    fetchStream(audioUrl, headers, aFile) { _, _, _ -> }
+                    onProgress(Tick(100f, -1L, stage = Progress.Stage.MERGING))
+                    val merged = File(outDir, "klipzu_dl.mp4")
+                    try {
+                        Ffmpeg.run(
+                            context,
+                            listOf(
+                                "-i", vFile.absolutePath,
+                                "-i", aFile.absolutePath,
+                                "-c", "copy",
+                                "-movflags", "+faststart",
+                                merged.absolutePath,
+                            ),
+                        )
+                    } catch (e: Ffmpeg.Failed) {
+                        // Fallback: re-encode audio to AAC if stream copy fails across container codecs.
+                        Ffmpeg.run(
+                            context,
+                            listOf(
+                                "-i", vFile.absolutePath,
+                                "-i", aFile.absolutePath,
+                                "-c:v", "copy",
+                                "-c:a", "aac",
+                                "-b:a", "192k",
+                                "-movflags", "+faststart",
+                                merged.absolutePath,
+                            ),
+                        )
+                    } finally {
+                        vFile.delete()
+                        aFile.delete()
+                    }
+                    merged
+                } else {
+                    vFile
+                }
+
+                onProgress(Tick(100f, -1L, stage = Progress.Stage.VERIFYING))
+                val check = MediaVerifier.verifyDownload(context, finalFile, Media.Kind.VIDEO)
+                if (check is MediaVerifier.Result.Invalid) {
+                    finalFile.delete()
+                    throw EngineException(check.reason, check.reason)
+                }
+                listOf(finalFile)
+            }
+
+            Media.Kind.AUDIO -> {
+                val srcUrl = audioUrl ?: videoUrl ?: throw EngineException("No direct audio stream URL available.")
+                val rawFile = File(outDir, "klipzu_src.m4a")
+                fetchStream(srcUrl, headers, rawFile) { done, total, speed ->
+                    val pct = if (total > 0) (done * 100f / total).coerceIn(0f, 99f) else null
+                    val eta = if (speed > 0 && total > done) (total - done) / speed else -1L
+                    onProgress(Tick(pct, eta, done, total, speed, Progress.Stage.DOWNLOADING))
+                }
+                val finalFile = when (audioFormat.lowercase()) {
+                    "mp3" -> {
+                        onProgress(Tick(100f, -1L, stage = Progress.Stage.CONVERTING))
+                        val mp3 = File(outDir, "klipzu_dl.mp3")
+                        val bitrate = audioQuality.takeIf { it.endsWith("K", true) }?.lowercase() ?: "192k"
+                        Ffmpeg.run(
+                            context,
+                            listOf("-i", rawFile.absolutePath, "-vn", "-c:a", "libmp3lame", "-b:a", bitrate, mp3.absolutePath),
+                        )
+                        rawFile.delete()
+                        mp3
+                    }
+                    "m4a" -> {
+                        onProgress(Tick(100f, -1L, stage = Progress.Stage.CONVERTING))
+                        val m4a = File(outDir, "klipzu_dl.m4a")
+                        val bitrate = audioQuality.takeIf { it.endsWith("K", true) }?.lowercase() ?: "128k"
+                        Ffmpeg.run(
+                            context,
+                            listOf("-i", rawFile.absolutePath, "-vn", "-c:a", "aac", "-b:a", bitrate, "-movflags", "+faststart", m4a.absolutePath),
+                        )
+                        rawFile.delete()
+                        m4a
+                    }
+                    else -> {
+                        // Extract audio track without re-encoding if source was an MP4 video.
+                        onProgress(Tick(100f, -1L, stage = Progress.Stage.CONVERTING))
+                        val out = File(outDir, "klipzu_dl.m4a")
+                        try {
+                            Ffmpeg.run(
+                                context,
+                                listOf("-i", rawFile.absolutePath, "-vn", "-c:a", "copy", "-movflags", "+faststart", out.absolutePath),
+                            )
+                            rawFile.delete()
+                            out
+                        } catch (_: Throwable) {
+                            rawFile
+                        }
+                    }
+                }
+                onProgress(Tick(100f, -1L, stage = Progress.Stage.VERIFYING))
+                val check = MediaVerifier.verifyDownload(context, finalFile, Media.Kind.AUDIO)
+                if (check is MediaVerifier.Result.Invalid) {
+                    finalFile.delete()
+                    throw EngineException(check.reason, check.reason)
+                }
+                listOf(finalFile)
+            }
+
+            Media.Kind.PHOTOS -> error("photos use downloadPhotos")
+        }
+    }
+
+    private suspend fun fetchStream(
+        url: String,
+        headers: Map<String, String>,
+        dest: File,
+        onTick: (downloaded: Long, total: Long, speedBps: Long) -> Unit,
+    ) {
+        val req = Request.Builder()
+            .url(url)
+            .apply {
+                if (headers.keys.none { it.equals("User-Agent", true) }) header("User-Agent", DEFAULT_UA)
+                headers.forEach { (k, v) -> if (v.isNotBlank()) header(k, v) }
+            }
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 403 || resp.code == 410) {
+                throw EngineException(
+                    "The video link expired or was refused (HTTP ${resp.code}). Tap Retry to refresh it.",
+                    "HTTP Error ${resp.code}: url expired",
+                )
+            }
+            if (!resp.isSuccessful) {
+                throw EngineException("Download failed (HTTP ${resp.code}).", "HTTP Error ${resp.code}")
+            }
+            val ct = resp.header("Content-Type").orEmpty().lowercase()
+            if (ct.startsWith("text/html") || ct.startsWith("application/json") || ct.startsWith("application/xml")) {
+                throw EngineException(
+                    "The site returned a web page or error message instead of media.",
+                    "web page or error message instead of media (Content-Type: $ct)",
+                )
+            }
+            val body = resp.body ?: throw EngineException("Empty response from server.")
+            val total = body.contentLength().coerceAtLeast(0L)
+            val buf = ByteArray(64 * 1024)
+            var downloaded = 0L
+            var lastEmitMs = System.currentTimeMillis()
+            var lastBytes = 0L
+
+            dest.outputStream().use { out ->
+                body.byteStream().use { input ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        downloaded += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitMs >= 350L) {
+                            val dt = (now - lastEmitMs).coerceAtLeast(1L)
+                            val speed = ((downloaded - lastBytes) * 1000L) / dt
+                            onTick(downloaded, total, speed)
+                            lastEmitMs = now
+                            lastBytes = downloaded
+                        }
+                    }
+                }
+            }
+            onTick(downloaded, if (total > 0) total else downloaded, 0L)
+        }
+    }
+}

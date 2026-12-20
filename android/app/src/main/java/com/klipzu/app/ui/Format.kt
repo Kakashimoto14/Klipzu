@@ -109,10 +109,32 @@ object Platforms {
 
     fun isDrmService(url: String): Boolean = host(url)?.let { DRM_SERVICES.containsMatchIn(it) } == true
 
-    /** Facebook /share/r/<token> URLs are redirect tokens, not canonical post URLs. */
-    fun isFacebookShareLink(url: String): Boolean =
-        of(url) == Platform.FACEBOOK &&
-            runCatching { java.net.URI(url.trim()).path.orEmpty().startsWith("/share/r/") }.getOrDefault(false)
+    /** Facebook /share/r/, /share/v/, /share/p/, and fb.watch/ URLs are redirect tokens, not canonical post URLs. */
+    fun isFacebookShareLink(url: String): Boolean = com.klipzu.app.engine.FacebookUrl.isShareRedirect(url)
+
+    /** Normalizes supported URLs (e.g. mobile/tracking Facebook links -> canonical www.facebook.com). */
+    fun normalizeUrl(url: String): String {
+        val fb = com.klipzu.app.engine.FacebookUrl.normalize(url)
+        return if (fb.isFacebook) fb.url else url.trim()
+    }
+
+    private val DIRECT_MEDIA_EXT = Regex("""\.(mp4|m4v|mov|webm|mkv|m3u8|mpd|mp3|m4a|aac|opus|ogg|wav|flac)(\?|#|$)""", RegexOption.IGNORE_CASE)
+    private val EXTRA_SUPPORTED_HOSTS = Regex(
+        """(^|\.)(dailymotion\.com|dai\.ly|pinterest\.com|pin\.it|threads\.net|threads\.com|bsky\.app|rumble\.com|odysee\.com|kick\.com|streamable\.com|bandcamp\.com|mixcloud\.com|bilibili\.com|bilibili\.tv|b23\.tv|nicovideo\.jp|tumblr\.com|vk\.com|ok\.ru|coub\.com|imgur\.com|9gag\.com|ted\.com|douyin\.com|xiaohongshu\.com|xhslink\.com|weibo\.com|kwai\.com|likee\.video|snapchat\.com|linkedin\.com)$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * True when [url] is a recognized media/video platform or direct media link suitable for
+     * automatic foreground clipboard analysis (avoids triggering lookups on unrelated web pages).
+     */
+    fun isSupportedAutoAnalyzeUrl(url: String): Boolean {
+        if (isDrmService(url)) return false
+        val h = host(url) ?: return false
+        if (of(url) != Platform.OTHER) return true
+        if (EXTRA_SUPPORTED_HOSTS.containsMatchIn(h)) return true
+        return DIRECT_MEDIA_EXT.containsMatchIn(url)
+    }
 
     /** Looks like a playlist or channel rather than one video (the lookup has the final say). */
     fun looksLikeCollection(url: String): Boolean =

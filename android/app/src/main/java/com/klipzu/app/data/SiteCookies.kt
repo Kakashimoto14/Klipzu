@@ -131,6 +131,19 @@ object SiteCookies {
         return copy to session.userAgent
     }
 
+    /**
+     * Returns an in-memory Cookie header and User-Agent for [url]'s site (stays on-device; never written
+     * to logs or sent to third parties). Used when resolving Facebook share redirects.
+     */
+    fun cookieHeaderFor(url: String): Pair<String, String?>? {
+        if (!::dir.isInitialized) return null
+        val key = Engine.siteKey(url) ?: return null
+        if (key !in _sites.value) return null
+        val session = read(key) ?: return null
+        val header = session.cookies.joinToString("; ") { "${it.name}=${it.value}" }.ifBlank { return null }
+        return header to session.userAgent
+    }
+
     fun isSignedIn(url: String): Boolean = Engine.siteKey(url)?.let { it in _sites.value } == true
 
     /** Saves the browser's cookies for [site] (a site key like "bilibili.com"). Returns how many were saved. */
