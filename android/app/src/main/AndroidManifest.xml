@@ -88,6 +88,21 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:theme="@style/Theme.Klipzu" />
 
+        <!-- Watermark Studio: change your own mark on your own photo or video; saves a new file. -->
+        <activity
+            android:name=".studio.StudioActivity"
+            android:exported="false"
+            android:label="@string/studio_title"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:theme="@style/Theme.Klipzu" />
+
+        <!-- Audio mixer for Klipzu Music: equalizer, tone, balance, presets. -->
+        <activity
+            android:name=".audio.MixerActivity"
+            android:exported="false"
+            android:label="@string/mix_title"
+            android:theme="@style/Theme.Klipzu" />
+
         <service
             android:name=".download.DownloadService"
             android:exported="false"

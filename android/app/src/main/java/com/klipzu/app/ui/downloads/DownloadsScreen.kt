@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -348,6 +349,11 @@ private fun RowActions(item: DownloadItem, context: Context, missing: Boolean, o
                     item.files.firstOrNull()?.takeIf { it.mime.startsWith("video/") || it.mime.startsWith("audio/") }?.let { f ->
                         DropdownMenuItem(text = { Text(stringResource(R.string.trim)) }, leadingIcon = { Icon(Icons.Rounded.ContentCut, null) }, onClick = {
                             setMenu(false); TrimActivity.start(context, Uri.parse(f.uri), f.mime, item.title)
+                        })
+                    }
+                    item.files.firstOrNull()?.takeIf { it.mime.startsWith("video/") || it.mime.startsWith("image/") }?.let { f ->
+                        DropdownMenuItem(text = { Text(stringResource(R.string.studio_open)) }, leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, null) }, onClick = {
+                            setMenu(false); com.klipzu.app.studio.StudioActivity.start(context, Uri.parse(f.uri), f.mime, item.title, item.site.ifBlank { null })
                         })
                     }
                 }

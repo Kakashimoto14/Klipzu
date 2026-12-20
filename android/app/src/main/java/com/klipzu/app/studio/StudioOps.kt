@@ -1,0 +1,123 @@
+package com.klipzu.app.studio
+
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * What Watermark Studio can do to a marked area. All of them are meant for marks you own or are
+ * allowed to change; none removes invisible provenance data (for example SynthID or C2PA).
+ */
+enum class StudioOp {
+    /** Blurs the area so your old mark is unreadable. */
+    BLUR,
+    /** Paints over the area with a solid colour. */
+    COVER,
+    /** Puts your own image (a new logo, say) over the area. */
+    REPLACE,
+    /** Fills the area from the pixels around it (ffmpeg's delogo; video only). A guess, not a recovery. */
+    SMOOTH,
+    /** Keeps only the area: reframes the picture. */
+    CROP,
+}
+
+/** An area of the picture as fractions (0..1) of its displayed width and height. */
+data class Region(val x: Float, val y: Float, val w: Float, val h: Float) {
+    fun clamped(): Region {
+        val cw = w.coerceIn(MIN, 1f); val ch = h.coerceIn(MIN, 1f)
+        return Region(x.coerceIn(0f, 1f - cw), y.coerceIn(0f, 1f - ch), cw, ch)
+    }
+
+    companion object {
+        const val MIN = 0.02f
+        val TOP_LEFT = Region(0.03f, 0.03f, 0.3f, 0.1f)
+        val TOP_RIGHT = Region(0.67f, 0.03f, 0.3f, 0.1f)
+        val BOTTOM_LEFT = Region(0.03f, 0.87f, 0.3f, 0.1f)
+        val BOTTOM_RIGHT = Region(0.67f, 0.87f, 0.3f, 0.1f)
+        val CENTER = Region(0.35f, 0.45f, 0.3f, 0.1f)
+    }
+}
+
+/** A region in pixels, every value even (what yuv420p video needs). */
+data class PixelRect(val x: Int, val y: Int, val w: Int, val h: Int)
+
+object StudioOps {
+    /** [r] on a [width]×[height] picture, in whole even pixels, inside the picture, at least 4×4. */
+    fun pixels(r: Region, width: Int, height: Int, op: StudioOp = StudioOp.BLUR): PixelRect {
+        require(width >= 8 && height >= 8) { "Picture too small" }
+        val c = r.clamped()
+        fun even(v: Int) = v - (v and 1)
+        var w = even((c.w * width).roundToInt()).coerceIn(4, even(width))
+        var h = even((c.h * height).roundToInt()).coerceIn(4, even(height))
+        var x = even((c.x * width).roundToInt()).coerceIn(0, even(width - w))
+        var y = even((c.y * height).roundToInt()).coerceIn(0, even(height - h))
+        if (op == StudioOp.SMOOTH) {
+            // delogo needs a border of real pixels on every side of the area.
+            x = x.coerceAtLeast(2); y = y.coerceAtLeast(2)
+            w = minOf(w, even(width - x - 2)).coerceAtLeast(4)
+            h = minOf(h, even(height - y - 2)).coerceAtLeast(4)
+        }
+        return PixelRect(x, y, w, h)
+    }
+
+    private fun hex(rgb: Int) = String.format(Locale.US, "0x%06X", rgb and 0xFFFFFF)
+
+    /**
+     * The video filter graph for [op] on [rect]. Input 0 is the video; for [StudioOp.REPLACE],
+     * input 1 is your image. The result is labelled [v].
+     */
+    fun filterGraph(op: StudioOp, rect: PixelRect, coverRgb: Int = 0x000000, blurStrength: Int = 20): String {
+        val (x, y, w, h) = rect
+        return when (op) {
+            StudioOp.BLUR -> {
+                // boxblur's radius must fit the area (and half of it for colour).
+                val luma = blurStrength.coerceIn(1, maxOf(1, minOf(w, h) / 2 - 1))
+                val chroma = (luma / 2).coerceIn(1, maxOf(1, minOf(w, h) / 4 - 1))
+                "[0:v]split[base][src];[src]crop=$w:$h:$x:$y,boxblur=$luma:2:$chroma:2[blur];[base][blur]overlay=$x:$y[v]"
+            }
+            StudioOp.COVER -> "[0:v]drawbox=x=$x:y=$y:w=$w:h=$h:color=${hex(coverRgb)}@1:t=fill[v]"
+            StudioOp.REPLACE -> "[1:v]scale=$w:$h[mark];[0:v][mark]overlay=$x:$y[v]"
+            StudioOp.SMOOTH -> "[0:v]delogo=x=$x:y=$y:w=$w:h=$h[v]"
+            StudioOp.CROP -> "[0:v]crop=$w:$h:$x:$y,setsar=1[v]"
+        }
+    }
+
+    /**
+     * ffmpeg arguments to make the new video. Audio is copied as it is (so it stays in sync and
+     * keeps its quality) unless [reencodeAudio]; frame rate and size are kept (except for crop).
+     * [videoCodec] comes from [com.klipzu.app.media.Ffmpeg.encode].
+     */
+    fun videoArgs(
+        input: String, output: String, op: StudioOp, rect: PixelRect, videoCodec: List<String>,
+        overlay: String? = null, coverRgb: Int = 0, blurStrength: Int = 20, reencodeAudio: Boolean = false,
+    ): List<String> {
+        require(op != StudioOp.REPLACE || overlay != null) { "Pick an image to put over the area" }
+        val inputs = listOf("-i", input) + if (op == StudioOp.REPLACE) listOf("-i", overlay!!) else emptyList()
+        val audio = if (reencodeAudio) listOf("-c:a", "aac", "-b:a", "192k") else listOf("-c:a", "copy")
+        return inputs + listOf(
+            "-filter_complex", filterGraph(op, rect, coverRgb, blurStrength),
+            "-map", "[v]", "-map", "0:a?",
+        ) + videoCodec + audio + listOf("-map_metadata", "0", "-movflags", "+faststart", output)
+    }
+
+    /** The same edit on one still frame, for the before/after preview. */
+    fun previewArgs(frame: String, output: String, op: StudioOp, rect: PixelRect, overlay: String? = null, coverRgb: Int = 0, blurStrength: Int = 20): List<String> {
+        val inputs = listOf("-i", frame) + if (op == StudioOp.REPLACE && overlay != null) listOf("-i", overlay) else emptyList()
+        return inputs + listOf("-filter_complex", filterGraph(op, rect, coverRgb, blurStrength), "-map", "[v]", "-frames:v", "1", "-q:v", "3", output)
+    }
+
+    /** Takes one frame at [atSec] (rotated upright, as the edit will see it), full size. */
+    fun frameArgs(input: String, output: String, atSec: Double): List<String> =
+        listOf("-ss", String.format(Locale.US, "%.3f", atSec.coerceAtLeast(0.0)), "-i", input, "-frames:v", "1", "-q:v", "2", output)
+
+    /**
+     * Space needed to edit a [inputBytes] file: a working copy, the new file (about the same size
+     * at Klipzu's quality), and the saved copy, plus a margin.
+     */
+    fun bytesNeeded(inputBytes: Long): Long = inputBytes * 3 + (64L shl 20)
+
+    /** Name for the new file: never the original's own name, so nothing is overwritten. */
+    fun outputName(title: String?, ext: String, suffix: String): String {
+        val base = (title ?: "Klipzu").replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().take(80).ifEmpty { "Klipzu" }
+        return "$base ($suffix).$ext"
+    }
+}

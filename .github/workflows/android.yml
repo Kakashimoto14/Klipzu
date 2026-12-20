@@ -112,17 +112,7 @@ jobs:
           if-no-files-found: error
       # The database schema Room generated, so a future migration can be tested against it.
       - name: Database schema matches the committed one
-        run: |
-          if git ls-files --error-unmatch app/schemas >/dev/null 2>&1; then
-            if [ -n "$(git status --porcelain -- app/schemas)" ]; then
-              echo "::error::The Room schema changed. Bump the database version, add a Migration and its test, and commit app/schemas."
-              git status --porcelain -- app/schemas; git diff -- app/schemas | head -200
-              exit 1
-            fi
-          else
-            echo "::warning::app/schemas is not committed yet. Generated schema follows; commit it."
-            find app/schemas -name '*.json' -print -exec cat {} \; 2>/dev/null || true
-          fi
+        run: python3 scripts/check_schema.py
 
   test:
     # Unit tests (queue rules, file names, progress parsing, migration, database, updater, mixer,
@@ -140,7 +130,13 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
+        env:
+          STUDIO_ARGS_DIR: ${{ github.workspace }}/android/app/build/studio-args
         run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Watermark Studio arguments on a real ffmpeg
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          python3 scripts/studio_ffmpeg_check.py app/build/studio-args
       - name: Lint (errors fail the build; warnings are listed)
         run: |
           status=0

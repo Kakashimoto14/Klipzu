@@ -181,6 +181,11 @@ fun SettingsScreen(settings: Settings) {
         Section(stringResource(R.string.set_player))
         Toggle(stringResource(R.string.set_resume), stringResource(R.string.set_resume_desc), s.resumePlayback) { v -> set { it.copy(resumePlayback = v) } }
 
+        // Tools
+        Section(stringResource(R.string.set_tools))
+        Info(stringResource(R.string.mix_title), stringResource(R.string.set_mixer_desc)) { com.klipzu.app.audio.MixerActivity.start(context) }
+        Info(stringResource(R.string.studio_title), stringResource(R.string.set_studio_desc)) { com.klipzu.app.studio.StudioActivity.start(context) }
+
         // Look
         Section(stringResource(R.string.set_look))
         Choice(
