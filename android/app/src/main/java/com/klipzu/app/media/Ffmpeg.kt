@@ -12,29 +12,84 @@ object Ffmpeg {
 
     class Failed(message: String) : Exception(message)
 
-    /** Runs ffmpeg with [args]; throws [Failed] with ffmpeg's last words if it fails. */
-    fun run(context: Context, args: List<String>, timeoutSec: Long = 600) {
+    /** Lets a caller stop a running ffmpeg (for example the trim screen's Cancel button). */
+    class Handle {
+        @Volatile internal var process: Process? = null
+        @Volatile var cancelled = false
+            private set
+        fun cancel() { cancelled = true; process?.destroy() }
+    }
+
+    /**
+     * Runs ffmpeg with [args]; throws [Failed] with ffmpeg's last words if it fails.
+     * With [onProgressSec], ffmpeg reports how many seconds of output it has written.
+     */
+    fun run(
+        context: Context,
+        args: List<String>,
+        timeoutSec: Long = 600,
+        handle: Handle? = null,
+        onProgressSec: ((Double) -> Unit)? = null,
+    ) {
         val bin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
         val base = File(context.noBackupFilesDir, YoutubeDL.baseName)
-        val pb = ProcessBuilder(listOf(bin.absolutePath, "-y", "-hide_banner", "-loglevel", "error") + args)
+        val progress = if (onProgressSec != null) listOf("-progress", "pipe:1", "-nostats") else emptyList()
+        val pb = ProcessBuilder(listOf(bin.absolutePath, "-y", "-hide_banner", "-loglevel", "error") + progress + args)
         pb.environment().apply {
             this["LD_LIBRARY_PATH"] = listOf("ffmpeg", "python", "aria2c").joinToString(":") { File(base, "packages/$it/usr/lib").absolutePath }
             this["TMPDIR"] = context.cacheDir.absolutePath
         }
         pb.redirectErrorStream(true)
+        if (handle?.cancelled == true) throw Failed("Cancelled")
         val p = pb.start()
+        handle?.process = p
         val out = StringBuilder()
-        val reader = Thread { runCatching { p.inputStream.bufferedReader().forEachLine { if (out.length < 8000) out.appendLine(it) } } }.apply { start() }
-        if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
-            p.destroyForcibly()
-            throw Failed("Making the file took too long.")
-        }
-        reader.join(2000)
-        if (p.exitValue() != 0) {
-            Log.w(TAG, "ffmpeg failed: $out")
-            throw Failed(out.lines().lastOrNull { it.isNotBlank() } ?: "ffmpeg failed (${p.exitValue()})")
+        val reader = Thread {
+            runCatching {
+                p.inputStream.bufferedReader().forEachLine { line ->
+                    val us = if (onProgressSec != null && line.startsWith("out_time_us=")) line.substringAfter('=').toLongOrNull() else null
+                    if (us != null) runCatching { onProgressSec?.invoke(us / 1_000_000.0) }
+                    else if (!line.contains('=') || !onProgressSec.isProgressLine(line)) {
+                        if (out.length < 8000) out.appendLine(line)
+                    }
+                }
+            }
+        }.apply { start() }
+        try {
+            if (!waitFor(p, timeoutSec)) {
+                p.destroy()
+                throw Failed("Making the file took too long.")
+            }
+            reader.join(2000)
+            if (handle?.cancelled == true) throw Failed("Cancelled")
+            if (p.exitValue() != 0) {
+                Log.w(TAG, "ffmpeg failed: $out")
+                throw Failed(out.lines().lastOrNull { it.isNotBlank() } ?: "ffmpeg failed (${p.exitValue()})")
+            }
+        } finally {
+            handle?.process = null
         }
     }
+
+    /** True when the process has ended (Process.isAlive needs Android 8). */
+    fun ended(p: Process): Boolean = try { p.exitValue(); true } catch (e: IllegalThreadStateException) { false }
+
+    /** Process.waitFor(timeout) needs Android 8, and Klipzu runs on 7 too. */
+    private fun waitFor(p: Process, timeoutSec: Long): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
+        while (!ended(p)) {
+            if (System.nanoTime() > deadline) return false
+            Thread.sleep(100)
+        }
+        return true
+    }
+
+    private val PROGRESS_KEYS = setOf(
+        "frame", "fps", "stream_0_0_q", "bitrate", "total_size", "out_time_us", "out_time_ms", "out_time",
+        "dup_frames", "drop_frames", "speed", "progress",
+    )
+
+    private fun ((Double) -> Unit)?.isProgressLine(line: String) = this != null && line.substringBefore('=') in PROGRESS_KEYS
 
     /** Video encoder settings: H.264 if this ffmpeg has it, otherwise MPEG-4 (plays everywhere too). */
     fun encode(context: Context, build: (videoCodec: List<String>) -> List<String>) {

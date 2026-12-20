@@ -6,11 +6,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.devtools.ksp")
 }
 
 // One place to bump for a release: CI publishes a GitHub release for every
 // new versionName that lands on main, and the app updates itself from it.
-val appVersionName = "1.0.9"
+val appVersionName = "1.1.0"
 val appVersionCode = appVersionName.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
 
 // Release signing comes from CI (see .github/workflows/android.yml).
@@ -77,9 +78,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.isReturnDefaultValues = true
+    }
+
     lint {
+        // CI runs lintDebug: errors fail it; warnings are listed in the job summary.
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
+        xmlReport = true
     }
 
     buildFeatures {
@@ -124,4 +132,32 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.2.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.2.0")
     implementation("io.coil-kt.coil3:coil-video:3.2.0")
+
+    // Download queue, history, favorites, playlists and playback positions.
+    val room = "2.7.2"
+    implementation("androidx.room:room-runtime:$room")
+    implementation("androidx.room:room-ktx:$room")
+    ksp("androidx.room:room-compiler:$room")
+
+    // Video player and background music player (lock screen, Bluetooth, headset controls).
+    val media3 = "1.8.0"
+    implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-session:$media3")
+
+    // Phone/tablet navigation (bottom bar or side rail), home screen widget, chosen folders and SD cards.
+    implementation("androidx.compose.material3:material3-adaptive-navigation-suite")
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+    implementation("androidx.glance:glance-material3:1.1.1")
+    implementation("androidx.documentfile:documentfile:1.1.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.15.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation("androidx.room:room-testing:$room")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }

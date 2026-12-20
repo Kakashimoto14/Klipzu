@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Plain-HTTP traffic stays allowed on purpose, and this is the only place that says so:
+  - Browser mode opens whatever site you choose, and some video sites and their media hosts
+    still use http:// (the WebView follows this setting).
+  - Photo posts and live-photo clips are fetched from the address the site gives, sometimes http://.
+  - Browser mode's secure-DNS proxy listens on 127.0.0.1 (loopback, never leaves the phone).
+  yt-dlp itself runs in its own process and isn't affected. Only the phone's own trusted
+  certificate authorities are accepted (user-added CAs are not, the Android 7+ default).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

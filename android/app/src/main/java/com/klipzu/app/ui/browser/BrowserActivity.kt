@@ -206,6 +206,14 @@ class BrowserActivity : ComponentActivity() {
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        // No local files or app content for web pages, and Google Safe Browsing on.
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        @Suppress("DEPRECATION")
+        run { settings.allowFileAccessFromFileURLs = false; settings.allowUniversalAccessFromFileURLs = false }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
+            androidx.webkit.WebSettingsCompat.setSafeBrowsingEnabled(settings, true)
+        }
         // A normal Chrome user agent (without the "wv" WebView marker some sites refuse).
         settings.userAgentString = settings.userAgentString.replace("; wv", "").replace(Regex("""Version/\d+\.\d+ """), "")
         userAgent = settings.userAgentString
@@ -215,6 +223,13 @@ class BrowserActivity : ComponentActivity() {
             override fun onReceivedTitle(view: WebView?, title: String?) { pageTitle = title }
         }
         webViewClient = object : WebViewClient() {
+            // Only web pages open here. App links (intent:, market:, custom schemes) are ignored rather
+            // than handed to other apps, so a page can't launch something on its own.
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val scheme = request?.url?.scheme?.lowercase() ?: return true
+                return scheme != "http" && scheme != "https"
+            }
+
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val url = request?.url?.toString() ?: return null
                 if (signInSite == null && url.startsWith("http") && MEDIA.containsMatchIn(url) && !SKIP.containsMatchIn(url)) {
@@ -304,7 +319,8 @@ class BrowserActivity : ComponentActivity() {
     private fun writeCookies(urls: List<String>): File {
         val cm = CookieManager.getInstance()
         cm.flush()
-        val file = File(filesDir, "browser-cookies/${Engine.siteKey(pageUrl) ?: "site"}.txt").apply { parentFile?.mkdirs() }
+        // Temporary (cache, not backed up): replaced on every try and cleared when Klipzu starts.
+        val file = File(cacheDir, "cookies/browser-${Engine.siteKey(pageUrl) ?: "site"}.txt").apply { parentFile?.mkdirs() }
         val expiry = System.currentTimeMillis() / 1000 + 7 * 86400
         val lines = mutableListOf("# Netscape HTTP Cookie File")
         for (url in urls.distinct()) {
@@ -313,7 +329,7 @@ class BrowserActivity : ComponentActivity() {
             cm.getCookie(url)?.split(";")?.map { it.trim() }?.filter { it.contains("=") }?.forEach { c ->
                 val name = c.substringBefore("=")
                 val value = c.substringAfter("=")
-                lines += listOf(domain, "TRUE", "/", "FALSE", expiry.toString(), name, value).joinToString("\t")
+                lines += listOf(domain, "TRUE", "/", if (url.startsWith("https")) "TRUE" else "FALSE", expiry.toString(), name, value).joinToString("\t")
             }
         }
         file.writeText(lines.distinct().joinToString("\n") + "\n")

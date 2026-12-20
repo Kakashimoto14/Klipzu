@@ -50,6 +50,24 @@ open it and allow "Install unknown apps" for your browser when asked.
 background, downloads the new APK and installs it (Android 12+ installs silently after the
 first update; older versions show one "Update" tap). The download engine updates itself too.
 
+**What it does (1.1):**
+- A download queue that survives closing the app: pause, resume, retry, cancel, 1–6 at once,
+  Wi-Fi only, with real size, speed and time left.
+- Playlists and channels: preview the list, pick what you want, get it as video or audio.
+- Profiles (Best, Data saver, Audio only, Compatible, Subtitles, Custom), file name templates
+  (`{creator} - {title}`), and your own folders or SD card.
+- Library, a video player (picture-in-picture, chapters, subtitles, gestures) and a music player
+  that keeps playing in the background, with playlists.
+- Trim a video or song into a new file, a home screen widget, English and Filipino.
+
+**Known limits:** paid streaming with copy protection (Netflix, Disney+, iWant…) is not
+supported and never will be. Sign-ins made in Klipzu's browser carry only cookie names and
+values (Android doesn't expose the rest). Downloads waiting after a reboot continue when you
+open Klipzu. Chapters are known only for files Klipzu downloaded.
+
+**Translations:** strings live in `android/strings.tsv` (name, English, Filipino). After editing,
+run `python3 scripts/genstrings.py strings.tsv app/src/main/res` in `android/`.
+
 **Shipping a new version:** bump `appVersionName` in `android/app/build.gradle.kts` and merge to
 `main`. The Android workflow builds signed APKs and publishes release `v<version>`.
 Signing needs one repository secret, `KLIPZU_SIGNING_PASSWORD`; the encrypted key is in

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Checks the APKs CI is about to hand out, then writes SHA256SUMS.txt.
+#   check_apks.sh DIST VERSION SIGNED
+# Fails if an APK is missing, extra files are present, an APK isn't Klipzu VERSION, holds native
+# code for a different CPU type than its name says, or (for signed builds) isn't release-signed.
+set -euo pipefail
+dist=$1 version=$2 signed=$3
+bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+aapt2="$bt/aapt2"; apksigner="$bt/apksigner"
+expected="arm64-v8a armeabi-v7a x86_64"
+summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+
+cd "$dist"
+extra=$(ls | grep -vE "^klipzu-$version-(arm64-v8a|armeabi-v7a|x86_64)\.apk$" || true)
+if [ -n "$extra" ]; then echo "::error::Unexpected files next to the APKs: $extra"; exit 1; fi
+
+{
+  echo "### Klipzu $version APKs"
+  echo
+  echo "| File | For | Size | SHA-256 |"
+  echo "| --- | --- | --- | --- |"
+} >> "$summary"
+
+rm -f SHA256SUMS.txt
+for abi in $expected; do
+  f="klipzu-$version-$abi.apk"
+  [ -f "$f" ] || { echo "::error::$f was not built"; exit 1; }
+  badging=$("$aapt2" dump badging "$f")
+  pkg=$(echo "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+  vname=$(echo "$badging" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")
+  vcode=$(echo "$badging" | sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p")
+  native=$(echo "$badging" | sed -n "s/^native-code: //p" | tr -d "'")
+  [ "$pkg" = "com.klipzu.app" ] || { echo "::error::$f is package '$pkg'"; exit 1; }
+  [ "$vname" = "$version" ] || { echo "::error::$f says version '$vname', expected $version"; exit 1; }
+  [ "$native" = "$abi" ] || { echo "::error::$f holds native code for '$native', expected only $abi"; exit 1; }
+  certs=$("$apksigner" verify --print-certs "$f")
+  sha=$(sha256sum "$f" | cut -d' ' -f1)
+  size=$(stat -c %s "$f")
+  echo "$sha  $f" >> SHA256SUMS.txt
+  if [ "$signed" = "true" ] && echo "$certs" | grep -q "CN=Android Debug"; then
+    echo "::error::$f is signed with the debug key"; exit 1
+  fi
+  cert=$(echo "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+  echo "$f: $pkg $vname ($vcode), $native, $size bytes, signer cert SHA-256 $cert"
+  case $abi in
+    arm64-v8a) for_="Most phones since 2017 (Redmi Note 14 Pro 5G)";;
+    armeabi-v7a) for_="Older 32-bit phones";;
+    x86_64) for_="Emulators, Chromebooks";;
+  esac
+  echo "| \`$f\` | $for_ | $((size / 1048576)) MB | \`$sha\` |" >> "$summary"
+done
+sha256sum -c SHA256SUMS.txt
+{
+  echo
+  echo "Signed with the release key: $signed. Signer certificate SHA-256: \`${cert:-unknown}\`."
+  echo "No universal APK: each APK carries Python and ffmpeg for one CPU type, so a universal one would be about three times as large."
+} >> "$summary"
+cat SHA256SUMS.txt

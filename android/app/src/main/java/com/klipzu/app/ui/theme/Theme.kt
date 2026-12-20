@@ -101,8 +101,29 @@ private val KlipzuShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+/** Spacing steps used across screens, so every screen lines up the same way. */
+object Space {
+    val xs = 4.dp
+    val s = 8.dp
+    val m = 12.dp
+    val l = 16.dp
+    val xl = 20.dp
+    val xxl = 28.dp
+    /** Horizontal padding of a screen's content. */
+    val screen = 20.dp
+}
+
+/** Mint as the main color instead of lime (Settings > Look > Accent). */
+private fun ColorScheme.withMint(dark: Boolean): ColorScheme = if (dark) copy(
+    primary = Brand.Mint, onPrimary = Brand.Ink, primaryContainer = Color(0xFF0F3A30), onPrimaryContainer = Color(0xFFA6F5DE),
+    secondary = Brand.Lime, onSecondary = Brand.Ink, secondaryContainer = Color(0xFF2B3A0B), onSecondaryContainer = Color(0xFFDDFF9A),
+) else copy(
+    primary = Color(0xFF006B56), onPrimary = Color.White, primaryContainer = Color(0xFFB4F3DF), onPrimaryContainer = Color(0xFF002019),
+    secondary = Color(0xFF3F6A00), onSecondary = Color.White, secondaryContainer = Brand.Lime, onSecondaryContainer = Brand.Ink,
+)
+
 @Composable
-fun KlipzuTheme(mode: ThemeMode, dynamic: Boolean, content: @Composable () -> Unit) {
+fun KlipzuTheme(mode: ThemeMode, dynamic: Boolean, accent: com.klipzu.app.data.Accent = com.klipzu.app.data.Accent.LIME, content: @Composable () -> Unit) {
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.DARK -> true
@@ -111,8 +132,8 @@ fun KlipzuTheme(mode: ThemeMode, dynamic: Boolean, content: @Composable () -> Un
     val context = LocalContext.current
     val scheme: ColorScheme = when {
         dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> Dark
-        else -> Light
+        dark -> if (accent == com.klipzu.app.data.Accent.MINT) Dark.withMint(true) else Dark
+        else -> if (accent == com.klipzu.app.data.Accent.MINT) Light.withMint(false) else Light
     }
     MaterialTheme(colorScheme = scheme, typography = KlipzuType, shapes = KlipzuShapes, content = content)
 }
