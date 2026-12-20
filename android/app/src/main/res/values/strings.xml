@@ -403,7 +403,7 @@
     <string name="set_clip_suggest">Suggest copied links</string>
     <string name="set_clip_suggest_desc">When you open Klipzu with a link in your clipboard, offer to use it.</string>
     <string name="set_clip_analyze">Look up copied links automatically</string>
-    <string name="set_clip_analyze_desc">Only while Klipzu is open. Each link is looked up once.</string>
+    <string name="set_clip_analyze_desc">Only while Klipzu is open. Shows the title, thumbnail, available formats and estimated download sizes. Nothing downloads automatically.</string>
     <string name="set_clip_download">Also download them automatically</string>
     <string name="set_clip_download_desc">Starts the download with your default profile. You can cancel it in Downloads.</string>
     <string name="set_player">Player</string>
