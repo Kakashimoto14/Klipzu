@@ -248,12 +248,9 @@ class BrowserActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 url?.let { if (it.startsWith("http")) { pageUrl = it; if (it !in visited) visited += it } }
                 if (signInSite != null) return
-                // Give the page a moment (consent screens, players), then try with its cookies.
                 autoJob?.cancel()
-                autoJob = lifecycleScope.launch {
-                    delay(2500)
-                    attempt(pageUrl, manual = false)
-                }
+                busy = false
+                status = if (candidates.isEmpty()) "Page ready. Play the video, then tap Download." else "Video detected. Tap Download when ready."
             }
         }
         loadUrl(pageUrl)
