@@ -11,9 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,18 +24,22 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +61,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -85,6 +90,7 @@ import com.klipzu.app.ui.components.ConfirmDialog
 import com.klipzu.app.ui.components.Logo
 import com.klipzu.app.ui.components.ScreenTitle
 import com.klipzu.app.ui.theme.Space
+import com.klipzu.app.ui.theme.hairlineBorder
 import com.klipzu.app.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -117,28 +123,64 @@ fun SettingsScreen(settings: Settings) {
     val settingsScroll = rememberScrollState()
     LaunchedEffect(selectedCategory) { settingsScroll.scrollTo(0) }
 
+    val quickCategories = listOf(
+        "browser" to "Shields",
+        "quality" to stringResource(R.string.set_quality),
+        "files" to stringResource(R.string.set_files),
+        "look" to stringResource(R.string.set_look),
+        "privacy" to stringResource(R.string.set_privacy),
+    )
+
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
-        Text(
-            "Choose a category to manage downloads, browser ad blocking, storage, playback and privacy.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = Space.screen, end = Space.screen, bottom = Space.m),
-        )
-        Box(Modifier.fillMaxWidth().padding(horizontal = Space.screen)) {
-            OutlinedButton(onClick = { categoryMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(categories.first { it.first == selectedCategory }.second, modifier = Modifier.weight(1f))
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = Space.screen)
+                .padding(bottom = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.clip(CircleShape).clickable { categoryMenuOpen = true },
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            categories.first { it.first == selectedCategory }.second,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+                DropdownMenu(expanded = categoryMenuOpen, onDismissRequest = { categoryMenuOpen = false }) {
+                    categories.forEach { (key, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = { selectedCategory = key; categoryMenuOpen = false },
+                        )
+                    }
+                }
             }
-            DropdownMenu(expanded = categoryMenuOpen, onDismissRequest = { categoryMenuOpen = false }) {
-                categories.forEach { (key, label) ->
-                    DropdownMenuItem(
-                        text = { Text(label) },
-                        onClick = { selectedCategory = key; categoryMenuOpen = false },
+            quickCategories.forEach { (key, label) ->
+                if (selectedCategory != key) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { selectedCategory = key },
+                        label = { Text(label) },
                     )
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
         Column(Modifier.animateContentSize().weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
         if (show("queue")) {
             UpdatesCard(s, settings)
@@ -598,11 +640,11 @@ private fun SignedInSites() {
 private fun Section(title: String) {
     Column(
         Modifier.fillMaxWidth().padding(start = Space.screen, end = Space.screen, top = Space.xl, bottom = Space.s),
-        verticalArrangement = Arrangement.spacedBy(Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         Text(
             title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.semantics { heading() },
         )
@@ -612,19 +654,20 @@ private fun Section(title: String) {
 @Composable
 private fun Toggle(title: String, body: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
-        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = hairlineBorder(),
     ) {
         Row(
             Modifier.fillMaxWidth()
-                .heightIn(min = 68.dp)
+                .heightIn(min = 64.dp)
                 .toggleable(value = value, role = Role.Switch, onValueChange = onChange)
-                .padding(horizontal = Space.m, vertical = Space.s),
+                .padding(horizontal = Space.l, vertical = Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = Space.m), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = value, onCheckedChange = null)
@@ -648,17 +691,18 @@ private fun CompactToggle(title: String, value: Boolean, onChange: (Boolean) -> 
 private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, onChange: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
-        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = hairlineBorder(),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 68.dp).clickable { open = true }
-                .padding(horizontal = Space.m, vertical = Space.s),
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { open = true }
+                .padding(horizontal = Space.l, vertical = Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(
                     options.firstOrNull { it.first == value }?.second ?: "",
                     style = MaterialTheme.typography.bodySmall,
@@ -693,19 +737,20 @@ private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, 
 @Composable
 private fun Info(title: String, body: String, onClick: (() -> Unit)? = null) {
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
-        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = hairlineBorder(),
     ) {
         Row(
             Modifier.fillMaxWidth()
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .heightIn(min = 68.dp)
-                .padding(horizontal = Space.m, vertical = Space.s),
+                .heightIn(min = 64.dp)
+                .padding(horizontal = Space.l, vertical = Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = Space.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (onClick != null) {

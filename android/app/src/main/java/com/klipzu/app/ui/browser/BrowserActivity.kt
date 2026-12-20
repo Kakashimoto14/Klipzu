@@ -135,6 +135,7 @@ import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.Pill
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.ui.theme.Space
+import com.klipzu.app.ui.theme.hairlineBorder
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -472,14 +473,14 @@ class BrowserActivity : ComponentActivity() {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 // 1. Clean single-row Top Search & Address Bar
-                Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.fillMaxWidth()) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            IconButton(onClick = { finish() }, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = { finish() }, modifier = Modifier.size(38.dp)) {
                                 Icon(Icons.Rounded.Close, "Close browser")
                             }
 
@@ -494,8 +495,8 @@ class BrowserActivity : ComponentActivity() {
                                 Surface(
                                     modifier = Modifier.weight(1f).height(42.dp),
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    border = if (addressFocused) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = if (addressFocused) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else hairlineBorder(),
                                 ) {
                                     Row(
                                         Modifier.fillMaxSize().padding(horizontal = 12.dp),
@@ -650,7 +651,8 @@ class BrowserActivity : ComponentActivity() {
 
                 // 3. Ergonomic Bottom Browser Navigation Bar
                 if (signInSite == null) {
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1533,9 +1535,9 @@ class BrowserActivity : ComponentActivity() {
                     return false
                 }
                 // Legitimate user-tapped target="_blank" link -> load smoothly in the same WebView
-                if (targetUrl != null && view != null) {
+                if (targetUrl != null) {
                     val cleaned = if (shieldsUpVolatile && shieldsStripTrackersVolatile) AdBlockEngine.stripTrackingParams(targetUrl) else targetUrl
-                    view.loadUrl(cleaned)
+                    view?.loadUrl(cleaned)
                 }
                 return false
             }
