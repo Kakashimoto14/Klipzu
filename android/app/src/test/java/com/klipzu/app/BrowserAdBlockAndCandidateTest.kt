@@ -228,4 +228,44 @@ class BrowserAdBlockAndCandidateTest {
         assertTrue(script.contains("window.google.ima"))
         assertTrue(script.contains("EMPTY_VAST"))
     }
+
+    @Test
+    fun browserMediaHelperExtractsSmartTitlesThumbnailsAndSizes() {
+        val shortsUrl = "https://m.youtube.com/shorts/dQw4w9WgXcQ?feature=share"
+        assertEquals("dQw4w9WgXcQ", com.klipzu.app.ui.browser.BrowserMediaHelper.extractYouTubeVideoId(shortsUrl))
+        assertEquals(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            com.klipzu.app.ui.browser.BrowserMediaHelper.resolveThumbnail(listOf(null, ""), shortsUrl),
+        )
+
+        // Never returns generic "YouTube" when a real title or author/id exists
+        assertEquals(
+            "Oh bae look at this wig",
+            com.klipzu.app.ui.browser.BrowserMediaHelper.smartTitle(
+                listOf("YouTube", "(2) Oh bae look at this wig - YouTube"),
+                shortsUrl,
+            ),
+        )
+        assertEquals(
+            "CreatorName · YouTube",
+            com.klipzu.app.ui.browser.BrowserMediaHelper.smartTitle(
+                listOf("YouTube", "m.youtube.com"),
+                shortsUrl,
+                uploader = "CreatorName",
+            ),
+        )
+
+        // Audio options include accurate duration-based size estimates (~1.4 MB for 59s @ 192kbps)
+        val audioOpts = com.klipzu.app.ui.browser.BrowserMediaHelper.buildDirectAudioOptions(
+            "https://cdn.example.com/clip.mp4",
+            emptyMap(),
+            durationSec = 59.0,
+        )
+        assertEquals(4, audioOpts.size)
+        val mp3192 = audioOpts.first()
+        assertNotNull(mp3192.sizeBytes)
+        assertTrue(mp3192.sizeBytes!! in 1_300_000L..1_500_000L)
+        assertEquals("720p", com.klipzu.app.ui.browser.BrowserMediaHelper.resolutionLabel(720))
+        assertEquals("1080p", com.klipzu.app.ui.browser.BrowserMediaHelper.resolutionLabel(1080))
+    }
 }
