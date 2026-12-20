@@ -266,6 +266,14 @@ class BrowserActivity : ComponentActivity() {
         loadUrl(pageUrl)
     }
 
+    private fun isAdOrTracker(host: String, path: String, url: String): Boolean {
+        val h = host.lowercase().removePrefix("www.")
+        val blockedHosts = listOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com", "adnxs.com", "taboola.com", "outbrain.com", "criteo.com", "scorecardresearch.com", "app-measurement.com")
+        if (blockedHosts.any { h == it || h.endsWith(".$it") }) return true
+        if (Regex("(^|/)(ads?|advertising|tracking|analytics|pixel|beacon)(/|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)) return true
+        return Regex("[?&](adunit|ad_slot|adurl|tracking_id|pixel_id)=", RegexOption.IGNORE_CASE).containsMatchIn(url)
+    }
+
     private fun onMediaSeen(url: String) {
         if (url in candidates || candidates.size >= 30) return
         // Passive detection only; the user explicitly starts extraction with Download.
