@@ -168,6 +168,12 @@ class BrowserActivity : ComponentActivity() {
                         androidx.compose.material3.Button(onClick = { finishSignIn(site) }) { Text("Done") }
                     }
                 }
+                if (signInSite == null) {
+                    androidx.compose.material3.Button(onClick = { lifecycleScope.launch { attempt(candidates.firstOrNull() ?: pageUrl, manual = true) } }, enabled = !busy && pageUrl.startsWith("http"), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                        Text(if (candidates.isEmpty()) "Check page for video" else "Download detected video")
+                    }
+                }
                 if (candidates.isNotEmpty()) {
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
