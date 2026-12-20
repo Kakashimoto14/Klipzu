@@ -67,7 +67,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -130,7 +129,15 @@ private enum class MusicTab(val label: Int) {
 
 /** Songs, albums, artists, your playlists and favorites; plays in the background with lock screen controls. */
 @Composable
-fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Boolean) -> Unit, embedded: Boolean = false, modifier: Modifier = Modifier) {
+fun MusicScreen(
+    vm: LibraryViewModel,
+    nowPlayingOpen: Boolean,
+    onNowPlaying: (Boolean) -> Unit,
+    embedded: Boolean = false,
+    klipzuOnly: Boolean = true,
+    onSelectSource: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { MusicPlayer.connect(context) }
     if (nowPlayingOpen) {
@@ -181,15 +188,50 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
             IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
         }
-        if (embedded) Row(Modifier.fillMaxWidth().padding(horizontal = Space.screen), verticalAlignment = Alignment.CenterVertically) {
-            if (group != null) {
-                IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
-                Text(group.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            } else {
-                Spacer(Modifier.weight(1f))
+        // Single uncluttered toolbar row: source toggle (or group title) on left, Sort + Search on right
+        if (embedded) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = Space.screen, end = Space.s, top = 6.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                if (group != null) {
+                    IconButton(onClick = { openGroup = null }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back), Modifier.size(20.dp))
+                    }
+                    Text(group.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                } else if (onSelectSource != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Row(Modifier.padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf(true to stringResource(R.string.lib_from_klipzu), false to stringResource(R.string.lib_all_on_phone)).forEach { (only, lbl) ->
+                                val active = klipzuOnly == only
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                    modifier = Modifier.clip(CircleShape).clickable { onSelectSource(only) },
+                                ) {
+                                    Text(
+                                        lbl,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                AudioSortMenu(sort) { sort = it }
+                IconButton(onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.Search, stringResource(R.string.search), Modifier.size(20.dp))
+                }
             }
-            AudioSortMenu(sort) { sort = it }
-            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
         }
         if (searching) {
             SearchPill(
@@ -201,11 +243,24 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
         }
         if (group == null) {
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.screen, vertical = Space.xs),
-                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.screen, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
                 MusicTab.entries.forEach { t ->
-                    FilterChip(selected = tab == t, onClick = { tab = t; openGroup = null }, label = { Text(stringResource(t.label)) })
+                    val active = tab == t
+                    Surface(
+                        shape = CircleShape,
+                        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        border = if (active) null else hairlineBorder(),
+                        modifier = Modifier.clip(CircleShape).clickable { tab = t; openGroup = null },
+                    ) {
+                        Text(
+                            stringResource(t.label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -259,26 +314,45 @@ fun MusicScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean, onNowPlaying: (Bo
                 }
             } else {
                 item("actions") {
-                    Row(Modifier.fillMaxWidth().padding(vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        Button(
-                            onClick = { play(list) },
-                            enabled = list.isNotEmpty(),
-                            modifier = Modifier.weight(1f).height(46.dp),
-                            shape = MaterialTheme.shapes.medium,
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    ) {
+                        Text(
+                            context.getString(R.string.n_songs, list.size),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilledTonalButton(
+                            onClick = { com.klipzu.app.dj.DjStudioActivity.start(context) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.music_play_all))
+                            Icon(Icons.Rounded.Album, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("DJ", style = MaterialTheme.typography.labelMedium)
                         }
                         FilledTonalButton(
                             onClick = { play(list, (list.indices).random(), shuffle = true) },
                             enabled = list.isNotEmpty(),
-                            modifier = Modifier.weight(1f).height(46.dp),
-                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp),
                         ) {
-                            Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.music_shuffle))
+                            Icon(Icons.Rounded.Shuffle, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.music_shuffle), style = MaterialTheme.typography.labelMedium)
+                        }
+                        Button(
+                            onClick = { play(list) },
+                            enabled = list.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.music_play_all), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -706,6 +780,15 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                 label = "Mixer",
                 active = false,
                 onClick = { com.klipzu.app.audio.MixerActivity.start(context) },
+            )
+            PlayerActionPill(
+                icon = Icons.Rounded.Album,
+                label = "DJ",
+                active = false,
+                onClick = {
+                    val uri = now.uri?.let { android.net.Uri.parse(it) }
+                    com.klipzu.app.dj.DjStudioActivity.start(context, uri, "audio/*", now.title)
+                },
             )
         }
 

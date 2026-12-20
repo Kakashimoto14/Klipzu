@@ -292,4 +292,52 @@ class BrowserAdBlockAndCandidateTest {
         )
         assertEquals(1, engine.ranked(nowMs = now + 500L).size)
     }
+
+    @Test
+    fun shieldsV4BlocksErrorMonitorsAndBannerFlashAds() {
+        val blocker = bundledEngine()
+        assertTrue("Expected Shields v4+", blocker.rulesVersion >= 4)
+
+        val testerPage = "https://adblock-tester.com/"
+        // Error Monitoring (Sentry & Bugsnag incl. CloudFront CDN override!)
+        assertTrue(blocker.shouldBlock("https://browser.sentry-cdn.com/7.60.0/bundle.min.js", testerPage))
+        assertTrue(blocker.shouldBlock("https://d2wy8f7a9ursnm.cloudfront.net/v7/bugsnag.min.js", testerPage))
+        assertTrue(blocker.shouldBlock("https://notify.bugsnag.com/", testerPage))
+
+        // Analytics & Contextual
+        assertTrue(blocker.shouldBlock("https://static.hotjar.com/c/hotjar-12345.js", testerPage))
+        assertTrue(blocker.shouldBlock("https://mc.yandex.ru/metrika/tag.js", testerPage))
+        assertTrue(blocker.shouldBlock("https://an.yandex.ru/system/context.js", testerPage))
+
+        // First-party Banner GIF, Static Image, and Flash SWF banners
+        assertTrue(blocker.shouldBlock("https://adblock-tester.com/banners/banner.gif", testerPage))
+        assertTrue(blocker.shouldBlock("https://adblock-tester.com/images/advmaker_468x60.png", testerPage))
+        assertTrue(blocker.shouldBlock("https://adblock-tester.com/flash/banner.swf", testerPage))
+
+        // Cosmetic CSS hides banner & Flash elements
+        val css = blocker.cosmeticCssFor(testerPage, aggressive = true)
+        assertTrue(css.contains("advmaker"))
+        assertTrue(css.contains(".swf"))
+
+        // Real CloudFront non-ad video & regular video CDNs remain unblocked
+        assertFalse(blocker.shouldBlock("https://d111111abcdef8.cloudfront.net/videos/clip.mp4", testerPage))
+        assertFalse(blocker.shouldBlock("https://media-node-4.watch-free-clips.example/ads/clip_720p.mp4", testerPage))
+    }
+
+    @Test
+    fun djMathCrossfaderAndBpmAccuracy() {
+        val (a0, b0) = com.klipzu.app.dj.DjMath.equalPowerGains(0f)
+        assertEquals(1f, a0, 0.001f)
+        assertEquals(0f, b0, 0.001f)
+
+        val (aMid, bMid) = com.klipzu.app.dj.DjMath.equalPowerGains(0.5f)
+        assertEquals(1f, aMid * aMid + bMid * bMid, 0.001f)
+
+        val (a1, b1) = com.klipzu.app.dj.DjMath.equalPowerGains(1f)
+        assertEquals(0f, a1, 0.001f)
+        assertEquals(1f, b1, 0.001f)
+
+        // 500ms between taps = exact 120 BPM
+        assertEquals(120, com.klipzu.app.dj.DjMath.bpmFromTaps(listOf(1000L, 1500L, 2000L, 2500L)))
+    }
 }

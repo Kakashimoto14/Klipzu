@@ -23,6 +23,10 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- DJ Party Studio live microphone & Bluetooth headset/EarPods mic routing (only asked when Mic is tapped). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <application
         android:name=".KlipzuApp"
@@ -81,6 +85,29 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+
+        <!-- Built-in universal media viewer: images, GIFs, Live Photos, and inline video preview. -->
+        <activity
+            android:name=".viewer.MediaViewerActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Klipzu.Player">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Audio + Video DJ Party Studio with FX, Party SFX pads, and Bluetooth/EarPods Mic routing. -->
+        <activity
+            android:name=".dj.DjStudioActivity"
+            android:exported="false"
+            android:label="DJ Party Studio"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Klipzu.Player" />
 
         <activity
             android:name=".trim.TrimActivity"

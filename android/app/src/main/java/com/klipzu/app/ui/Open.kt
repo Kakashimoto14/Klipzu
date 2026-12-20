@@ -9,10 +9,11 @@ import com.klipzu.app.R
 import com.klipzu.app.music.MusicPlayer
 import com.klipzu.app.music.Track
 import com.klipzu.app.player.PlayerActivity
+import com.klipzu.app.viewer.MediaViewerActivity
 
 /** Opening and sharing local media, the same way from Downloads and the Library. */
 object Open {
-    /** Videos play in Klipzu's player, music in Klipzu's music player, everything else in the phone's viewer. */
+    /** Videos play in Klipzu's player, music in Klipzu's music player, and images/GIFs/live photos in Klipzu's built-in MediaViewer. */
     fun media(context: Context, uri: Uri, mime: String, title: String?, siblings: List<Pair<Uri, String>> = emptyList()) {
         when {
             mime.startsWith("video/") -> PlayerActivity.start(context, uri, title, siblings.filter { it.second.startsWith("video/") }.map { it.first })
@@ -21,6 +22,7 @@ object Open {
                 val list = if (all.any { it.uri == uri.toString() }) all else listOf(Track(uri.toString(), title, null, null, 0))
                 MusicPlayer.play(context, list, list.indexOfFirst { it.uri == uri.toString() }.coerceAtLeast(0))
             }
+            mime.startsWith("image/") -> MediaViewerActivity.start(context, uri, mime, title, siblings)
             else -> external(context, uri, mime)
         }
     }

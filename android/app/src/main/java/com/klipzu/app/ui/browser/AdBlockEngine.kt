@@ -140,7 +140,9 @@ class AdBlockEngine private constructor(
         } else {
             for (pattern in alwaysPathPatterns) {
                 if (lowerPathAndQuery.contains(pattern)) {
-                    return Decision(true, "ad_path", pattern, host = host)
+                    if (!looksLikeMediaPayload || VIDEO_AD_PAYLOAD_PATTERN.containsMatchIn(lowerPathAndQuery)) {
+                        return Decision(true, "ad_path", pattern, host = host)
+                    }
                 }
             }
             if (aggressive && !looksLikeMediaPayload) {
@@ -353,6 +355,9 @@ class AdBlockEngine private constructor(
         private val AGGRESSIVE_1P_AD_PATHS = listOf(
             "/pagead/", "/gampad/", "/adserver/", "/ads/vast", "/vast.xml", "/vmap.xml", "/vpaid/",
             "/adsbygoogle", "/popunder.js", "/inpagepush", "/api/stats/ads", "/preroll", "/midroll",
+            "/banners/", "/banner/", "/banner_", "/banner-", "advmaker", ".swf",
+            "/ads.js", "/ad.js", "/ad_banner", "/ad-banner", "/advert/", "/adverts/",
+            "/advertising/", "/advertisement/", "468x60", "728x90", "300x250", "160x600",
         )
 
         private val AGGRESSIVE_COSMETIC_SELECTORS = listOf(
@@ -554,7 +559,7 @@ class AdBlockEngine private constructor(
                             netCount++
                         }
                     }
-                    body.startsWith("/") && body.length >= 4 -> {
+                    (body.startsWith("/") || body.startsWith(".")) && body.length >= 4 -> {
                         val p = body.lowercase()
                         if ("always" in opts || "first-party" in opts) {
                             alwaysPatterns += p

@@ -21,6 +21,7 @@ import com.klipzu.app.engine.Errors
 import com.klipzu.app.engine.Media
 import com.klipzu.app.engine.MediaCollection
 import com.klipzu.app.engine.Quality
+import com.klipzu.app.engine.SearchVideo
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.Platforms
 import com.klipzu.app.ui.browser.BrowserBridge
@@ -68,6 +69,13 @@ data class HomeState(
     val pick: CollectionPick? = null,
     /** Links you went through to get here (a channel, then its Videos tab), for Back. */
     val trail: List<String> = emptyList(),
+    /** Built-in Ad-Free Home Video Search state (browse videos like YouTube with zero ads). */
+    val searchQuery: String = "",
+    val searchLoading: Boolean = false,
+    val searchResults: List<SearchVideo> = emptyList(),
+    val searchError: String? = null,
+    val recentSearches: List<String> = emptyList(),
+    val watchingVideoId: String? = null,
 )
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -78,6 +86,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** One-off messages for a snackbar. */
     val events: SharedFlow<Event> = _events
     private var job: Job? = null
+    private var searchJob: Job? = null
 
     /** A snackbar message; [toDownloads] adds a "View" button. */
     data class Event(val message: String, val toDownloads: Boolean = false)
@@ -431,5 +440,80 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (entries.isEmpty()) return
         val added = Downloads.enqueueCollection(getApplication(), p.collection, entries, p.audio, st.profile)
         if (added == 0) say(R.string.already_in_queue, toDownloads = true) else say(R.string.collection_queued, added, toDownloads = true)
+    }
+
+    // --- Ad-Free Home Video Search & Watch ---
+
+    fun searchVideos(rawQuery: String) {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return
+        searchJob?.cancel()
+        _state.update { st ->
+            val updatedRecent = (listOf(q) + st.recentSearches.filterNot { it.equals(q, true) }).take(6)
+            st.copy(
+                input = q,
+                media = null,
+                pick = null,
+                error = null,
+                searchQuery = q,
+                searchLoading = true,
+                searchError = null,
+                recentSearches = updatedRecent,
+            )
+        }
+        searchJob = viewModelScope.launch {
+            val s = settings.current()
+            try {
+                val results = Engine.searchVideos(q, limit = 15, secureDns = s.secureDns)
+                _state.update {
+                    it.copy(
+                        searchLoading = false,
+                        searchResults = results,
+                        searchError = if (results.isEmpty()) "No videos found for \"$q\"." else null,
+                    )
+                }
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                _state.update {
+                    it.copy(
+                        searchLoading = false,
+                        searchError = t.message ?: "Search couldn't complete. Try again or use Browse.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        _state.update {
+            it.copy(
+                searchQuery = "",
+                searchLoading = false,
+                searchResults = emptyList(),
+                searchError = null,
+                watchingVideoId = null,
+            )
+        }
+    }
+
+    /** Resolves an ad-free direct stream URL and plays in cinema PlayerActivity (or falls back to Shields Browser). */
+    fun watchAdFree(
+        video: SearchVideo,
+        onPlayDirect: (android.net.Uri, String) -> Unit,
+        onFallbackBrowser: (String) -> Unit,
+    ) {
+        if (_state.value.watchingVideoId != null) return
+        _state.update { it.copy(watchingVideoId = video.id) }
+        viewModelScope.launch {
+            val s = settings.current()
+            val direct = runCatching { Engine.resolveDirectPlayUrl(video.url, s.secureDns) }.getOrNull()
+            _state.update { it.copy(watchingVideoId = null) }
+            if (!direct.isNullOrBlank()) {
+                onPlayDirect(android.net.Uri.parse(direct), video.title)
+            } else {
+                onFallbackBrowser(video.url)
+            }
+        }
     }
 }
