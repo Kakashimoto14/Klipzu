@@ -78,11 +78,18 @@ object Errors {
         RegexOption.IGNORE_CASE,
     ).containsMatchIn(raw.orEmpty())
 
-    /** Refusals a real browser usually gets past: 403s, bot/age/consent checks, pages yt-dlp can't read. */
+    /** Refusals a real browser usually gets past: 403s, bot/age/consent checks, impersonation requirements, pages yt-dlp can't read. */
     fun browserMayHelp(raw: String?): Boolean = !isNetwork(raw) && Regex(
         "HTTP Error 403|forbidden|cloudflare|captcha|are you a robot|verify you are human|just a moment|" +
             "age.?restrict|confirm your age|over 18|age.?gate|consent|unsupported url|unable to extract|" +
-            "no video formats|login required|sign in|HTTP Error 401|HTTP Error 406|HTTP Error 451",
+            "no video formats|login required|sign in|HTTP Error 401|HTTP Error 406|HTTP Error 451|" +
+            "impersonat|curl_cffi",
+        RegexOption.IGNORE_CASE,
+    ).containsMatchIn(raw.orEmpty())
+
+    /** True when yt-dlp failed because the extractor demanded browser TLS impersonation (curl_cffi unavailable on Android). */
+    fun isImpersonationError(raw: String?): Boolean = Regex(
+        "attempting impersonation|impersonate target|curl_cffi",
         RegexOption.IGNORE_CASE,
     ).containsMatchIn(raw.orEmpty())
 
@@ -111,6 +118,8 @@ object Errors {
     ).containsMatchIn(raw.orEmpty()) && !isNetwork(raw)
 
     private val rules = listOf(
+        Regex("attempting impersonation|impersonate target|curl_cffi", RegexOption.IGNORE_CASE) to
+            "This site requires browser verification. Open it in Browser Mode, play the video, and tap the Download icon.",
         Regex("confirm you.?re not a bot|sign in to confirm", RegexOption.IGNORE_CASE) to
             "YouTube wants a sign-in check for this video. Try again in a bit, or use a different network.",
         Regex("private|login required|log in|sign in to view|members.only|must be logged in", RegexOption.IGNORE_CASE) to

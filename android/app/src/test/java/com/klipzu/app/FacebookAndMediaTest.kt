@@ -229,4 +229,70 @@ class FacebookAndMediaTest {
         assertFalse(Platforms.isSupportedAutoAnalyzeUrl("https://www.google.com/search?q=weather"))
         assertFalse(Platforms.isSupportedAutoAnalyzeUrl("https://www.netflix.com/watch/12345"))
     }
+
+    @Test
+    fun facebookExtractorParsesHtmlProgressiveUrlsAndDashManifest() {
+        val sampleHtml = """
+            <html><head>
+            <meta property="og:title" content="5 ways to never get hit | Facebook"/>
+            <meta property="og:image" content="https://scontent.xx.fbcdn.net/v/thumb.jpg"/>
+            </head><body>
+            <script type="application/json" data-sjs>
+            {
+              "video_id": "1130066219853409",
+              "playable_duration_in_ms": 18500,
+              "owner": {"name": "flex motion"},
+              "browser_native_hd_url": "https:\/\/video-mnl1-1.xx.fbcdn.net\/v\/hd_720p.mp4?oh=abc&oe=7F000000",
+              "browser_native_sd_url": "https:\/\/video-mnl1-1.xx.fbcdn.net\/v\/sd_480p.mp4?oh=def&oe=7F000000",
+              "dash_manifest": "<MPD><Period><AdaptationSet><Representation mimeType=\"video/mp4\" codecs=\"avc1.640028\" width=\"1080\" height=\"1920\" bandwidth=\"2400000\" FBQualityLabel=\"1080p\"><BaseURL>https://video.xx.fbcdn.net/v/dash_1080.mp4?oe=7F000000&amp;oh=1</BaseURL></Representation><Representation mimeType=\"audio/mp4\" codecs=\"mp4a.40.2\" bandwidth=\"128000\"><BaseURL>https://video.xx.fbcdn.net/v/dash_audio.m4a?oe=7F000000&amp;oh=2</BaseURL></Representation></AdaptationSet></Period></MPD>"
+            }
+            </script></body></html>
+        """.trimIndent()
+
+        val parsed = com.klipzu.app.engine.FacebookExtractor.parseHtml(
+            sampleHtml,
+            "https://www.facebook.com/reel/1130066219853409/",
+            "1130066219853409",
+        )
+        assertEquals("1130066219853409", parsed.videoId)
+        assertEquals("5 ways to never get hit", parsed.title)
+        assertEquals("flex motion", parsed.uploader)
+        assertEquals("https://scontent.xx.fbcdn.net/v/thumb.jpg", parsed.thumbnail)
+        assertEquals(18.5, parsed.durationSec ?: 0.0, 0.01)
+        assertTrue(parsed.tracks.any { !it.isAudio && it.hasAudio && it.url.contains("hd_720p.mp4") })
+        assertTrue(parsed.tracks.any { !it.isAudio && it.hasAudio && it.url.contains("sd_480p.mp4") })
+        assertTrue(parsed.tracks.any { !it.isAudio && !it.hasAudio && it.label == "1080p" && it.url.contains("dash_1080.mp4") })
+        assertTrue(parsed.tracks.any { it.isAudio && it.url.contains("dash_audio.m4a") })
+    }
+
+    @Test
+    fun facebookCdnInspectorStripsByteRangeAndDecodesEfgMetadata() {
+        // {"vencode_tag":"dash_v2_720p_h264","xpv_asset_id":1130066219853409}
+        val videoEfg = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"vencode_tag":"dash_v2_720p_h264","xpv_asset_id":1130066219853409}""".toByteArray())
+        val rawVideo = "https://video-mnl1-1.xx.fbcdn.net/v/t42.1790-2/reel.mp4?efg=$videoEfg&oh=abc&oe=7F000000&bytestart=0&byteend=65535"
+
+        val vMeta = com.klipzu.app.engine.FacebookExtractor.inspectFbCdnStream(rawVideo)
+        assertNotNull(vMeta)
+        assertFalse(vMeta!!.isAudio)
+        assertEquals(720, vMeta.height)
+        assertEquals("H.264", vMeta.codec)
+        assertEquals("1130066219853409", vMeta.assetId)
+        assertFalse(vMeta.cleanUrl.contains("bytestart"))
+        assertFalse(vMeta.cleanUrl.contains("byteend"))
+        assertTrue(vMeta.cleanUrl.contains("oe=7F000000"))
+
+        val audioEfg = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"vencode_tag":"dash_heaac_vbr1_audio","xpv_asset_id":1130066219853409}""".toByteArray())
+        val rawAudio = "https://video-mnl1-1.xx.fbcdn.net/v/t42.1790-2/audio.mp4?efg=$audioEfg&oe=7F000000&bytestart=0&byteend=16383"
+        val aMeta = com.klipzu.app.engine.FacebookExtractor.inspectFbCdnStream(rawAudio)
+        assertNotNull(aMeta)
+        assertTrue(aMeta!!.isAudio)
+        assertFalse(aMeta.cleanUrl.contains("bytestart"))
+
+        val impRaw = "ERROR: [facebook] 1130066219853409: The extractor is attempting impersonation, but none of these impersonate targets are available"
+        assertTrue(Errors.isImpersonationError(impRaw))
+        assertTrue(Errors.browserMayHelp(impRaw))
+        assertFalse(Errors.friendly(impRaw).contains("impersonat", ignoreCase = true))
+    }
 }

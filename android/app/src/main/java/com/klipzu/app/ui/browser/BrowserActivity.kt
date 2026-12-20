@@ -14,18 +14,36 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,37 +51,61 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -72,24 +114,33 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
-import com.klipzu.app.data.AppSettings
+import coil3.compose.AsyncImage
+import com.klipzu.app.data.Profile
 import com.klipzu.app.data.Redact
 import com.klipzu.app.data.Settings
 import com.klipzu.app.data.SiteCookies
+import com.klipzu.app.download.Downloads
+import com.klipzu.app.engine.AudioOption
 import com.klipzu.app.engine.Engine
+import com.klipzu.app.engine.FacebookExtractor
 import com.klipzu.app.engine.FacebookUrl
 import com.klipzu.app.engine.Media
+import com.klipzu.app.engine.Quality
 import com.klipzu.app.engine.RequestExtras
 import com.klipzu.app.net.DohProxy
+import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.Pill
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.ui.theme.Space
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -99,7 +150,7 @@ import java.net.URI
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Hands a video found in browser mode back to the Home screen's format/quality selection screen. */
+/** Hands a video found in browser mode back to the Home screen when needed. */
 object BrowserBridge {
     private val _found = MutableSharedFlow<Media>(replay = 1, extraBufferCapacity = 1)
     val found: SharedFlow<Media> = _found
@@ -109,13 +160,13 @@ object BrowserBridge {
 }
 
 /**
- * Browser Mode: manual, ad-blocked WebView workflow.
- * - Never auto-downloads detected media requests or closes on ads.
- * - Observes eligible media requests + HTML5 `<video>` DOM sources passively, filters ads/trackers
- *   and partial segments via [AdBlockEngine] + [MediaCandidateEngine].
- * - Resolves Facebook `/share/` redirects safely in the user's on-device browser session.
- * - When the user taps Download, resolves real media formats and opens Klipzu's format/quality
- *   selector (or lets the user pick among multiple valid candidates first).
+ * Browser Mode: clean, Snaptube-grade mobile browser with:
+ * - Single-row Search & Address Bar (browse or search ANY website)
+ * - Real Ad & Tracker Blocker (`AdBlockEngine`) with live toggle & blocked count
+ * - Passive media detection (`MediaCandidateEngine`) that recovers Facebook MSE streams, HTML5
+ *   `<video>` sources, HLS/DASH, and embedded page JSON while ignoring ads
+ * - Recognizable floating Download FAB that lights up Lime ONLY when real video is ready
+ * - In-browser Snaptube-style format & quality bottom sheet so users download without leaving
  */
 class BrowserActivity : ComponentActivity() {
     companion object {
@@ -123,7 +174,20 @@ class BrowserActivity : ComponentActivity() {
         private const val EXTRA_SIGN_IN = "sign_in"
         private const val TAG = "KlipzuBrowser"
 
-        fun open(context: Context, url: String) {
+        val QUICK_SITES = listOf(
+            "Facebook" to "https://m.facebook.com/",
+            "YouTube" to "https://m.youtube.com/",
+            "TikTok" to "https://www.tiktok.com/",
+            "Instagram" to "https://www.instagram.com/",
+            "X" to "https://x.com/",
+            "Bilibili" to "https://m.bilibili.com/",
+            "Reddit" to "https://www.reddit.com/",
+            "Vimeo" to "https://vimeo.com/",
+            "SoundCloud" to "https://m.soundcloud.com/",
+            "Google" to "https://www.google.com/",
+        )
+
+        fun open(context: Context, url: String = "https://www.google.com/") {
             context.startActivity(Intent(context, BrowserActivity::class.java).putExtra(EXTRA_URL, url))
         }
 
@@ -136,14 +200,26 @@ class BrowserActivity : ComponentActivity() {
             )
         }
 
-        /** Read-only DOM probe to inspect HTML5 video tags and canonical post/Reel URLs (no JS interface). */
+        /**
+         * Read-only DOM probe (NO @JavascriptInterface):
+         * 1. Reads `<video>` / `<source>` URLs, poster thumbnail, duration, and active playback state
+         * 2. Reads canonical URL, `og:title`, and `og:image`
+         * 3. On Facebook pages, extracts embedded `browser_native_*` / `playable_url*` / `dash_manifest`
+         *    snippets straight from the already-rendered authenticated `<script>` tags!
+         */
         private val DOM_PROBE_JS = """
             (function() {
               try {
                 var urls = [];
+                var poster = null;
+                var duration = null;
+                var hasVideoEl = false;
                 var vids = document.querySelectorAll('video');
                 for (var i = 0; i < vids.length; i++) {
                   var v = vids[i];
+                  if (v.videoWidth > 120 || v.readyState >= 1 || v.currentSrc || v.src) hasVideoEl = true;
+                  if (!poster && v.poster && v.poster.indexOf('http') === 0) poster = v.poster;
+                  if (!duration && v.duration && isFinite(v.duration) && v.duration > 0) duration = v.duration;
                   if (v.currentSrc && v.currentSrc.indexOf('http') === 0) urls.push(v.currentSrc);
                   if (v.src && v.src.indexOf('http') === 0) urls.push(v.src);
                   var srcs = v.querySelectorAll('source');
@@ -158,38 +234,86 @@ class BrowserActivity : ComponentActivity() {
                   var og = document.querySelector('meta[property="og:url"]');
                   if (og && og.content) canon = og.content;
                 }
-                return JSON.stringify({ canonical: canon, videos: urls });
+                var ogTitle = null;
+                var ogT = document.querySelector('meta[property="og:title"]');
+                if (ogT && ogT.content) ogTitle = ogT.content;
+                var ogImg = null;
+                var ogI = document.querySelector('meta[property="og:image"]');
+                if (ogI && ogI.content) ogImg = ogI.content;
+
+                var fbChunks = [];
+                if (location.hostname.indexOf('facebook.com') !== -1) {
+                  var scripts = document.querySelectorAll('script');
+                  for (var s = 0; s < scripts.length; s++) {
+                    var txt = scripts[s].textContent || '';
+                    if (txt.length > 50 && txt.length < 350000 &&
+                       (txt.indexOf('browser_native_hd_url') !== -1 ||
+                        txt.indexOf('browser_native_sd_url') !== -1 ||
+                        txt.indexOf('playable_url') !== -1 ||
+                        txt.indexOf('progressive_url') !== -1 ||
+                        txt.indexOf('dash_manifest') !== -1)) {
+                      fbChunks.push(txt);
+                      if (fbChunks.length >= 4) break;
+                    }
+                  }
+                }
+                return JSON.stringify({
+                  canonical: canon,
+                  title: ogTitle || document.title || null,
+                  thumbnail: poster || ogImg,
+                  duration: duration,
+                  hasVideoEl: hasVideoEl,
+                  videos: urls,
+                  fbHtml: fbChunks.join('\n')
+                });
               } catch (e) {
-                return JSON.stringify({ canonical: null, videos: [] });
+                return JSON.stringify({ canonical: null, videos: [], hasVideoEl: false, fbHtml: '' });
               }
             })();
         """.trimIndent()
     }
+
+    private data class DomSnapshot(
+        val canonical: String?,
+        val title: String?,
+        val thumbnail: String?,
+        val durationSec: Double?,
+        val hasVideoEl: Boolean,
+        val videos: List<String>,
+        val fbHtml: String,
+    )
 
     private lateinit var appSettings: Settings
     private lateinit var adBlocker: AdBlockEngine
     private lateinit var candidateEngine: MediaCandidateEngine
 
     private var webView: WebView? = null
-    private var status by mutableStateOf("Loading page…")
     private var pageLoading by mutableStateOf(true)
     private var loadProgress by mutableIntStateOf(0)
     private var extracting by mutableStateOf(false)
     private var canGoBack by mutableStateOf(false)
     private var canGoForward by mutableStateOf(false)
     private var pageUrl by mutableStateOf("")
+    private var addressText by mutableStateOf("")
+    private var addressFocused by mutableStateOf(false)
     private var canonicalPageUrl by mutableStateOf<String?>(null)
     private var pageTitle by mutableStateOf<String?>(null)
+    private var pageThumbnail by mutableStateOf<String?>(null)
+    private var pageDurationSec by mutableStateOf<Double?>(null)
+    private var domHasVideo by mutableStateOf(false)
     private var adBlockingEnabled by mutableStateOf(true)
     private var blockedCount by mutableIntStateOf(0)
+    private var bannerNotice by mutableStateOf<String?>(null)
+
+    private var showQuickSites by mutableStateOf(false)
     private var showCandidateSheet by mutableStateOf(false)
+    private var downloadSheetMedia by mutableStateOf<Media?>(null)
     private val rankedCandidates = mutableStateListOf<MediaCandidateEngine.Candidate>()
 
     private val blockedCounter = AtomicInteger(0)
     private val extractLock = Mutex()
     private var userAgent: String? = null
     private var proxied = false
-    /** Set in sign-in mode: the site (like "bilibili.com") whose cookies "Done" keeps. */
     private var signInSite: String? = null
     private val visited = mutableListOf<String>()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -198,24 +322,19 @@ class BrowserActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val initialUrl = intent.getStringExtra(EXTRA_URL) ?: return finish()
+        val initialUrl = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() } ?: "https://www.google.com/"
         pageUrl = initialUrl
+        addressText = displayUrl(initialUrl)
         signInSite = intent.getStringExtra(EXTRA_SIGN_IN)
         appSettings = Settings(applicationContext)
         adBlocker = AdBlockEngine.get(applicationContext)
         candidateEngine = MediaCandidateEngine(adBlocker)
 
-        if (signInSite != null) {
-            status = "Sign in as you normally would, then tap Done."
-            pageLoading = false
-        } else {
-            BrowserBridge.consumed()
-        }
+        if (signInSite == null) BrowserBridge.consumed()
 
         lifecycleScope.launch {
             val s = appSettings.current()
             adBlockingEnabled = s.browserAdBlock
-            // Sites the provider blocks: send the browser through the secure-DNS proxy.
             if (s.secureDns && Engine.dnsFor(pageUrl, true) == Engine.Dns.ALWAYS && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                 val port = DohProxy.start()
                 val config = ProxyConfig.Builder().addProxyRule("127.0.0.1:$port").addDirect().build()
@@ -234,143 +353,326 @@ class BrowserActivity : ComponentActivity() {
     private fun currentHost(url: String): String =
         runCatching { URI(url).host?.lowercase()?.removePrefix("www.") }.getOrNull() ?: "Browser"
 
+    private fun displayUrl(url: String): String = currentHost(url).ifBlank { url }
     private fun isHttps(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
+
+    private fun navigateTo(rawInput: String) {
+        val target = MediaCandidateEngine.resolveBrowserInput(rawInput)
+        bannerNotice = null
+        pageUrl = target
+        addressText = displayUrl(target)
+        webView?.loadUrl(target)
+    }
+
+    private fun isVideoReadyOnPage(): Boolean {
+        if (signInSite != null) return false
+        if (rankedCandidates.any { it.kind != MediaCandidateEngine.Kind.AUDIO && it.confidence >= 50 }) return true
+        val norm = FacebookUrl.normalize(effectivePageUrl())
+        if (norm.isCanonicalMedia && domHasVideo) return true
+        return domHasVideo && rankedCandidates.isNotEmpty()
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @androidx.compose.runtime.Composable
     private fun Screen() {
-        BackHandler(enabled = canGoBack) {
-            webView?.goBack()
-        }
+        val focusManager = LocalFocusManager.current
+        BackHandler(enabled = canGoBack) { webView?.goBack() }
+
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                // Top toolbar: Close, Browser Mode label + current site, navigation controls, Done (sign-in mode)
+                // 1. Clean single-row Top Search & Address Bar
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column(Modifier.fillMaxWidth().padding(bottom = Space.s)) {
+                    Column(Modifier.fillMaxWidth()) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconButton(onClick = { finish() }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Rounded.Close, "Close browser")
+                            }
+
+                            if (signInSite != null) {
+                                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                                    Text("Sign in · $signInSite", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                    Text(currentHost(pageUrl), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                                Button(onClick = { finishSignIn(signInSite!!) }) { Text("Done") }
+                            } else {
+                                // Search / URL omnibox pill
+                                Surface(
+                                    modifier = Modifier.weight(1f).height(42.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    border = if (addressFocused) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            if (addressFocused) Icons.Rounded.Search else if (isHttps(pageUrl)) Icons.Rounded.Lock else Icons.Rounded.Public,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (addressFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        BasicTextField(
+                                            value = addressText,
+                                            onValueChange = { addressText = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                            keyboardActions = KeyboardActions(onGo = {
+                                                focusManager.clearFocus()
+                                                navigateTo(addressText)
+                                            }),
+                                            modifier = Modifier.weight(1f).onFocusChanged { state ->
+                                                addressFocused = state.isFocused
+                                                addressText = if (state.isFocused) pageUrl else displayUrl(pageUrl)
+                                            },
+                                            decorationBox = { inner ->
+                                                if (addressText.isEmpty()) {
+                                                    Text("Search or enter any website", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                inner()
+                                            },
+                                        )
+                                        if (addressFocused && addressText.isNotEmpty()) {
+                                            IconButton(onClick = { addressText = "" }, modifier = Modifier.size(24.dp)) {
+                                                Icon(Icons.Rounded.Close, "Clear", modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (pageLoading && loadProgress in 1..99) {
+                            LinearProgressIndicator(
+                                progress = { loadProgress / 100f },
+                                modifier = Modifier.fillMaxWidth().height(2.dp),
+                            )
+                        }
+
+                        AnimatedVisibility(visible = bannerNotice != null, enter = fadeIn(), exit = fadeOut()) {
+                            bannerNotice?.let { msg ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            msg,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(onClick = { bannerNotice = null }, modifier = Modifier.size(24.dp)) {
+                                            Icon(Icons.Rounded.Close, "Dismiss", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Full-bleed WebView + Recognizable Floating Download Button (FAB)
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx -> buildWebView(ctx).also { webView = it } },
+                    )
+
+                    if (signInSite == null) {
+                        val ready = isVideoReadyOnPage()
+                        val videoCount = rankedCandidates.count { it.kind != MediaCandidateEngine.Kind.AUDIO }.coerceAtLeast(if (ready) 1 else 0)
+                        val fabContainer by animateColorAsState(
+                            targetValue = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+                            animationSpec = tween(250),
+                            label = "fabBg",
+                        )
+                        val fabContent by animateColorAsState(
+                            targetValue = if (ready) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = tween(250),
+                            label = "fabFg",
+                        )
+                        val pulseScale = if (ready && !extracting) {
+                            val inf = rememberInfiniteTransition(label = "fabPulse")
+                            val s by inf.animateFloat(
+                                initialValue = 1f,
+                                targetValue = 1.07f,
+                                animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                                label = "scale",
+                            )
+                            s
+                        } else 1f
+
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 18.dp),
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (ready && videoCount > 0 && !extracting) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.secondary,
+                                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                                        ) { Text("$videoCount") }
+                                    }
+                                },
+                            ) {
+                                FloatingActionButton(
+                                    onClick = { if (!extracting) onDownloadFabClicked() },
+                                    shape = CircleShape,
+                                    containerColor = fabContainer,
+                                    contentColor = fabContent,
+                                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = if (ready) 8.dp else 2.dp),
+                                    modifier = Modifier.size(60.dp).scale(pulseScale),
+                                ) {
+                                    if (extracting) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(26.dp),
+                                            strokeWidth = 3.dp,
+                                            color = fabContent,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.Download,
+                                            contentDescription = if (ready) "Download detected video" else "Check page for video",
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Ergonomic Bottom Browser Navigation Bar
+                if (signInSite == null) {
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = { finish() }) {
-                                Icon(Icons.Rounded.Close, "Close browser mode")
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        signInSite?.let { "Sign in · $it" } ?: "Browser Mode",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(
-                                        if (isHttps(pageUrl)) Icons.Rounded.Lock else Icons.Rounded.Public,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        currentHost(pageUrl),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
                             IconButton(onClick = { webView?.goBack() }, enabled = canGoBack) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
                             }
                             IconButton(onClick = { webView?.goForward() }, enabled = canGoForward) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward")
                             }
+                            IconButton(onClick = { showQuickSites = true }) {
+                                Icon(Icons.Rounded.Apps, "Sites")
+                            }
+                            // Ad-block Shield button with live blocked count
+                            Surface(
+                                shape = CircleShape,
+                                color = if (adBlockingEnabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.clip(CircleShape).clickable {
+                                    val next = !adBlockingEnabled
+                                    adBlockingEnabled = next
+                                    lifecycleScope.launch { appSettings.update { it.copy(browserAdBlock = next) } }
+                                    Toast.makeText(
+                                        this@BrowserActivity,
+                                        if (next) "Ad blocking enabled" else "Ad blocking paused",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Shield,
+                                        contentDescription = "Toggle ad blocking",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (adBlockingEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        if (adBlockingEnabled) (if (blockedCount > 0) "$blockedCount" else "ON") else "OFF",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (adBlockingEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             IconButton(onClick = { webView?.reload() }) {
                                 Icon(Icons.Rounded.Refresh, "Refresh")
                             }
-                            signInSite?.let { site ->
-                                Button(
-                                    onClick = { finishSignIn(site) },
-                                    modifier = Modifier.padding(end = Space.s),
-                                ) { Text("Done") }
-                            }
-                        }
-
-                        if (signInSite == null) {
-                            // Action strip: Ad-blocker live toggle + Prominent Manual Download button
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = Space.m),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Space.s),
-                            ) {
-                                FilterChip(
-                                    selected = adBlockingEnabled,
-                                    onClick = {
-                                        val next = !adBlockingEnabled
-                                        adBlockingEnabled = next
-                                        lifecycleScope.launch { appSettings.update { it.copy(browserAdBlock = next) } }
-                                    },
-                                    leadingIcon = { Icon(Icons.Rounded.Shield, null, Modifier.size(16.dp)) },
-                                    label = {
-                                        Text(
-                                            if (adBlockingEnabled) {
-                                                if (blockedCount > 0) "Ad block ON · $blockedCount" else "Ad block ON"
-                                            } else {
-                                                "Ad block OFF"
-                                            },
-                                            maxLines = 1,
-                                        )
-                                    },
-                                )
-                                Button(
-                                    onClick = { onDownloadClicked() },
-                                    enabled = !extracting && pageUrl.startsWith("http"),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    if (extracting) {
-                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Analyzing…", maxLines = 1)
-                                    } else {
-                                        Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        val count = rankedCandidates.size
-                                        Text(if (count > 0) "Download ($count)" else "Download", maxLines = 1)
-                                    }
-                                }
-                            }
-                            Text(
-                                status,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = Space.m, vertical = 2.dp),
-                            )
-                        } else {
-                            Text(
-                                status,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = Space.m, vertical = 2.dp),
-                            )
                         }
                     }
                 }
+            }
+        }
 
-                if (pageLoading && loadProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        modifier = Modifier.fillMaxWidth().height(2.dp),
-                    )
-                }
-
-                AndroidView(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    factory = { ctx -> buildWebView(ctx).also { webView = it } },
+        // Quick Sites Picker Sheet
+        if (showQuickSites) {
+            ModalBottomSheet(
+                onDismissRequest = { showQuickSites = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                QuickSitesSheet(
+                    onPick = { url ->
+                        showQuickSites = false
+                        navigateTo(url)
+                    },
                 )
             }
         }
 
+        // Snaptube-Style In-Browser Format & Quality Download Sheet
+        downloadSheetMedia?.let { media ->
+            ModalBottomSheet(
+                onDismissRequest = { downloadSheetMedia = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                InBrowserDownloadSheet(
+                    media = media,
+                    extraStreamCount = rankedCandidates.count { it.kind != MediaCandidateEngine.Kind.AUDIO },
+                    onSwitchSource = {
+                        downloadSheetMedia = null
+                        showCandidateSheet = true
+                    },
+                    onDownloadVideo = { quality ->
+                        downloadSheetMedia = null
+                        val res = Downloads.enqueue(
+                            applicationContext, media, Media.Kind.VIDEO, quality,
+                            profile = Profile.CUSTOM,
+                        )
+                        Toast.makeText(
+                            this@BrowserActivity,
+                            if (res.duplicate) "Already in your downloads." else "Downloading ${quality?.label ?: "video"}…",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    onDownloadAudio = { audioOpt ->
+                        downloadSheetMedia = null
+                        val res = Downloads.enqueue(
+                            applicationContext, media, Media.Kind.AUDIO, null,
+                            profile = Profile.CUSTOM, audioOption = audioOpt,
+                        )
+                        Toast.makeText(
+                            this@BrowserActivity,
+                            if (res.duplicate) "Already in your downloads." else "Downloading ${audioOpt.label}…",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            }
+        }
+
+        // Multi-Candidate Stream Picker Sheet (when user wants to switch among detected streams)
         if (showCandidateSheet && signInSite == null) {
             ModalBottomSheet(
                 onDismissRequest = { showCandidateSheet = false },
@@ -379,16 +681,194 @@ class BrowserActivity : ComponentActivity() {
                 CandidatePickerSheet(
                     resolvedPageUrl = effectivePageUrl(),
                     pageTitle = pageTitle,
-                    candidates = rankedCandidates.toList(),
+                    candidates = rankedCandidates.filter { it.kind != MediaCandidateEngine.Kind.AUDIO },
                     onPickPage = {
                         showCandidateSheet = false
-                        lifecycleScope.launch { extractTarget(effectivePageUrl(), isPage = true) }
+                        lifecycleScope.launch { resolveAndShowDownloadSheet(forcePageOnly = true) }
                     },
                     onPickCandidate = { cand ->
                         showCandidateSheet = false
-                        lifecycleScope.launch { extractTarget(cand.url, isPage = false) }
+                        lifecycleScope.launch { extractSingleStream(cand) }
                     },
                 )
+            }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @androidx.compose.runtime.Composable
+    private fun QuickSitesSheet(onPick: (String) -> Unit) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            Text("Browse any site", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Pick a platform or search anything in the address bar above. When you play a video, the green Download button lights up.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                verticalArrangement = Arrangement.spacedBy(Space.s),
+            ) {
+                QUICK_SITES.forEach { (name, url) ->
+                    AssistChip(
+                        onClick = { onPick(url) },
+                        label = { Text(name) },
+                        leadingIcon = { Icon(Icons.Rounded.Public, null, Modifier.size(16.dp)) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(Space.xl))
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun InBrowserDownloadSheet(
+        media: Media,
+        extraStreamCount: Int,
+        onSwitchSource: () -> Unit,
+        onDownloadVideo: (Quality?) -> Unit,
+        onDownloadAudio: (AudioOption) -> Unit,
+    ) {
+        var pickedVideo by remember(media) { mutableStateOf(media.qualities.firstOrNull()) }
+        var pickedAudio by remember(media) { mutableStateOf<AudioOption?>(if (!media.hasVideo) media.audioOptions.firstOrNull() else null) }
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 580.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Space.screen, vertical = Space.s),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            // Header: Thumbnail + Title + Source
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .width(88.dp)
+                        .aspectRatio(16f / 10f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                ) {
+                    AsyncImage(
+                        model = media.thumbnail,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Format.duration(media.durationSec)?.let { dur ->
+                        Pill(dur, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(media.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Text(media.site, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (extraStreamCount > 1) {
+                            TextButton(onClick = onSwitchSource) { Text("Other streams ($extraStreamCount)") }
+                        }
+                    }
+                }
+            }
+
+            // Music / Audio options
+            if (media.audioOptions.isNotEmpty()) {
+                Text("Audio", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    media.audioOptions.forEach { opt ->
+                        val selected = pickedAudio == opt
+                        val sizeStr = Format.size(opt.sizeBytes)?.let { if (opt.sizeIsEstimate) "~$it" else it }
+                        SheetOptionRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = opt.label,
+                            subtitle = listOf(opt.container, opt.bitrateLabel).distinct().joinToString(" · "),
+                            size = sizeStr,
+                            selected = selected,
+                            onClick = { pickedAudio = opt; pickedVideo = null },
+                        )
+                    }
+                }
+            }
+
+            // Video quality options
+            if (media.qualities.isNotEmpty()) {
+                Text("Video", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    media.qualities.forEachIndexed { idx, q ->
+                        val selected = pickedVideo == q && pickedAudio == null
+                        val sizeStr = Format.size(q.sizeBytes)?.let { if (q.sizeIsEstimate) "~$it" else it }
+                        val sub = listOfNotNull(
+                            q.container,
+                            q.videoCodec,
+                            if (q.needsMerge) "Merges audio" else "With audio",
+                        ).joinToString(" · ")
+                        SheetOptionRow(
+                            icon = Icons.Rounded.Movie,
+                            title = if (idx == 0) "${q.label} · High quality" else q.label,
+                            subtitle = sub,
+                            size = sizeStr,
+                            selected = selected,
+                            onClick = { pickedVideo = q; pickedAudio = null },
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    val a = pickedAudio
+                    if (a != null) onDownloadAudio(a) else onDownloadVideo(pickedVideo)
+                },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Icon(Icons.Rounded.Download, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        pickedAudio != null -> "Download ${pickedAudio!!.label}"
+                        pickedVideo != null -> "Download ${pickedVideo!!.label}"
+                        else -> "Download"
+                    }
+                )
+            }
+            Spacer(Modifier.height(Space.m))
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun SheetOptionRow(
+        icon: androidx.compose.ui.graphics.vector.ImageVector,
+        title: String,
+        subtitle: String,
+        size: String?,
+        selected: Boolean,
+        onClick: () -> Unit,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClick = onClick),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(icon, null, Modifier.size(20.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                size?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                RadioButton(selected = selected, onClick = null)
             }
         }
     }
@@ -406,11 +886,6 @@ class BrowserActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             Text("Choose video source", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "Select the page or a detected video stream to inspect available qualities and formats.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 item("page") {
                     Surface(
@@ -418,55 +893,29 @@ class BrowserActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                         modifier = Modifier.fillMaxWidth().clickable(onClick = onPickPage),
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(Space.m),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Space.m),
-                        ) {
+                        Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                             Icon(Icons.Rounded.Movie, null, tint = MaterialTheme.colorScheme.primary)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                                    Text(pageTitle?.takeIf { it.isNotBlank() } ?: "Current page video", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                    Pill("Recommended", color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
-                                }
-                                Text(
-                                    "Full formats & audio merge · ${currentHost(resolvedPageUrl)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            Column(Modifier.weight(1f)) {
+                                Text(pageTitle?.takeIf { it.isNotBlank() } ?: "Current page video", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Analyze page · ${currentHost(resolvedPageUrl)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
                 if (candidates.isNotEmpty()) {
-                    item("divider") { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
+                    item("div") { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
                     itemsIndexed(candidates, key = { _, c -> c.canonicalKey }) { idx, cand ->
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier.fillMaxWidth().clickable { onPickCandidate(cand) },
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(Space.m),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Space.m),
-                            ) {
+                            Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                                 Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(Modifier.weight(1f)) {
                                     Text(cand.displayLabel(idx), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val meta = listOfNotNull(
-                                        when (cand.source) {
-                                            MediaCandidateEngine.Source.HTML5_VIDEO_DOM -> "HTML5 player"
-                                            MediaCandidateEngine.Source.NETWORK_REQUEST -> "Detected stream"
-                                            MediaCandidateEngine.Source.MAIN_FRAME_PAGE -> "Page"
-                                        },
-                                        cand.mimeType,
-                                        "Confidence ${cand.confidence}%",
-                                    ).joinToString(" · ")
-                                    Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    Text(cand.mimeType ?: "Detected stream", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -477,7 +926,6 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
-    /** Returns the canonical post/Reel URL if resolved, avoiding raw Facebook `/share/` redirect tokens. */
     private fun effectivePageUrl(): String {
         val currentNorm = FacebookUrl.normalize(pageUrl)
         if (currentNorm.isCanonicalMedia) return currentNorm.url
@@ -486,54 +934,234 @@ class BrowserActivity : ComponentActivity() {
         return pageUrl
     }
 
-    /** Manual Download button handler: probes DOM first, then opens candidate chooser or extracts directly. */
-    private fun onDownloadClicked() {
+    private fun onDownloadFabClicked() {
+        bannerNotice = null
         val wv = webView
         if (wv != null) {
-            probeDom(wv) {
-                handleManualDownload()
+            probeDom(wv) { snap ->
+                lifecycleScope.launch { resolveAndShowDownloadSheet(domSnap = snap) }
             }
         } else {
-            handleManualDownload()
+            lifecycleScope.launch { resolveAndShowDownloadSheet() }
         }
     }
 
-    private fun handleManualDownload() {
-        refreshCandidateList()
-        val resolvedPage = effectivePageUrl()
-        val fbNorm = FacebookUrl.normalize(resolvedPage)
-        // Do not treat an unsettled Facebook /share/ redirect token as a final media URL.
-        if (fbNorm.needsRedirectResolution && rankedCandidates.isEmpty()) {
-            status = "Waiting for Facebook to finish redirecting to the Reel/post. Play the video, then tap Download."
+    private suspend fun resolveAndShowDownloadSheet(
+        domSnap: DomSnapshot? = null,
+        forcePageOnly: Boolean = false,
+    ) = extractLock.withLock {
+        if (extracting) return@withLock
+        extracting = true
+        try {
+            refreshCandidateList()
+            val resolvedUrl = effectivePageUrl()
+            val fbNorm = FacebookUrl.normalize(resolvedUrl)
+            val cookieHeader = buildCookieHeader(listOf(pageUrl, resolvedUrl, "https://www.facebook.com/", "https://m.facebook.com/"))
+
+            // 1. FACEBOOK FAST PATH (completely avoids yt-dlp's curl_cffi impersonation crash!):
+            //    a) Parse embedded JSON/DASH directly from the live authenticated WebView DOM
+            //    b) Combine with captured fbcdn.net streams (stripped of MSE bytestart/byteend)
+            //    c) Fall back to native OkHttp FacebookExtractor.extract()
+            if (fbNorm.isFacebook) {
+                if (fbNorm.needsRedirectResolution && rankedCandidates.isEmpty() && domSnap?.fbHtml.isNullOrBlank()) {
+                    bannerNotice = "Waiting for Facebook to finish loading the Reel. Play the video, then tap Download."
+                    return@withLock
+                }
+
+                // 1a. Live authenticated WebView DOM scripts (works even for private logged-in Reels!)
+                val domMedia = domSnap?.fbHtml?.takeIf { it.isNotBlank() }?.let { fbHtml ->
+                    FacebookExtractor.extract(
+                        url = resolvedUrl,
+                        cookieHeader = cookieHeader,
+                        fallbackTitle = domSnap.title ?: pageTitle,
+                        preloadedHtml = fbHtml,
+                    )
+                }
+                if (domMedia != null && (domMedia.hasVideo || domMedia.hasAudio)) {
+                    downloadSheetMedia = domMedia.copy(
+                        thumbnail = domMedia.thumbnail ?: domSnap.thumbnail ?: pageThumbnail,
+                        durationSec = domMedia.durationSec ?: domSnap.durationSec ?: pageDurationSec,
+                    )
+                    return@withLock
+                }
+
+                // 1b. Captured fbcdn.net streams from WebView playback (already stripped of byte ranges!)
+                val fbStreams = rankedCandidates.mapNotNull { it.fbMeta }
+                if (fbStreams.isNotEmpty()) {
+                    val streamMedia = FacebookExtractor.buildFromCapturedStreams(
+                        pageUrl = resolvedUrl,
+                        title = domSnap?.title ?: pageTitle,
+                        thumbnail = domSnap?.thumbnail ?: pageThumbnail,
+                        durationSec = domSnap?.durationSec ?: pageDurationSec,
+                        streams = fbStreams,
+                        cookieHeader = cookieHeader,
+                    )
+                    if (streamMedia != null && (streamMedia.hasVideo || streamMedia.hasAudio)) {
+                        downloadSheetMedia = streamMedia
+                        return@withLock
+                    }
+                }
+
+                // 1c. Native OkHttp desktop HTML fetch (public + cookie fallback, zero curl_cffi!)
+                val nativeMedia = FacebookExtractor.extract(
+                    url = resolvedUrl,
+                    cookieHeader = cookieHeader,
+                    fallbackTitle = domSnap?.title ?: pageTitle,
+                )
+                if (nativeMedia != null && (nativeMedia.hasVideo || nativeMedia.hasAudio)) {
+                    downloadSheetMedia = nativeMedia.copy(
+                        thumbnail = nativeMedia.thumbnail ?: domSnap?.thumbnail ?: pageThumbnail,
+                        durationSec = nativeMedia.durationSec ?: domSnap?.durationSec ?: pageDurationSec,
+                    )
+                    return@withLock
+                }
+
+                bannerNotice = "Play the Facebook video for a second so Klipzu captures the stream, then tap Download."
+                return@withLock
+            }
+
+            // 2. UNIVERSAL ANY-SITE PATH (YouTube, TikTok, Instagram, X, Bilibili, streaming/news/any web site):
+            val s = appSettings.current()
+            val extras = RequestExtras(
+                cookiesFile = writeCookies(listOf(pageUrl, resolvedUrl)).absolutePath,
+                userAgent = userAgent,
+                referer = null,
+                pageTitle = domSnap?.title ?: pageTitle,
+            )
+
+            // 2a. Try yt-dlp on the canonical page URL first (gets all qualities & metadata for 1,800+ sites)
+            val pageMedia = runCatching {
+                Engine.analyze(resolvedUrl, s.allowHdr, s.preferH264, s.secureDns, extras)
+            }.getOrNull()?.takeIf { it.hasVideo || it.hasAudio || it.photos.isNotEmpty() }
+
+            if (pageMedia != null) {
+                downloadSheetMedia = pageMedia
+                return@withLock
+            }
+
+            // 2b. If page isn't natively supported by yt-dlp, use the top detected video stream from ANY site!
+            val topStream = if (!forcePageOnly) rankedCandidates.firstOrNull { it.kind != MediaCandidateEngine.Kind.AUDIO } else null
+            if (topStream != null) {
+                extractSingleStreamInner(topStream, domSnap)
+                return@withLock
+            }
+
+            bannerNotice = "No playable video detected on this page yet. Start playing the video, then tap Download."
+        } catch (t: Throwable) {
+            Log.i(TAG, "in-browser extraction failed for ${Redact.link(pageUrl)}: ${t.message}")
+            bannerNotice = "Couldn't grab that video yet. Play it for a second and tap Download again."
+        } finally {
+            extracting = false
+        }
+    }
+
+    private suspend fun extractSingleStream(cand: MediaCandidateEngine.Candidate) = extractLock.withLock {
+        if (extracting) return@withLock
+        extracting = true
+        try {
+            extractSingleStreamInner(cand, null)
+        } finally {
+            extracting = false
+        }
+    }
+
+    private suspend fun extractSingleStreamInner(cand: MediaCandidateEngine.Candidate, domSnap: DomSnapshot?) {
+        val s = appSettings.current()
+        val cookieHeader = buildCookieHeader(listOf(pageUrl, cand.url))
+        val headers = buildMap {
+            userAgent?.let { put("User-Agent", it) }
+            put("Referer", pageUrl)
+            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
+        }
+
+        // For progressive direct MP4/WebM streams, build a direct downloadable Media immediately
+        // (works on ANY website even if yt-dlp doesn't support the site or hits anti-bot!)
+        if (cand.kind == MediaCandidateEngine.Kind.PROGRESSIVE_VIDEO) {
+            val h = cand.qualityHint?.removeSuffix("p")?.toIntOrNull() ?: 720
+            val title = domSnap?.title?.takeIf { it.isNotBlank() } ?: pageTitle?.takeIf { it.isNotBlank() } ?: "Video from ${currentHost(pageUrl)}"
+            val q = Quality(
+                height = h,
+                label = cand.qualityHint ?: "Video",
+                sizeBytes = cand.estimatedSizeBytes,
+                formatId = "direct_0",
+                hasAudio = true,
+                short = h,
+                container = "MP4",
+                sizeIsEstimate = cand.estimatedSizeBytes == null,
+                needsMerge = false,
+                directVideoUrl = cand.url,
+                directHeaders = headers,
+            )
+            val audioOpts = listOf(
+                AudioOption("direct_mp3_192", "MP3 · 192 kbps", "mp3", "192K", "MP3", "192 kbps", null, true, true, cand.url, headers),
+                AudioOption("direct_orig", "Original audio", "original", "0", "M4A", "Source quality", null, true, false, cand.url, headers),
+            )
+            downloadSheetMedia = Media(
+                url = pageUrl,
+                id = cand.canonicalKey.hashCode().toString(),
+                title = title,
+                uploader = null,
+                durationSec = domSnap?.durationSec ?: pageDurationSec,
+                thumbnail = domSnap?.thumbnail ?: pageThumbnail,
+                site = currentHost(pageUrl),
+                isTikTok = false,
+                qualities = listOf(q),
+                hasVideo = true,
+                hasAudio = true,
+                photos = emptyList(),
+                audioSizeBytes = null,
+                audioOptions = audioOpts,
+            )
             return
         }
-        if (rankedCandidates.size >= 1) {
-            showCandidateSheet = true
+
+        // For HLS (.m3u8) / DASH (.mpd) streams, hand to yt-dlp with the browser's cookies + referer.
+        val extras = RequestExtras(
+            cookiesFile = writeCookies(listOf(pageUrl, cand.url)).absolutePath,
+            userAgent = userAgent,
+            referer = pageUrl,
+            pageTitle = domSnap?.title ?: pageTitle,
+        )
+        val media = runCatching {
+            Engine.analyze(cand.url, s.allowHdr, s.preferH264, s.secureDns, extras)
+        }.getOrNull()
+        if (media != null && (media.hasVideo || media.hasAudio)) {
+            downloadSheetMedia = media
         } else {
-            lifecycleScope.launch { extractTarget(resolvedPage, isPage = true) }
+            bannerNotice = "Couldn't extract that stream. Try playing the video or picking another stream."
         }
     }
 
-    private fun probeDom(wv: WebView, onDone: (() -> Unit)? = null) {
+    private fun probeDom(wv: WebView, onDone: ((DomSnapshot?) -> Unit)? = null) {
         wv.evaluateJavascript(DOM_PROBE_JS) { raw ->
-            runCatching {
+            val snap = runCatching {
                 val decoded = json.parseToJsonElement(raw ?: "null").jsonPrimitive.content
                 val obj = json.parseToJsonElement(decoded).jsonObject
-                obj["canonical"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }?.let { c ->
-                    canonicalPageUrl = c
-                }
+                val canon = obj["canonical"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }
+                val title = obj["title"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                val thumb = obj["thumbnail"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }
+                val dur = obj["duration"]?.jsonPrimitive?.doubleOrNull
+                val hasVid = obj["hasVideoEl"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
                 val vids = obj["videos"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }.orEmpty()
+                val fbHtml = obj["fbHtml"]?.jsonPrimitive?.content.orEmpty()
+
+                if (canon != null) canonicalPageUrl = canon
+                if (thumb != null) pageThumbnail = thumb
+                if (dur != null && dur > 0.0) pageDurationSec = dur
+                if (hasVid) domHasVideo = true
+
                 vids.forEach { vUrl ->
                     candidateEngine.observe(
                         url = vUrl,
                         pageUrl = effectivePageUrl(),
                         source = MediaCandidateEngine.Source.HTML5_VIDEO_DOM,
-                        titleHint = pageTitle,
+                        titleHint = title ?: pageTitle,
                     )
                 }
                 refreshCandidateList()
-            }
-            onDone?.invoke()
+                DomSnapshot(canon, title, thumb, dur, hasVid, vids, fbHtml)
+            }.getOrNull()
+            onDone?.invoke(snap)
         }
     }
 
@@ -551,7 +1179,6 @@ class BrowserActivity : ComponentActivity() {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
-        // Security hardening: no mixed HTTP content on HTTPS pages, no local/content file access, Safe Browsing on.
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.allowFileAccess = false
         settings.allowContentAccess = false
@@ -563,17 +1190,13 @@ class BrowserActivity : ComponentActivity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
             WebSettingsCompat.setSafeBrowsingEnabled(settings, true)
         }
-        // A normal Chrome user agent (without the "wv" WebView marker some sites refuse).
         settings.userAgentString = settings.userAgentString.replace("; wv", "").replace(Regex("""Version/\d+\.\d+ """), "")
         userAgent = settings.userAgentString
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
         webChromeClient = object : WebChromeClient() {
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                pageTitle = title
-            }
-
+            override fun onReceivedTitle(view: WebView?, title: String?) { pageTitle = title }
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 loadProgress = newProgress
                 pageLoading = newProgress < 100
@@ -581,7 +1204,6 @@ class BrowserActivity : ComponentActivity() {
         }
 
         webViewClient = object : WebViewClient() {
-            // Only web pages open here. App links (intent:, market:, custom schemes) are ignored.
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val scheme = request?.url?.scheme?.lowercase() ?: return true
                 return scheme != "http" && scheme != "https"
@@ -613,12 +1235,7 @@ class BrowserActivity : ComponentActivity() {
                         titleHint = pageTitle,
                     )
                     if (accepted != null) {
-                        runOnUiThread {
-                            refreshCandidateList()
-                            if (!extracting) {
-                                status = "Video detected (${rankedCandidates.size}). Tap Download when ready."
-                            }
-                        }
+                        runOnUiThread { refreshCandidateList() }
                     }
                 }
                 return null
@@ -632,100 +1249,61 @@ class BrowserActivity : ComponentActivity() {
                 val nextPath = runCatching { URI(nextUrl).path }.getOrNull()
                 val navigatedAway = prevHost != nextHost || prevPath != nextPath
                 pageUrl = nextUrl
+                if (!addressFocused) addressText = displayUrl(nextUrl)
                 if (navigatedAway) {
                     canonicalPageUrl = null
+                    pageThumbnail = null
+                    pageDurationSec = null
+                    domHasVideo = false
+                    bannerNotice = null
                     candidateEngine.onNavigate(nextUrl, clearPrevious = true)
                     rankedCandidates.clear()
                 }
                 pageLoading = true
                 canGoBack = view?.canGoBack() == true
                 canGoForward = view?.canGoForward() == true
-                if (signInSite == null) {
-                    status = if (FacebookUrl.isShareRedirect(nextUrl)) "Resolving Facebook redirect…" else "Loading page…"
-                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val settledUrl = url?.takeIf { it.startsWith("http") }
                 if (settledUrl != null) {
                     pageUrl = settledUrl
+                    if (!addressFocused) addressText = displayUrl(settledUrl)
                     if (settledUrl !in visited) visited += settledUrl
                 }
                 pageLoading = false
                 canGoBack = view?.canGoBack() == true
                 canGoForward = view?.canGoForward() == true
                 if (signInSite != null) return
-                // Passively inspect DOM for HTML5 <video> elements and canonical Reel/post URLs; never auto-download.
                 view?.let { probeDom(it) }
-                val norm = FacebookUrl.normalize(effectivePageUrl())
-                status = when {
-                    norm.kind == FacebookUrl.Kind.LOGIN_WALL -> "Sign in to Facebook to view this video, then tap Download."
-                    rankedCandidates.isNotEmpty() -> "Video detected (${rankedCandidates.size}). Tap Download when ready."
-                    else -> "Page ready. Play the video, then tap Download."
-                }
             }
         }
         loadUrl(pageUrl)
     }
 
-    /**
-     * Resolves real media info for [target] using this browser's on-device cookies and User-Agent.
-     * On success, delivers the [Media] to Klipzu's Home format/quality selection screen.
-     * On failure, preserves the browsing session cleanly so the user can keep browsing or pick another candidate.
-     */
-    private suspend fun extractTarget(target: String, isPage: Boolean) = extractLock.withLock {
-        if (extracting) return@withLock
-        extracting = true
-        status = if (isPage) "Analyzing video formats on this page…" else "Analyzing selected video stream…"
-        val s = appSettings.current()
-        val cookieUrls = buildList {
-            add(pageUrl)
-            canonicalPageUrl?.let(::add)
-            add(target)
-            if (FacebookUrl.isFacebookHost(runCatching { URI(pageUrl).host }.getOrNull())) {
-                add("https://www.facebook.com/")
-                add("https://m.facebook.com/")
-            }
-        }
-        val extras = RequestExtras(
-            cookiesFile = writeCookies(cookieUrls).absolutePath,
-            userAgent = userAgent,
-            referer = if (isPage) null else pageUrl,
-            pageTitle = pageTitle,
-        )
-        try {
-            val media = Engine.analyze(target, s.allowHdr, s.preferH264, s.secureDns, extras)
-            if (!media.hasVideo && !media.hasAudio && media.photos.isEmpty()) {
-                error("No downloadable video formats found.")
-            }
-            extracting = false
-            status = "Ready! Opening format selector…"
-            BrowserBridge.deliver(media)
-            finish()
-        } catch (t: Throwable) {
-            Log.i(TAG, "extraction failed for ${Redact.link(target)}: ${t.message}")
-            extracting = false
-            // Never close Browser Mode or lose the user's session on a failed candidate!
-            status = if (isPage && rankedCandidates.isNotEmpty()) {
-                "Page lookup didn't find a video. Tap Download to pick one of the ${rankedCandidates.size} detected streams."
-            } else {
-                "Couldn't extract that source: ${t.message ?: "try playing the video first"}."
-            }
-        }
-    }
-
     private fun finishSignIn(site: String) {
         val n = SiteCookies.save(site, visited + pageUrl, userAgent)
         Engine.forgetAll()
-        android.widget.Toast.makeText(
+        Toast.makeText(
             this,
             if (n > 0) "Signed in to $site. Links from it now use your account." else "Klipzu didn't get a sign-in from $site. Try again.",
-            android.widget.Toast.LENGTH_LONG,
+            Toast.LENGTH_LONG,
         ).show()
         if (n > 0) finish()
     }
 
-    /** Writes the browser's on-device cookies for these addresses as a temporary Netscape cookies.txt for yt-dlp. */
+    private fun buildCookieHeader(urls: List<String>): String? {
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val pairs = LinkedHashMap<String, String>()
+        for (u in urls.distinct()) {
+            cm.getCookie(u)?.split(";")?.map { it.trim() }?.filter { it.contains("=") }?.forEach { c ->
+                pairs[c.substringBefore("=")] = c.substringAfter("=")
+            }
+        }
+        return pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }.ifBlank { null }
+    }
+
     private fun writeCookies(urls: List<String>): File {
         val cm = CookieManager.getInstance()
         cm.flush()

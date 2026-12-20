@@ -56,15 +56,15 @@ class BrowserAdBlockAndCandidateTest {
     }
 
     @Test
-    fun candidateEngineFiltersAdsByteRangesAndThumbnailsAndRanksRealVideos() {
+    fun candidateEngineFiltersAdsAndFragmentsWhileRecoveringFacebookStreamsAndOtherVideos() {
         val blocker = bundledEngine()
         val engine = MediaCandidateEngine(blocker)
-        val page = "https://www.facebook.com/reel/123456789/"
+        val page = "https://www.facebook.com/reel/1130066219853409/"
         val now = 1_750_000_000_000L
 
-        // Ads, byte-range DASH fragments, thumbnails, tiny files, HTML responses MUST be rejected
+        // Ads, non-Facebook byte-range fragments, init segments, thumbnails, tiny files, HTML MUST be rejected
         assertNull(engine.observe("https://googleads.g.doubleclick.net/video/ad.mp4", page, nowMs = now))
-        assertNull(engine.observe("https://video.xx.fbcdn.net/v/reel.mp4?bytestart=0&byteend=65536", page, nowMs = now))
+        assertNull(engine.observe("https://cdn.other-site.com/v/reel.mp4?bytestart=0&byteend=65536", page, nowMs = now))
         assertNull(engine.observe("https://video.xx.fbcdn.net/v/init.mp4", page, nowMs = now))
         assertNull(engine.observe("https://cdn.example.com/hls/seg-12.m4s", page, nowMs = now))
         assertNull(engine.observe("https://cdn.example.com/thumb/preview.mp4", page, nowMs = now))
@@ -73,6 +73,20 @@ class BrowserAdBlockAndCandidateTest {
 
         // Expired signed Facebook URL must be rejected
         assertNull(engine.observe("https://video.xx.fbcdn.net/v/old.mp4?oe=65000000", page, nowMs = now))
+        assertFalse(engine.hasPlayableVideo(nowMs = now))
+
+        // Facebook MSE range stream MUST be unwrapped (bytestart/byteend stripped) and light up Download!
+        val efg = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"vencode_tag":"dash_v2_720p_h264","xpv_asset_id":1130066219853409}""".toByteArray())
+        val fbUnwrapped = engine.observe(
+            "https://video-mnl1-1.xx.fbcdn.net/v/t42/reel.mp4?efg=$efg&oe=7F000000&bytestart=0&byteend=65535",
+            page,
+            nowMs = now,
+        )
+        assertNotNull(fbUnwrapped)
+        assertFalse(fbUnwrapped!!.url.contains("bytestart"))
+        assertEquals("720p", fbUnwrapped.qualityHint)
+        assertTrue(engine.hasPlayableVideo(nowMs = now))
 
         // Valid streams (including an unfamiliar CDN domain!) MUST be accepted
         val cUnfamiliar = engine.observe(
@@ -103,11 +117,20 @@ class BrowserAdBlockAndCandidateTest {
         )
 
         val ranked = engine.ranked(nowMs = now)
-        assertEquals(2, ranked.size)
+        assertEquals(3, ranked.size)
         assertEquals(MediaCandidateEngine.Kind.HLS, ranked.first().kind)
         assertEquals("1080p", ranked.first().qualityHint)
 
         // Expiration after staleMs removes stale candidates cleanly
         assertTrue(engine.ranked(nowMs = now + 10 * 60 * 1000L).isEmpty())
+    }
+
+    @Test
+    fun resolvesBrowserSearchQueriesAndDirectDomains() {
+        assertEquals("https://facebook.com", MediaCandidateEngine.resolveBrowserInput("facebook.com"))
+        assertEquals("https://m.youtube.com/watch?v=1", MediaCandidateEngine.resolveBrowserInput("https://m.youtube.com/watch?v=1"))
+        val search = MediaCandidateEngine.resolveBrowserInput("boxing high guard reel")
+        assertTrue(search.startsWith("https://www.google.com/search?q="))
+        assertTrue(search.contains("boxing"))
     }
 }

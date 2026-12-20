@@ -28,6 +28,8 @@ class MediaCandidateEngine(
         val detectedAtMs: Long = System.currentTimeMillis(),
         val expiresAtEpochSec: Long? = null,
         val titleHint: String? = null,
+        /** Decoded Facebook `fbcdn.net` stream metadata when captured from Facebook MSE/player. */
+        val fbMeta: com.klipzu.app.engine.FacebookExtractor.FbStreamMeta? = null,
     ) {
         val host: String get() = runCatching { URI(url).host?.lowercase()?.removePrefix("www.") }.getOrNull().orEmpty()
 
@@ -59,7 +61,9 @@ class MediaCandidateEngine(
 
     /**
      * Evaluates and optionally records a candidate from network interception or HTML5 DOM inspection.
-     * Returns the accepted [Candidate] or null if filtered out (ad, tracker, segment, tiny asset, etc.).
+     * For Facebook MSE (`fbcdn.net` with `bytestart`/`byteend`), strips range params and decodes `efg`
+     * to recover the full downloadable video/audio stream while still rejecting ads, thumbnails, and
+     * partial fragments on other sites.
      */
     fun observe(
         url: String,
@@ -71,10 +75,16 @@ class MediaCandidateEngine(
         nowMs: Long = System.currentTimeMillis(),
     ): Candidate? {
         if (pageUrl.isNotBlank()) currentPageUrl = pageUrl
-        val trimmed = url.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith("blob:", ignoreCase = true) || trimmed.startsWith("data:", ignoreCase = true)) {
+        val rawTrimmed = url.trim()
+        if (rawTrimmed.isEmpty() || rawTrimmed.startsWith("blob:", ignoreCase = true) || rawTrimmed.startsWith("data:", ignoreCase = true)) {
             return null
         }
+
+        // Unwrap Facebook MSE range requests (`fbcdn.net/...mp4?...&bytestart=0&byteend=65535`)
+        // into full, complete downloadable video/audio streams using `efg=` metadata!
+        val fbMeta = com.klipzu.app.engine.FacebookExtractor.inspectFbCdnStream(rawTrimmed)
+        val trimmed = fbMeta?.cleanUrl ?: rawTrimmed
+
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null
         if (scheme != "http" && scheme != "https") return null
@@ -84,12 +94,17 @@ class MediaCandidateEngine(
             return null
         }
 
-        // Filter out non-media assets, tracking pixels, thumbnails, avatars, and partial byte-range chunks.
-        if (isUnrelatedOrPartial(trimmed, uri, mimeType, estimatedSizeBytes)) {
+        // Filter out non-media assets, tracking pixels, thumbnails, avatars, and partial byte-range chunks
+        // (Facebook MSE streams already had bytestart/byteend stripped above into full streams).
+        if (isUnrelatedOrPartial(trimmed, uri, mimeType, estimatedSizeBytes, isFbUnwrapped = fbMeta != null)) {
             return null
         }
 
-        val kind = classifyKind(trimmed, uri, mimeType, source) ?: return null
+        val kind = when {
+            fbMeta != null && fbMeta.isAudio -> Kind.AUDIO
+            fbMeta != null -> Kind.PROGRESSIVE_VIDEO
+            else -> classifyKind(trimmed, uri, mimeType, source) ?: return null
+        }
 
         // Reject already-expired signed URLs.
         val expiresAt = FacebookUrl.extractSignedExpiryEpochSec(trimmed)
@@ -97,7 +112,7 @@ class MediaCandidateEngine(
             return null
         }
 
-        val qualityHint = detectQualityHint(trimmed)
+        val qualityHint = fbMeta?.height?.let { "${it}p" } ?: detectQualityHint(trimmed)
         val confidence = computeConfidence(trimmed, uri, kind, source, mimeType, qualityHint, estimatedSizeBytes)
         val key = canonicalKey(trimmed, uri)
 
@@ -106,13 +121,14 @@ class MediaCandidateEngine(
             canonicalKey = key,
             kind = kind,
             source = source,
-            mimeType = mimeType,
+            mimeType = mimeType ?: if (fbMeta?.isAudio == true) "audio/mp4" else if (fbMeta != null) "video/mp4" else null,
             qualityHint = qualityHint,
             estimatedSizeBytes = estimatedSizeBytes,
             confidence = confidence,
             detectedAtMs = nowMs,
             expiresAtEpochSec = expiresAt,
             titleHint = titleHint,
+            fbMeta = fbMeta,
         )
 
         purgeExpired(nowMs)
@@ -129,6 +145,10 @@ class MediaCandidateEngine(
         purgeExpired(nowMs)
         return items.values.sortedByDescending { it.confidence }
     }
+
+    /** Returns true when at least one high-confidence real video/stream candidate is ready (never true for ads). */
+    fun hasPlayableVideo(nowMs: Long = System.currentTimeMillis()): Boolean =
+        ranked(nowMs).any { it.kind != Kind.AUDIO && it.confidence >= 50 }
 
     fun purgeExpired(nowMs: Long = System.currentTimeMillis()) {
         val nowSec = nowMs / 1000L
@@ -148,7 +168,13 @@ class MediaCandidateEngine(
         }
     }
 
-    private fun isUnrelatedOrPartial(url: String, uri: URI, mimeType: String?, sizeBytes: Long?): Boolean {
+    private fun isUnrelatedOrPartial(
+        url: String,
+        uri: URI,
+        mimeType: String?,
+        sizeBytes: Long?,
+        isFbUnwrapped: Boolean,
+    ): Boolean {
         val path = uri.rawPath.orEmpty()
         val query = uri.rawQuery.orEmpty()
         val mime = mimeType?.lowercase().orEmpty()
@@ -166,14 +192,10 @@ class MediaCandidateEngine(
         // Tiny media (< 50 KB) is almost always an ad beacon, tracking video, or UI animation.
         if (sizeBytes != null && sizeBytes in 1L until 50_000L) return true
 
-        // Facebook & DASH/HLS partial byte-range sub-segments cause invalid FFmpeg input / 1 KB files!
-        if (PARTIAL_SEGMENT_QUERY.containsMatchIn(query)) return true
+        // DASH/HLS partial byte-range sub-segments cause invalid FFmpeg input / 1 KB files.
+        // Note: Facebook `fbcdn.net` streams already had `bytestart`/`byteend` stripped above.
+        if (!isFbUnwrapped && PARTIAL_SEGMENT_QUERY.containsMatchIn(query)) return true
         if (SKIP_PATH_OR_URL.containsMatchIn(url)) return true
-
-        // Facebook audio-only DASH track hints inside `efg=` or path should not masquerade as full video.
-        if (FacebookUrl.isFacebookCdnHost(uri.host) && AUDIO_ONLY_HINT.containsMatchIn(path)) {
-            return true
-        }
 
         return false
     }
@@ -277,5 +299,26 @@ class MediaCandidateEngine(
             "akamaihd.net", "cloudfront.net", "fastly.net", "bilivideo.com", "twimg.com", "v.redd.it",
             "sndcdn.com", "ttvnw.net", "dmcdn.net",
         )
+
+        private val DOMAIN_LIKE = Regex("""^[a-z0-9-]+(\.[a-z0-9-]+)+(/.*)?$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Turns user text from the Browser Mode search/address bar into a navigable URL:
+         * - `https://...` / `http://...` -> used as-is
+         * - `facebook.com`, `m.youtube.com/watch?v=...` -> prepends `https://`
+         * - search query (`"boxing high guard reel"`) -> Google search URL
+         */
+        fun resolveBrowserInput(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return "https://www.google.com/"
+            if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
+                return trimmed
+            }
+            if (!trimmed.contains(' ') && DOMAIN_LIKE.matches(trimmed)) {
+                return "https://$trimmed"
+            }
+            val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
+            return "https://www.google.com/search?q=$encoded"
+        }
     }
 }

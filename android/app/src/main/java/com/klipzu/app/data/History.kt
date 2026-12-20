@@ -92,6 +92,10 @@ data class DownloadItem(
     val errorDetail: String? = null,
     /** Locale-independent processing stage code: "", "DOWNLOADING", "MERGING", "CONVERTING", "VERIFYING", "SAVING". */
     val stageCode: String = "",
+    /** Direct media stream URLs when extracted natively (FacebookExtractor / Browser Mode). */
+    val directVideoUrl: String? = null,
+    val directAudioUrl: String? = null,
+    val directHeaders: Map<String, String> = emptyMap(),
     val updatedAt: Long = System.currentTimeMillis(),
 ) {
     /** Still to do: the service keeps running for these. */

@@ -146,6 +146,17 @@ object Downloads {
             audioFormatOverride = if (realKind == Media.Kind.AUDIO) audioOption?.format else null,
             audioQualityOverride = if (realKind == Media.Kind.AUDIO && audioOption != null) audioOption.qualityArg else plan.audioQuality,
             creator = media.uploader, mediaId = media.id, uploadDate = media.uploadDate, chapters = media.chapters,
+            directVideoUrl = if (realKind == Media.Kind.VIDEO) (exact ?: quality)?.directVideoUrl else null,
+            directAudioUrl = when (realKind) {
+                Media.Kind.VIDEO -> (exact ?: quality)?.directAudioUrl
+                Media.Kind.AUDIO -> audioOption?.directAudioUrl ?: media.audioOptions.firstOrNull()?.directAudioUrl
+                else -> null
+            },
+            directHeaders = when (realKind) {
+                Media.Kind.VIDEO -> (exact ?: quality)?.directHeaders.orEmpty()
+                Media.Kind.AUDIO -> audioOption?.directHeaders.orEmpty().ifEmpty { media.audioOptions.firstOrNull()?.directHeaders.orEmpty() }
+                else -> emptyMap()
+            },
         )
         return add(context, item)
     }
@@ -332,17 +343,7 @@ object Downloads {
                     else -> downloadPhotos(context, item, work, saveOpts)
                 }
                 else -> {
-                    val files = Engine.download(
-                        url = item.url, kind = Media.Kind.valueOf(item.kind), maxHeight = item.maxHeight,
-                        formatId = item.formatId, formatHasAudio = item.formatHasAudio,
-                        isTikTok = item.isTikTok,
-                        options = options(s, item),
-                        secureDns = s.secureDns,
-                        extras = item.extras,
-                        infoFile = item.infoFile,
-                        outDir = work, processId = id,
-                        playlistIndex = item.playlistIndex,
-                    ) { tick ->
+                    val onTick: (com.klipzu.app.engine.Tick) -> Unit = { tick ->
                         val (stageLabel, stageCode) = when (tick.stage) {
                             com.klipzu.app.engine.Progress.Stage.MERGING -> "Merging" to "MERGING"
                             com.klipzu.app.engine.Progress.Stage.CONVERTING -> "Converting" to "CONVERTING"
@@ -363,6 +364,64 @@ object Downloads {
                                 stageCode = stageCode,
                             )
                         }
+                    }
+                    val dlOpts = options(s, item)
+                    val kindEnum = Media.Kind.valueOf(item.kind)
+                    val files = if (item.directVideoUrl != null || item.directAudioUrl != null) {
+                        try {
+                            DirectDownloader.download(
+                                context = context,
+                                kind = kindEnum,
+                                videoUrl = item.directVideoUrl,
+                                audioUrl = item.directAudioUrl,
+                                headers = item.directHeaders,
+                                audioFormat = dlOpts.audioFormat,
+                                audioQuality = dlOpts.audioQuality,
+                                outDir = work,
+                                onProgress = onTick,
+                            )
+                        } catch (e: EngineException) {
+                            // If a signed Facebook direct stream expired, refresh via FacebookExtractor once.
+                            if (com.klipzu.app.engine.FacebookUrl.normalize(item.url).isFacebook && Errors.isExpiredCdn(e.raw)) {
+                                work.listFiles()?.forEach { it.deleteRecursively() }
+                                val fresh = com.klipzu.app.engine.FacebookExtractor.extract(
+                                    url = item.url,
+                                    cookieHeader = com.klipzu.app.data.SiteCookies.cookieHeaderFor(item.url)?.first,
+                                )
+                                val freshQ = fresh?.qualities?.firstOrNull { item.maxHeight == null || it.height <= item.maxHeight } ?: fresh?.qualities?.firstOrNull()
+                                val freshA = fresh?.audioOptions?.firstOrNull()
+                                if (freshQ?.directVideoUrl != null || freshA?.directAudioUrl != null) {
+                                    DirectDownloader.download(
+                                        context = context,
+                                        kind = kindEnum,
+                                        videoUrl = if (kindEnum == Media.Kind.VIDEO) freshQ?.directVideoUrl else null,
+                                        audioUrl = if (kindEnum == Media.Kind.VIDEO) freshQ?.directAudioUrl else freshA?.directAudioUrl,
+                                        headers = freshQ?.directHeaders ?: freshA?.directHeaders.orEmpty(),
+                                        audioFormat = dlOpts.audioFormat,
+                                        audioQuality = dlOpts.audioQuality,
+                                        outDir = work,
+                                        onProgress = onTick,
+                                    )
+                                } else {
+                                    throw e
+                                }
+                            } else {
+                                throw e
+                            }
+                        }
+                    } else {
+                        Engine.download(
+                            url = item.url, kind = kindEnum, maxHeight = item.maxHeight,
+                            formatId = item.formatId, formatHasAudio = item.formatHasAudio,
+                            isTikTok = item.isTikTok,
+                            options = dlOpts,
+                            secureDns = s.secureDns,
+                            extras = item.extras,
+                            infoFile = item.infoFile,
+                            outDir = work, processId = id,
+                            playlistIndex = item.playlistIndex,
+                            onProgress = onTick,
+                        )
                     }
                     val name = { f: File, suffix: String -> fileName(s.filenameTemplate, item, f, suffix) }
                     if (item.saveAs == SaveAs.LIVE && Media.Kind.valueOf(item.kind) == Media.Kind.VIDEO) {

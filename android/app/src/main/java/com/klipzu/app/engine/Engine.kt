@@ -211,11 +211,16 @@ object Engine {
             addOption("--no-playlist")
         }
         val browserCookies = extras?.cookiesFile?.takeIf { File(it).exists() }
+        val isFacebook = FacebookUrl.isFacebookHost(runCatching { java.net.URI(url).host }.getOrNull())
         // Sites you signed in to in Klipzu: use your account (better qualities, members-only posts).
         val account = if (browserCookies == null) com.klipzu.app.data.SiteCookies.forRun(appContext, url) else null
         account?.first?.let { tempCookies[this] = it }
         (browserCookies ?: account?.first?.absolutePath)?.let { addOption("--cookies", it) }
-        (extras?.userAgent ?: account?.second)?.let { addOption("--user-agent", it) }
+        // Facebook's yt-dlp extractor expects desktop HTML (data-sjs); passing a mobile Android WebView
+        // UA causes Facebook to serve mobile HTML, triggering yt-dlp's curl_cffi impersonation fallback.
+        if (!isFacebook) {
+            (extras?.userAgent ?: account?.second)?.let { addOption("--user-agent", it) }
+        }
         extras?.referer?.let { addOption("--referer", it) }
         addOption("--plugin-dirs", pluginRoots.getValue(dns).absolutePath)
         addOption("--socket-timeout", 20)
@@ -283,12 +288,36 @@ object Engine {
         url: String, allowHdr: Boolean, preferH264: Boolean, secureDns: Boolean, extras: RequestExtras?,
     ): Media =
         withContext(Dispatchers.IO) {
+            // Native on-device Facebook extractor avoids yt-dlp's curl_cffi impersonation crash on Android.
+            val fbNorm = FacebookUrl.normalize(url)
+            if (fbNorm.isFacebook && !fbNorm.needsRedirectResolution) {
+                val cookieHeader = extras?.cookiesFile?.let(::readNetscapeCookieHeader)
+                    ?: com.klipzu.app.data.SiteCookies.cookieHeaderFor(fbNorm.url)?.first
+                runCatching {
+                    FacebookExtractor.extract(
+                        url = fbNorm.url,
+                        cookieHeader = cookieHeader,
+                        fallbackTitle = extras?.pageTitle,
+                    )
+                }.getOrNull()?.let { nativeMedia ->
+                    if (nativeMedia.hasVideo || nativeMedia.hasAudio) {
+                        Log.i(TAG, "Facebook native extractor succeeded: ${nativeMedia.qualities.size} video qualities")
+                        return@withContext nativeMedia.copy(extras = extras)
+                    }
+                }
+            }
+
             ready()
             val mode = dnsFor(url, secureDns)
             clearDnsLogs()
             val result = try {
                 analyzeOnce(url, mode, allowHdr, preferH264, extras)
             } catch (e: EngineException) {
+                // If yt-dlp hit Facebook's logged-in impersonation check, retry once without browser cookies for public Reels/videos.
+                if (fbNorm.isFacebook && Errors.isImpersonationError(e.raw) && extras?.cookiesFile != null) {
+                    Log.i(TAG, "yt-dlp Facebook impersonation failed with cookies; retrying without cookies for public access")
+                    runCatching { analyzeOnce(fbNorm.url, mode, allowHdr, preferH264, null) }.getOrNull()?.let { return@withContext it }
+                }
                 if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e.withBlockHint(mode)
                 Log.i(TAG, "retrying with secure DNS for every lookup")
                 val media = try {
@@ -302,6 +331,14 @@ object Engine {
             if (secureDnsWasUsed()) rememberSecureDns(url)
             result
         }
+
+    private fun readNetscapeCookieHeader(path: String): String? = runCatching {
+        val f = File(path)
+        if (!f.exists()) return null
+        com.klipzu.app.data.Netscape.parse(f.readText())
+            .joinToString("; ") { "${it.name}=${it.value}" }
+            .ifBlank { null }
+    }.getOrNull()
 
     private fun EngineException.withBlockHint(mode: Dns): EngineException = when {
         !Errors.isNetwork(raw) -> this

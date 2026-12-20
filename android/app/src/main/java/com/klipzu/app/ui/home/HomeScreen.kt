@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MotionPhotosOn
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
@@ -123,6 +124,7 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
 
     BackHandler(enabled = s.trail.isNotEmpty()) { vm.back() }
 
+    val context = LocalContext.current
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = Space.screen, end = Space.screen, bottom = Space.xxl),
@@ -130,9 +132,19 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
     ) {
         item("brand") {
             BrandRow(Modifier.padding(top = Space.m)) {
-                if (update is AppUpdater.State.Available) {
-                    FilledTonalButton(onClick = onOpenUpdate, contentPadding = ButtonDefaults.TextButtonContentPadding) {
-                        Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.update))
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                    FilledTonalButton(
+                        onClick = { com.klipzu.app.ui.browser.BrowserActivity.open(context) },
+                        contentPadding = ButtonDefaults.TextButtonContentPadding,
+                    ) {
+                        Icon(androidx.compose.material.icons.Icons.Rounded.Public, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Browse")
+                    }
+                    if (update is AppUpdater.State.Available) {
+                        FilledTonalButton(onClick = onOpenUpdate, contentPadding = ButtonDefaults.TextButtonContentPadding) {
+                            Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.update))
+                        }
                     }
                 }
             }
@@ -164,7 +176,18 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                     if (!text.isNullOrBlank()) { vm.setInput(text); if (Format.findLinks(text).size <= 1) vm.analyze(text); focus.clearFocus() }
                 },
                 onClear = vm::clear,
-                onGo = { focus.clearFocus(); vm.analyze() },
+                onGo = {
+                    focus.clearFocus()
+                    val text = s.input.trim()
+                    if (text.isNotEmpty() && Format.findLink(text) == null) {
+                        com.klipzu.app.ui.browser.BrowserActivity.open(
+                            context,
+                            com.klipzu.app.ui.browser.MediaCandidateEngine.resolveBrowserInput(text),
+                        )
+                    } else {
+                        vm.analyze()
+                    }
+                },
             )
         }
 
@@ -205,7 +228,9 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
             }
         }
 
-        if (idle) item("tips") { Tips() }
+        if (idle) item("tips") {
+            Tips(onOpenSite = { url -> com.klipzu.app.ui.browser.BrowserActivity.open(context, url) })
+        }
     }
 
     if (confirmBig) {
@@ -740,12 +765,20 @@ private fun BatchCard(count: Int, onAll: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Tips() {
+private fun Tips(onOpenSite: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        Text(stringResource(R.string.works_with), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Browse or download from any site", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            listOf("TikTok", "YouTube", "Instagram", "Facebook", "X", "Bilibili", "Reddit", "Vimeo", "SoundCloud").forEach { Pill(it) }
-            Pill(stringResource(R.string.more_sites))
+            com.klipzu.app.ui.browser.BrowserActivity.QUICK_SITES.forEach { (name, url) ->
+                androidx.compose.material3.AssistChip(
+                    onClick = { onOpenSite(url) },
+                    label = { Text(name) },
+                )
+            }
+            androidx.compose.material3.AssistChip(
+                onClick = { onOpenSite("https://www.google.com/") },
+                label = { Text(stringResource(R.string.more_sites)) },
+            )
         }
         Spacer(Modifier.height(Space.xs))
         Tip(stringResource(R.string.tip_share_title), stringResource(R.string.tip_share_body))

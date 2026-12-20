@@ -35,6 +35,12 @@ data class Quality(
     val needsMerge: Boolean = !hasAudio,
     val fps: Double? = null,
     val bitrateKbps: Double? = null,
+    /** Direct media URL when extracted natively (e.g. FacebookExtractor or Browser Mode). */
+    val directVideoUrl: String? = null,
+    /** Optional separate direct audio URL to merge with [directVideoUrl] via FFmpeg. */
+    val directAudioUrl: String? = null,
+    /** Request headers needed when fetching [directVideoUrl] / [directAudioUrl]. */
+    val directHeaders: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -52,6 +58,8 @@ data class AudioOption(
     val sizeBytes: Long?,
     val sizeIsEstimate: Boolean,
     val isRecommended: Boolean = false,
+    val directAudioUrl: String? = null,
+    val directHeaders: Map<String, String> = emptyMap(),
 )
 
 /** A photo of a post. [motionUrl] is set for a live photo (its short clip). */
