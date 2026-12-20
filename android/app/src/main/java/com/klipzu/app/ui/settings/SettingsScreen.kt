@@ -191,20 +191,51 @@ fun SettingsScreen(settings: Settings) {
         }
 
         if (show("browser")) {
-        // Browser & Ad blocking
+        // Browser & Ad blocking (Klipzu Shields)
         Section("Browser & Ad blocking")
         Toggle(
-            "Block ads and trackers in Browser Mode",
-            "Blocks ad networks, popunders, and tracking scripts while keeping Facebook playback, sign-in, and video CDNs working.",
+            "Klipzu Shields (ad & tracker blocking)",
+            "Blocks ad networks, pre-roll VAST ads, popunders, and trackers while keeping Facebook, YouTube, and video CDNs working.",
             s.browserAdBlock,
         ) { v -> set { it.copy(browserAdBlock = v) } }
-        val rulesCount = remember { com.klipzu.app.ui.browser.AdBlockEngine.get(context).ruleCount }
+        if (s.browserAdBlock) {
+            Toggle(
+                "Aggressive blocking",
+                "Blocks third-party ad subdomains, first-party telemetry, and stricter ad patterns (like Brave Shields Aggressive).",
+                s.browserShieldsAggressive,
+            ) { v -> set { it.copy(browserShieldsAggressive = v) } }
+            Toggle(
+                "Block popups & ad redirects",
+                "Stops popunders, scam tabs, and clickjacking redirects when tapping Play on streaming sites.",
+                s.browserBlockPopups,
+            ) { v -> set { it.copy(browserBlockPopups = v) } }
+            Toggle(
+                "Hide ad boxes & banners",
+                "Injects cosmetic CSS rules and clears empty ad frames, sticky banners, and invisible overlays.",
+                s.browserCosmeticFilter,
+            ) { v -> set { it.copy(browserCosmeticFilter = v) } }
+            Toggle(
+                "Strip tracking parameters",
+                "Removes fbclid, gclid, and utm_* trackers from links when browsing.",
+                s.browserStripTrackers,
+            ) { v -> set { it.copy(browserStripTrackers = v) } }
+        }
+        val shields = remember { com.klipzu.app.ui.browser.AdBlockEngine.get(context) }
         Info(
-            "Filter rules",
-            "$rulesCount active rules (bundled + cached last-known-good). Tap to reset to bundled defaults.",
+            "Filter rules (Shields v${shields.rulesVersion})",
+            "${shields.networkRuleCount} network + ${shields.cosmeticRuleCount} cosmetic rules. Tap to reset to bundled defaults.",
         ) {
             val fresh = com.klipzu.app.ui.browser.AdBlockEngine.resetToBundled(context)
-            Toast.makeText(context, "Reset to ${fresh.ruleCount} built-in filter rules.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Reset to ${fresh.ruleCount} built-in Shields rules.", Toast.LENGTH_SHORT).show()
+        }
+        if (s.browserShieldsAllowlist.isNotEmpty()) {
+            Info(
+                "Sites with Shields down (${s.browserShieldsAllowlist.size})",
+                s.browserShieldsAllowlist.sorted().joinToString(", ") + ". Tap to turn Shields back on for all sites.",
+            ) {
+                set { it.copy(browserShieldsAllowlist = emptySet()) }
+                Toast.makeText(context, "Klipzu Shields turned back on for all sites.", Toast.LENGTH_SHORT).show()
+            }
         }
         }
 

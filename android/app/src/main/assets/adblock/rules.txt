@@ -1,25 +1,37 @@
-! Klipzu Built-in Browser Ad & Tracker Filter Rules (ABP/EasyList-compatible subset)
-! Format:
-!   ||domain.com^        -> block domain and subdomains
-!   @@||domain.com^      -> exception (never block; protects video CDNs and essential site playback/auth)
-!   /path/pattern        -> block matching third-party URL path/query pattern
-!   ! or #               -> comment
+! Version: 2
+! Klipzu Shields — Brave-Grade Ad, Tracker, Popup & Cosmetic Filter Rules
+! Compatible with ABP / EasyList / uBlock / Brave filter syntax:
+!   ||domain.com^            -> block domain & subdomains
+!   ||domain.com^$popup      -> block as popunder / redirect-hijack domain & subresource
+!   ||domain.com^$3p         -> block when loaded as third-party
+!   ||domain.com^$aggressive -> block in Aggressive Shields mode
+!   @@||domain.com^          -> exception (protects video CDNs & essential site auth/playback)
+!   /path/pattern            -> third-party ad/VAST/prebid URL pattern
+!   ##selector               -> global cosmetic CSS element hiding
+!   domain##selector         -> site-specific cosmetic CSS element hiding
+!   domain#@#selector        -> cosmetic exception
 
-! === Exceptions: Legitimate Video CDNs & Essential Playback/Auth ===
+! =====================================================================
+! 1. EXCEPTIONS: Video CDNs & Essential Playback / Auth Hosts
+! =====================================================================
 @@||fbcdn.net^
 @@||fbsbx.com^
 @@||www.facebook.com^
 @@||m.facebook.com^
 @@||mbasic.facebook.com^
 @@||web.facebook.com^
+@@||static.xx.fbcdn.net^
 @@||googlevideo.com^
 @@||ytimg.com^
 @@||youtube.com^
+@@||m.youtube.com^
 @@||youtu.be^
+@@||ggpht.com^
 @@||cdninstagram.com^
 @@||instagram.com^
 @@||tiktokcdn.com^
 @@||tiktokcdn-us.com^
+@@||tiktokcdn-eu.com^
 @@||tiktokv.com^
 @@||byteoversea.com^
 @@||ibytedtos.com^
@@ -32,31 +44,54 @@
 @@||biliapi.net^
 @@||hdslb.com^
 @@||twimg.com^
+@@||video.twimg.com^
 @@||v.redd.it^
 @@||redd.it^
+@@||redditmedia.com^
 @@||sndcdn.com^
 @@||ttvnw.net^
 @@||jwpcdn.com^
 @@||dailymotion.com^
 @@||dmcdn.net^
+@@||cloudfront.net^
+@@||cloudflarestream.com^
+@@||videodelivery.net^
+@@||mux.com^
+@@||fastly.net^
+@@||cdn.jsdelivr.net^
+@@||cdnjs.cloudflare.com^
+@@||fonts.googleapis.com^
+@@||fonts.gstatic.com^
 
-! === Major Ad Networks & Exchanges ===
+! =====================================================================
+! 2. MAJOR AD NETWORKS, EXCHANGES & VIDEO PRE-ROLL / VAST
+! =====================================================================
 ||doubleclick.net^
 ||googlesyndication.com^
 ||googleadservices.com^
 ||adservice.google.com^
+||adservice.google.com.ph^
 ||imasdk.googleapis.com^
 ||pagead2.googlesyndication.com^
 ||tpc.googlesyndication.com^
+||fundingchoicesmessages.google.com^
+||adtrafficquality.google^
+||ep1.adtrafficquality.google^
+||ep2.adtrafficquality.google^
 ||adnxs.com^
 ||adsrvr.org^
 ||amazon-adsystem.com^
+||aax.amazon-adsystem.com^
+||assoc-amazon.com^
 ||taboola.com^
+||taboolasyndication.com^
 ||outbrain.com^
+||outbrainimg.com^
 ||criteo.com^
 ||criteo.net^
 ||pubmatic.com^
 ||rubiconproject.com^
+||magnite.com^
 ||openx.net^
 ||casalemedia.com^
 ||indexww.com^
@@ -64,9 +99,12 @@
 ||teads.tv^
 ||triplelift.com^
 ||smartadserver.com^
+||equativ.com^
 ||yieldmo.com^
 ||media.net^
 ||mgid.com^
+||adskeeper.com^
+||adskeeper.co.uk^
 ||revcontent.com^
 ||zemanta.com^
 ||adform.net^
@@ -88,71 +126,322 @@
 ||flashtalking.com^
 ||serving-sys.com^
 ||sizmek.com^
+||connatix.com^
+||primis.tech^
+||sekindo.com^
+||unruly.co^
+||unrulymedia.com^
+||vidible.tv^
+||brightroll.com^
+||advertising.com^
+||ads.yahoo.com^
+||gemini.yahoo.com^
+||bat.bing.com^
+||ads.microsoft.com^
+||adnxs-simple.com^
+||mediavine.com^
+||adthrive.com^
+||cafemedia.com^
+||raptive.com^
+||ezoic.net^
+||ezodn.com^
+||ezojs.com^
+||nitropay.com^
+||playwire.com^
+||intergient.com^
+||freestar.io^
+||freestar.com^
+||snigelweb.com^
+||venatusmedia.com^
+||monumetric.com^
+||setupad.com^
+||adinplay.com^
+||adpushup.com^
+||adrecover.com^
+||adthrive.com^
+||pubgalaxy.com^
+||pubfuture.com^
+||anyclip.com^
+||aniview.com^
+||avplayer.com^
+||vdo.ai^
+||brid.tv^
+||ex.co^
+||playbuzz.com^
+||nativo.com^
+||jadserve.postrelease.com^
+||postrelease.com^
+||dianomi.com^
+||content.ad^
+||adblade.com^
+||buysellads.com^
+||carbonads.com^
+||carbonads.net^
+||ethicalads.io^
+||adsafeprotected.com^
+||adhigh.net^
+||admixer.net^
+||adition.com^
+||adscale.de^
+||stroeerdigitalgroup.de^
+||yieldlab.net^
+||improvedigital.com^
+||smartclip.net^
+||justpremium.com^
+||seedtag.com^
+||ogury.com^
+||ogury.io^
+||loopme.me^
+||moloco.com^
+||smaato.net^
+||pubnative.net^
+||verve.com^
+||yandexadexchange.net^
+||an.yandex.ru^
+||pos.baidu.com^
+||cpro.baidu.com^
+||dup.baidustatic.com^
+||a-ads.com^
+||coinzilla.com^
+||cointraffic.io^
+||bitmedia.io^
+||adshares.net^
+||adtelligent.com^
+||beachfront.com^
+||colossusssp.com^
+||districtm.io^
+||emxdgt.com^
+||lkqd.net^
+||nexage.com^
+||nobid.io^
+||onscroll.com^
+||optidigital.com^
+||richaudience.com^
+||sonobi.com^
+||stickyadstv.com^
+||tremorhub.com^
+||vidazoo.com^
+||vrtcal.com^
+||yieldlove.com^
+||zEDO.com^
+||zedo.com^
+||adtech.de^
+||adtechus.com^
+||chitika.net^
+||infolinks.com^
+||kontera.com^
+||viglink.com^
+||skimresources.com^
+||skimlinks.com^
+||sovrn.com^
+
+! =====================================================================
+! 3. MOBILE / WEBVIEW AD SDK NETWORKS
+! =====================================================================
 ||adcolony.com^
 ||applovin.com^
+||applvn.com^
 ||unityads.unity3d.com^
 ||vungle.com^
 ||inmobi.com^
+||inmobicdn.net^
 ||mopub.com^
 ||chartboost.com^
 ||ironsrc.com^
+||supersonicads.com^
 ||liftoff.io^
 ||pangle-global.com^
+||pangleglobal.com^
+||mintegral.com^
+||rayjump.com^
+||startappservice.com^
+||startappexchange.com^
+||tapjoy.com^
+||tapjoyads.com^
+||fyber.com^
+||inner-active.mobi^
+||flurry.com^
+||millennialmedia.com^
+||mobfox.com^
+||airpush.com^
+||leadbolt.net^
+||admob.com^
+||googleads.g.doubleclick.net^
+||mobileads.google.com^
 
-! === Popunder / Redirect / Malvertising Networks ===
-||popads.net^
-||popcash.net^
-||propellerads.com^
-||exoclick.com^
-||exosrv.com^
-||juicyads.com^
-||trafficjunky.com^
-||trafficjunky.net^
-||trafficstars.com^
-||adsterra.com^
-||highperformanceformat.com^
-||highcpmgate.com^
-||topcreativeformat.com^
-||clickadu.com^
-||hilltopads.net^
-||admaven.com^
-||pushame.com^
-||onclkds.com^
-||acscdn.com^
-||syndication.realsrv.com^
+! =====================================================================
+! 4. POPUNDER, POPUP, PUSH-AD & STREAMING-SITE MALVERTISING ($popup)
+! =====================================================================
+||popads.net^$popup
+||popcash.net^$popup
+||propellerads.com^$popup
+||propellerclick.com^$popup
+||monetag.com^$popup
+||alwingulla.com^$popup
+||otieu.com^$popup
+||aistop.com^$popup
+||exoclick.com^$popup
+||exosrv.com^$popup
+||exdynsrv.com^$popup
+||realsrv.com^$popup
+||syndication.realsrv.com^$popup
+||juicyads.com^$popup
+||jads.co^$popup
+||trafficjunky.com^$popup
+||trafficjunky.net^$popup
+||trafficstars.com^$popup
+||tsdtocl.com^$popup
+||trafficfactory.biz^$popup
+||trafficforce.com^$popup
+||adsterra.com^$popup
+||adsterratools.com^$popup
+||highperformanceformat.com^$popup
+||highcpmgate.com^$popup
+||highcpmrevenuegate.com^$popup
+||topcreativeformat.com^$popup
+||profitablegatecpm.com^$popup
+||effectivegatecpm.com^$popup
+||effectiveratecpm.com^$popup
+||preferredratecpm.com^$popup
+||wayfarerorthodox.com^$popup
+||pl16867414.highcpmgate.com^$popup
+||clickadu.com^$popup
+||clickadilla.com^$popup
+||hilltopads.net^$popup
+||hilltopads.com^$popup
+||admaven.com^$popup
+||ad-maven.com^$popup
+||adcash.com^$popup
+||acscdn.com^$popup
+||acint.net^$popup
+||onclkds.com^$popup
+||onclicka.com^$popup
+||onclickalgo.com^$popup
+||onclickmax.com^$popup
+||onclicktop.com^$popup
+||onclicksuper.com^$popup
+||pushame.com^$popup
+||pushground.com^$popup
+||push.house^$popup
+||evadav.com^$popup
+||galaksion.com^$popup
+||richads.com^$popup
+||richpush.co^$popup
+||rollerads.com^$popup
+||mondiad.com^$popup
+||bidvertiser.com^$popup
+||twinred.com^$popup
+||eroadvertising.com^$popup
+||plugrush.com^$popup
+||activerevenue.com^$popup
+||zeropark.com^$popup
+||popmyads.com^$popup
+||popundertotal.com^$popup
+||adspyglass.com^$popup
+||magsrv.com^$popup
+||pemsrv.com^$popup
+||a.pemsrv.com^$popup
+||a.magsrv.com^$popup
+||betteradsystem.com^$popup
+||go2cloud.org^$popup
+||offerimage.com^$popup
+||trackvoluum.com^$popup
+||voluumtrk.com^$popup
+||bemobtrcks.com^$popup
+||binom.org^$popup
+||redtrack.io^$popup
+||keitaro.io^$popup
+||clksite.com^$popup
+||clkmon.com^$popup
+||dolohen.com^$popup
+||whos.amung.us^$popup
+||histats.com^$popup
+||tsyndicate.com^$popup
+||wpadmngr.com^$popup
+||js.wpadmngr.com^$popup
+||bidgear.com^$popup
+||adskeeper.com^$popup
+||clickaine.com^$popup
+||tubecorporate.com^$popup
+||crackrevenue.com^$popup
+||chaturbate.com^$3p
+||stripchat.com^$3p
+||bongacams.com^$3p
+||1xbet.com^$3p
+||melbet.com^$3p
+||mostbet.com^$3p
 
-! === Facebook/Social Ad-Only Subdomains (never blocks facebook.com or fbcdn.net) ===
+! =====================================================================
+! 5. SOCIAL AD-ONLY & TRACKING SUBDOMAINS (never blocks playback/login)
+! =====================================================================
 ||an.facebook.com^
 ||pixel.facebook.com^
 ||tr.facebook.com^
+||connect.facebook.net^$3p
 ||ads-twitter.com^
 ||ads-api.twitter.com^
+||static.ads-twitter.com^
+||analytics.twitter.com^
 ||analytics.tiktok.com^
 ||ads.tiktok.com^
+||ads-sg.tiktok.com^
 ||business-api.tiktok.com^
+||mon.tiktokv.com^
+||log.tiktokv.com^
+||mcs-va.tiktokv.com^
+||tr.snapchat.com^
+||sc-static.net^$3p
+||ct.pinterest.com^
+||trk.pinterest.com^
+||log.pinterest.com^
+||alb.reddit.com^
+||events.reddit.com^
+||events.redditmedia.com^
+||px.ads.linkedin.com^
+||snap.licdn.com^$3p
+||q.quora.com^
 
-! === Trackers, Telemetry & Analytics ===
+! =====================================================================
+! 6. TRACKERS, FINGERPRINTING, SESSION REPLAY & TELEMETRY
+! =====================================================================
 ||google-analytics.com^
 ||googletagmanager.com^
+||googletagservices.com^
 ||app-measurement.com^
+||firebase-settings.crashlytics.com^
 ||scorecardresearch.com^
+||sb.scorecardresearch.com^
 ||quantserve.com^
+||quantcount.com^
 ||moatads.com^
-||adsafeprotected.com^
 ||doubleverify.com^
 ||iasds01.com^
 ||hotjar.com^
+||hotjar.io^
 ||fullstory.com^
 ||mixpanel.com^
 ||amplitude.com^
 ||segment.io^
 ||segment.com^
+||heap.io^
+||heapanalytics.com^
+||pendo.io^
+||posthog.com^
 ||branch.io^
+||app.link^$3p
 ||adjust.com^
 ||appsflyer.com^
+||kochava.com^
+||singular.net^
+||tenjin.com^
+||braze.com^
+||clevertap.com^
+||moengage.com^
+||onesignal.com^$3p
 ||newrelic.com^
 ||nr-data.net^
 ||omtrdc.net^
+||2o7.net^
 ||demdex.net^
 ||krxd.net^
 ||bluekai.com^
@@ -171,10 +460,30 @@
 ||mouseflow.com^
 ||crazyegg.com^
 ||clarity.ms^
+||luckyorange.com^
+||logrocket.com^
 ||bugsnag.com^
 ||sentry-cdn.com^
+||browser-intake-datadoghq.com^
+||datadoghq-browser-agent.com^
+||mc.yandex.ru^
+||mc.yandex.com^
+||hm.baidu.com^
+||fingerprintjs.com^
+||fpjs.io^
+||fpnpmcdn.net^
+||cdn.cookielaw.org^$aggressive
+||geolocation.onetrust.com^$aggressive
+||consent.cookiebot.com^$aggressive
+||cmp.quantcast.com^$aggressive
+||getadmiral.com^
+||admiral.com^
+||blockadblock.com^
+||fuckadblock.com^
 
-! === Unambiguous Third-Party Ad/VAST Path Patterns ===
+! =====================================================================
+! 7. NETWORK PATH PATTERNS (VAST / VPAID / Prebid / Ad Servers)
+! =====================================================================
 /pagead/
 /gampad/
 /adserver/
@@ -185,3 +494,118 @@
 /doubleclick/
 /ads/vast
 /ad_break
+/adsbygoogle
+/pubads_impl
+/gpt.js
+/ima3.js
+/popunder
+/inpagepush
+/adframe
+/ptracking$always
+/api/stats/ads$always
+/get_midroll_info$always
+
+! =====================================================================
+! 8. GLOBAL COSMETIC ELEMENT HIDING (Brave / EasyList Cosmetic)
+! =====================================================================
+##ins.adsbygoogle
+##.adsbygoogle
+##[id^="google_ads_iframe"]
+##[id^="div-gpt-ad"]
+##[data-ad-slot]
+##[data-ad-client]
+##[data-google-query-id]
+##[data-ad-unit]
+##[data-ad-name]
+##[aria-label="Advertisement"]
+##[aria-label="Sponsored"]
+##amp-ad
+##amp-sticky-ad
+##amp-auto-ads
+##[id^="taboola-"]
+##.trc_related_container
+##.OUTBRAIN
+##[data-widget-id*="outbrain"]
+##.ob-widget
+##.mgbox
+##[id^="ScriptRoot"]
+##.rc-wc
+###rcjsload
+##.ad-banner
+##.ad-container
+##.ad-wrapper
+##.ad-slot
+##.ad-box
+##.ad-unit
+##.ad-holder
+##.ad-block
+##.ad-overlay
+##.ads-container
+##.ads-wrapper
+##.ads-banner
+##.ads-box
+##.advertisement
+##.advert-container
+##.sponsored-ad
+##.sponsored-content
+##.sticky-ad
+##.floating-ad
+##.popup-ad
+##.interstitial-ad
+##.bottom-ad
+##.top-ad
+##.banner-ad
+##.banner_ad
+##.video-ad-overlay
+##.preroll-ad
+##.midroll-ad
+##.exo-ipp
+##.exo-native-widget
+##.exoclick-popunder
+##[class*="adsterra"]
+##[id*="adsterra"]
+##[class*="popunder"]
+##[id*="popunder"]
+##[class*="sticky_ad"]
+##[id*="sticky_ad"]
+##[id*="taboola"]
+##[id*="outbrain"]
+##[id*="mgid"]
+
+! =====================================================================
+! 9. SITE-SPECIFIC COSMETIC RULES (YouTube, Google, Reddit, Fandom, etc.)
+! =====================================================================
+youtube.com,m.youtube.com##ytm-promoted-sparkles-web-renderer
+youtube.com,m.youtube.com##ytm-promoted-sparkles-text-search-renderer
+youtube.com,m.youtube.com##ytm-promoted-video-renderer
+youtube.com,m.youtube.com##ytm-companion-ad-renderer
+youtube.com,m.youtube.com##ytm-statement-banner-renderer
+youtube.com,m.youtube.com##ytm-brand-video-singleton-renderer
+youtube.com,m.youtube.com##ad-slot-renderer
+youtube.com,m.youtube.com##ytd-ad-slot-renderer
+youtube.com,m.youtube.com##ytd-in-feed-ad-layout-renderer
+youtube.com,m.youtube.com##ytd-promoted-sparkles-web-renderer
+youtube.com,m.youtube.com##ytd-banner-promo-renderer
+youtube.com,m.youtube.com##.video-ads
+youtube.com,m.youtube.com##.ytp-ad-module
+youtube.com,m.youtube.com##.ytp-ad-overlay-container
+youtube.com,m.youtube.com##.ytp-ad-text-overlay
+youtube.com,m.youtube.com##.ytp-ad-image-overlay
+youtube.com,m.youtube.com##.ad-showing .html5-video-player .ytp-ad-player-overlay
+youtube.com,m.youtube.com###player-ads
+youtube.com,m.youtube.com###masthead-ad
+google.com,www.google.com###tads
+google.com,www.google.com###tadsb
+google.com,www.google.com###bottomads
+google.com,www.google.com##[data-text-ad]
+google.com,www.google.com##.commercial-unit-mobile-top
+google.com,www.google.com##.commercial-unit-desktop-top
+reddit.com,www.reddit.com##shreddit-ad-post
+reddit.com,www.reddit.com##faceplate-tracker[noun="ad"]
+reddit.com,www.reddit.com##.promotedlink
+fandom.com##.top-ads-container
+fandom.com##.bottom-ads-container
+fandom.com##.ad-slot-placeholder
+fandom.com##.gpt-ad
+dailymotion.com##.ad_container
+dailymotion.com##.dmp_Advert

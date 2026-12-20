@@ -82,11 +82,14 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import android.os.Message
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -132,19 +135,16 @@ import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.Pill
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.ui.theme.Space
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URI
 import java.util.concurrent.Executor
@@ -302,15 +302,32 @@ class BrowserActivity : ComponentActivity() {
     private var pageDurationSec by mutableStateOf<Double?>(null)
     private var domHasVideo by mutableStateOf(false)
     private var adBlockingEnabled by mutableStateOf(true)
+    private var shieldsAggressive by mutableStateOf(true)
+    private var shieldsBlockPopups by mutableStateOf(true)
+    private var shieldsCosmeticFilter by mutableStateOf(true)
+    private var shieldsStripTrackers by mutableStateOf(true)
+    private var shieldsAllowlist by mutableStateOf<Set<String>>(emptySet())
     private var blockedCount by mutableIntStateOf(0)
+    private var popupBlockedCount by mutableIntStateOf(0)
+    private var cosmeticHiddenCount by mutableIntStateOf(0)
+    private val recentBlockedHosts = mutableStateListOf<String>()
     private var bannerNotice by mutableStateOf<String?>(null)
 
     private var showQuickSites by mutableStateOf(false)
+    private var showShieldsSheet by mutableStateOf(false)
     private var showCandidateSheet by mutableStateOf(false)
     private var downloadSheetMedia by mutableStateOf<Media?>(null)
     private val rankedCandidates = mutableStateListOf<MediaCandidateEngine.Candidate>()
 
     private val blockedCounter = AtomicInteger(0)
+    private val popupCounter = AtomicInteger(0)
+    @Volatile private var currentPageUrlVolatile = ""
+    @Volatile private var shieldsUpVolatile = true
+    @Volatile private var shieldsAggressiveVolatile = true
+    @Volatile private var shieldsBlockPopupsVolatile = true
+    @Volatile private var shieldsCosmeticVolatile = true
+    @Volatile private var shieldsStripTrackersVolatile = true
+
     private val extractLock = Mutex()
     private var userAgent: String? = null
     private var proxied = false
@@ -324,6 +341,7 @@ class BrowserActivity : ComponentActivity() {
         enableEdgeToEdge()
         val initialUrl = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() } ?: "https://www.google.com/"
         pageUrl = initialUrl
+        currentPageUrlVolatile = initialUrl
         addressText = displayUrl(initialUrl)
         signInSite = intent.getStringExtra(EXTRA_SIGN_IN)
         appSettings = Settings(applicationContext)
@@ -335,6 +353,12 @@ class BrowserActivity : ComponentActivity() {
         lifecycleScope.launch {
             val s = appSettings.current()
             adBlockingEnabled = s.browserAdBlock
+            shieldsAggressive = s.browserShieldsAggressive
+            shieldsBlockPopups = s.browserBlockPopups
+            shieldsCosmeticFilter = s.browserCosmeticFilter
+            shieldsStripTrackers = s.browserStripTrackers
+            shieldsAllowlist = s.browserShieldsAllowlist
+            syncShieldsVolatiles()
             if (s.secureDns && Engine.dnsFor(pageUrl, true) == Engine.Dns.ALWAYS && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                 val port = DohProxy.start()
                 val config = ProxyConfig.Builder().addProxyRule("127.0.0.1:$port").addDirect().build()
@@ -353,13 +377,80 @@ class BrowserActivity : ComponentActivity() {
     private fun currentHost(url: String): String =
         runCatching { URI(url).host?.lowercase()?.removePrefix("www.") }.getOrNull() ?: "Browser"
 
+    private fun currentSiteDomain(url: String = pageUrl): String =
+        Engine.siteKey(url) ?: currentHost(url)
+
+    private fun isShieldsUpForSite(url: String = pageUrl): Boolean {
+        if (!adBlockingEnabled) return false
+        val site = currentSiteDomain(url)
+        return site !in shieldsAllowlist
+    }
+
+    private fun syncShieldsVolatiles(url: String = pageUrl) {
+        currentPageUrlVolatile = url
+        shieldsUpVolatile = isShieldsUpForSite(url)
+        shieldsAggressiveVolatile = shieldsAggressive
+        shieldsBlockPopupsVolatile = shieldsBlockPopups
+        shieldsCosmeticVolatile = shieldsCosmeticFilter
+        shieldsStripTrackersVolatile = shieldsStripTrackers
+    }
+
+    private fun recordBlockedDecision(decision: AdBlockEngine.Decision) {
+        val total = blockedCounter.incrementAndGet()
+        val popups = if (decision.category == AdBlockEngine.BlockCategory.POPUP_OR_REDIRECT) {
+            popupCounter.incrementAndGet()
+        } else {
+            popupCounter.get()
+        }
+        val host = decision.host
+        runOnUiThread {
+            blockedCount = total
+            popupBlockedCount = popups
+            if (!host.isNullOrBlank() && host !in recentBlockedHosts) {
+                if (recentBlockedHosts.size >= 40) recentBlockedHosts.removeAt(recentBlockedHosts.lastIndex)
+                recentBlockedHosts.add(0, host)
+            }
+        }
+    }
+
+    private fun resetPageShieldStats() {
+        blockedCounter.set(0)
+        popupCounter.set(0)
+        blockedCount = 0
+        popupBlockedCount = 0
+        cosmeticHiddenCount = 0
+        recentBlockedHosts.clear()
+    }
+
+    private fun injectShieldsCosmetics(wv: WebView, url: String) {
+        if (signInSite != null) return
+        if (!isShieldsUpForSite(url) || !shieldsCosmeticFilter) {
+            wv.evaluateJavascript(BraveShieldsJs.REMOVE_COSMETIC_JS, null)
+            return
+        }
+        val css = adBlocker.cosmeticCssFor(url, aggressive = shieldsAggressive)
+        val script = BraveShieldsJs.buildInjectScript(
+            css = css,
+            aggressive = shieldsAggressive,
+            blockPopups = shieldsBlockPopups,
+        )
+        wv.evaluateJavascript(script) { raw ->
+            val hidden = raw?.trim()?.toIntOrNull()
+            if (hidden != null && hidden > cosmeticHiddenCount) {
+                cosmeticHiddenCount = hidden
+            }
+        }
+    }
+
     private fun displayUrl(url: String): String = currentHost(url).ifBlank { url }
     private fun isHttps(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
 
     private fun navigateTo(rawInput: String) {
-        val target = MediaCandidateEngine.resolveBrowserInput(rawInput)
+        val resolved = MediaCandidateEngine.resolveBrowserInput(rawInput)
+        val target = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(resolved) else resolved
         bannerNotice = null
         pageUrl = target
+        syncShieldsVolatiles(target)
         addressText = displayUrl(target)
         webView?.loadUrl(target)
     }
@@ -574,20 +665,13 @@ class BrowserActivity : ComponentActivity() {
                             IconButton(onClick = { showQuickSites = true }) {
                                 Icon(Icons.Rounded.Apps, "Sites")
                             }
-                            // Ad-block Shield button with live blocked count
+                            // Klipzu Shields button (Brave-style live counter & per-site panel)
+                            val shieldsUp = isShieldsUpForSite()
+                            val totalShielded = blockedCount + cosmeticHiddenCount
                             Surface(
                                 shape = CircleShape,
-                                color = if (adBlockingEnabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.clip(CircleShape).clickable {
-                                    val next = !adBlockingEnabled
-                                    adBlockingEnabled = next
-                                    lifecycleScope.launch { appSettings.update { it.copy(browserAdBlock = next) } }
-                                    Toast.makeText(
-                                        this@BrowserActivity,
-                                        if (next) "Ad blocking enabled" else "Ad blocking paused",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
+                                color = if (shieldsUp) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.clip(CircleShape).clickable { showShieldsSheet = true },
                             ) {
                                 Row(
                                     Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -596,14 +680,14 @@ class BrowserActivity : ComponentActivity() {
                                 ) {
                                     Icon(
                                         Icons.Rounded.Shield,
-                                        contentDescription = "Toggle ad blocking",
+                                        contentDescription = "Klipzu Shields",
                                         modifier = Modifier.size(16.dp),
-                                        tint = if (adBlockingEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (shieldsUp) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
-                                        if (adBlockingEnabled) (if (blockedCount > 0) "$blockedCount" else "ON") else "OFF",
+                                        if (shieldsUp) (if (totalShielded > 0) "$totalShielded" else "ON") else "OFF",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (adBlockingEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (shieldsUp) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -613,6 +697,16 @@ class BrowserActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+        }
+
+        // Brave-Style Klipzu Shields Sheet (per-site UP/DOWN, Standard vs Aggressive, live stats)
+        if (showShieldsSheet && signInSite == null) {
+            ModalBottomSheet(
+                onDismissRequest = { showShieldsSheet = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                ShieldsSheet()
             }
         }
 
@@ -1171,12 +1265,218 @@ class BrowserActivity : ComponentActivity() {
         rankedCandidates.addAll(fresh)
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
+    @androidx.compose.runtime.Composable
+    private fun ShieldsSheet() {
+        val site = currentSiteDomain()
+        val siteUp = isShieldsUpForSite()
+        val adsBlocked = (blockedCount - popupBlockedCount).coerceAtLeast(0)
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 580.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Space.screen, vertical = Space.s),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            // Header: Site + Master Shields UP/DOWN toggle (Brave style)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (siteUp) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = if (siteUp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (siteUp) "Shields are UP" else "Shields are DOWN",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        site,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Switch(
+                    checked = siteUp,
+                    onCheckedChange = { wantUp ->
+                        if (wantUp) {
+                            adBlockingEnabled = true
+                            shieldsAllowlist = shieldsAllowlist - site
+                        } else {
+                            shieldsAllowlist = shieldsAllowlist + site
+                        }
+                        syncShieldsVolatiles()
+                        val updatedAllow = shieldsAllowlist
+                        val updatedGlobal = adBlockingEnabled
+                        lifecycleScope.launch {
+                            appSettings.update {
+                                it.copy(browserAdBlock = updatedGlobal, browserShieldsAllowlist = updatedAllow)
+                            }
+                        }
+                        webView?.let { wv ->
+                            if (!wantUp) wv.evaluateJavascript(BraveShieldsJs.REMOVE_COSMETIC_JS, null)
+                            wv.reload()
+                        }
+                    },
+                )
+            }
+
+            // Live 3-column blocked breakdown card
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                ShieldStatTile(Modifier.weight(1f), "$adsBlocked", "Ads & trackers")
+                ShieldStatTile(Modifier.weight(1f), "$popupBlockedCount", "Popups")
+                ShieldStatTile(Modifier.weight(1f), "$cosmeticHiddenCount", "Hidden")
+            }
+
+            // Blocking level: Standard vs Aggressive
+            if (siteUp) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Trackers & ads blocking", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        FilterChip(
+                            selected = !shieldsAggressive,
+                            onClick = {
+                                if (shieldsAggressive) {
+                                    shieldsAggressive = false
+                                    syncShieldsVolatiles()
+                                    lifecycleScope.launch { appSettings.update { it.copy(browserShieldsAggressive = false) } }
+                                    webView?.reload()
+                                }
+                            },
+                            label = { Text("Standard") },
+                        )
+                        FilterChip(
+                            selected = shieldsAggressive,
+                            onClick = {
+                                if (!shieldsAggressive) {
+                                    shieldsAggressive = true
+                                    syncShieldsVolatiles()
+                                    lifecycleScope.launch { appSettings.update { it.copy(browserShieldsAggressive = true) } }
+                                    webView?.reload()
+                                }
+                            },
+                            label = { Text("Aggressive (Brave)") },
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Quick feature switches
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Block popups & redirects", style = MaterialTheme.typography.titleSmall)
+                        Text("Stops popunders and clickjacking ad tabs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = shieldsBlockPopups,
+                        onCheckedChange = { v ->
+                            shieldsBlockPopups = v
+                            syncShieldsVolatiles()
+                            lifecycleScope.launch { appSettings.update { it.copy(browserBlockPopups = v) } }
+                            webView?.reload()
+                        },
+                    )
+                }
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Hide ad boxes & banners", style = MaterialTheme.typography.titleSmall)
+                        Text("Cosmetic CSS + live overlay cleanup", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = shieldsCosmeticFilter,
+                        onCheckedChange = { v ->
+                            shieldsCosmeticFilter = v
+                            syncShieldsVolatiles()
+                            lifecycleScope.launch { appSettings.update { it.copy(browserCosmeticFilter = v) } }
+                            webView?.let { wv -> injectShieldsCosmetics(wv, pageUrl) }
+                        },
+                    )
+                }
+
+                if (recentBlockedHosts.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        "Blocked on this page (${recentBlockedHosts.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        recentBlockedHosts.take(14).forEach { host ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    host,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                "Klipzu Shields v${adBlocker.rulesVersion} · ${adBlocker.networkRuleCount} network + ${adBlocker.cosmeticRuleCount} cosmetic rules",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(Space.m))
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun ShieldStatTile(modifier: Modifier, value: String, label: String) {
+        Surface(
+            modifier = modifier,
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(
+                Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildWebView(ctx: Context): WebView = WebView(ctx).apply {
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(true)
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -1201,23 +1501,110 @@ class BrowserActivity : ComponentActivity() {
                 loadProgress = newProgress
                 pageLoading = newProgress < 100
             }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                val targetUrl = view?.hitTestResult?.extra?.takeIf { it.startsWith("http", ignoreCase = true) }
+                // Script-triggered popunders (!isUserGesture) are ALWAYS blocked when Shields popups are on
+                if (!isUserGesture && shieldsUpVolatile && shieldsBlockPopupsVolatile) {
+                    recordBlockedDecision(
+                        AdBlockEngine.Decision(
+                            blocked = true,
+                            reason = "script_popup",
+                            matchedRule = "window.open",
+                            category = AdBlockEngine.BlockCategory.POPUP_OR_REDIRECT,
+                            host = targetUrl?.let { runCatching { URI(it).host }.getOrNull() } ?: "popup",
+                        )
+                    )
+                    return false
+                }
+                val decision = adBlocker.evaluatePopup(
+                    targetUrl = targetUrl,
+                    currentPageUrl = currentPageUrlVolatile,
+                    enabled = shieldsUpVolatile,
+                    blockPopups = shieldsBlockPopupsVolatile,
+                )
+                if (decision.blocked) {
+                    recordBlockedDecision(decision)
+                    return false
+                }
+                // Legitimate user-tapped target="_blank" link -> load smoothly in the same WebView
+                if (targetUrl != null && view != null) {
+                    val cleaned = if (shieldsUpVolatile && shieldsStripTrackersVolatile) AdBlockEngine.stripTrackingParams(targetUrl) else targetUrl
+                    view.loadUrl(cleaned)
+                }
+                return false
+            }
         }
 
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val scheme = request?.url?.scheme?.lowercase() ?: return true
-                return scheme != "http" && scheme != "https"
+                val rawUrl = request?.url?.toString() ?: return true
+                val scheme = request.url?.scheme?.lowercase() ?: return true
+                if (scheme != "http" && scheme != "https") {
+                    // Block intent://, market://, and external ad-app hijack redirects
+                    if (shieldsUpVolatile && shieldsBlockPopupsVolatile) {
+                        recordBlockedDecision(
+                            AdBlockEngine.Decision(
+                                blocked = true,
+                                reason = "scheme_redirect",
+                                matchedRule = "$scheme://",
+                                category = AdBlockEngine.BlockCategory.POPUP_OR_REDIRECT,
+                                host = "$scheme-redirect",
+                            )
+                        )
+                    }
+                    return true
+                }
+
+                // Block cross-site popunder / malvertising / ad-network redirect hijacks
+                val navDecision = adBlocker.evaluateNavigation(
+                    targetUrl = rawUrl,
+                    currentPageUrl = currentPageUrlVolatile,
+                    enabled = shieldsUpVolatile,
+                    blockPopups = shieldsBlockPopupsVolatile,
+                )
+                if (navDecision.blocked) {
+                    recordBlockedDecision(navDecision)
+                    runOnUiThread {
+                        bannerNotice = "Shields blocked a redirect to ${navDecision.host ?: "an ad site"}."
+                    }
+                    return true
+                }
+
+                // Strip cross-site tracking query parameters (fbclid, gclid, utm_*) on main-frame navigation
+                if (request.isForMainFrame && shieldsUpVolatile && shieldsStripTrackersVolatile) {
+                    val cleaned = AdBlockEngine.stripTrackingParams(rawUrl)
+                    if (cleaned != rawUrl && view != null) {
+                        view.loadUrl(cleaned)
+                        return true
+                    }
+                }
+                return false
             }
 
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val uri = request?.url ?: return null
                 val url = uri.toString()
                 val isMain = request.isForMainFrame
+                val curPage = currentPageUrlVolatile
 
-                if (adBlockingEnabled && adBlocker.shouldBlock(url, pageUrl, isMainFrame = isMain, enabled = true)) {
-                    val count = blockedCounter.incrementAndGet()
-                    runOnUiThread { blockedCount = count }
-                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                if (shieldsUpVolatile) {
+                    val decision = adBlocker.evaluate(
+                        url = url,
+                        pageUrl = curPage,
+                        isMainFrame = isMain,
+                        enabled = true,
+                        aggressive = shieldsAggressiveVolatile,
+                    )
+                    if (decision.blocked) {
+                        recordBlockedDecision(decision)
+                        return BraveShieldsJs.emptyResponseFor(url, adBlocker)
+                    }
                 }
 
                 if (signInSite == null && !isMain && url.startsWith("http")) {
@@ -1229,7 +1616,7 @@ class BrowserActivity : ComponentActivity() {
                     }
                     val accepted = candidateEngine.observe(
                         url = url,
-                        pageUrl = pageUrl,
+                        pageUrl = curPage,
                         source = MediaCandidateEngine.Source.NETWORK_REQUEST,
                         mimeType = mimeHint,
                         titleHint = pageTitle,
@@ -1249,6 +1636,7 @@ class BrowserActivity : ComponentActivity() {
                 val nextPath = runCatching { URI(nextUrl).path }.getOrNull()
                 val navigatedAway = prevHost != nextHost || prevPath != nextPath
                 pageUrl = nextUrl
+                syncShieldsVolatiles(nextUrl)
                 if (!addressFocused) addressText = displayUrl(nextUrl)
                 if (navigatedAway) {
                     canonicalPageUrl = null
@@ -1256,18 +1644,23 @@ class BrowserActivity : ComponentActivity() {
                     pageDurationSec = null
                     domHasVideo = false
                     bannerNotice = null
+                    resetPageShieldStats()
                     candidateEngine.onNavigate(nextUrl, clearPrevious = true)
                     rankedCandidates.clear()
                 }
                 pageLoading = true
                 canGoBack = view?.canGoBack() == true
                 canGoForward = view?.canGoForward() == true
+                if (signInSite == null && view != null) {
+                    injectShieldsCosmetics(view, nextUrl)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val settledUrl = url?.takeIf { it.startsWith("http") }
                 if (settledUrl != null) {
                     pageUrl = settledUrl
+                    syncShieldsVolatiles(settledUrl)
                     if (!addressFocused) addressText = displayUrl(settledUrl)
                     if (settledUrl !in visited) visited += settledUrl
                 }
@@ -1275,7 +1668,10 @@ class BrowserActivity : ComponentActivity() {
                 canGoBack = view?.canGoBack() == true
                 canGoForward = view?.canGoForward() == true
                 if (signInSite != null) return
-                view?.let { probeDom(it) }
+                view?.let { wv ->
+                    injectShieldsCosmetics(wv, pageUrl)
+                    probeDom(wv)
+                }
             }
         }
         loadUrl(pageUrl)

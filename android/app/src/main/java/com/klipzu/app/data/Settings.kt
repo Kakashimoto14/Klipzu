@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -78,8 +79,13 @@ data class AppSettings(
     // Player
     val resumePlayback: Boolean = true,
     val playbackSpeed: Float = 1f,
-    // Browser & Ad blocking
+    // Browser & Ad blocking (Klipzu Shields)
     val browserAdBlock: Boolean = true,
+    val browserShieldsAggressive: Boolean = true,
+    val browserBlockPopups: Boolean = true,
+    val browserCosmeticFilter: Boolean = true,
+    val browserStripTrackers: Boolean = true,
+    val browserShieldsAllowlist: Set<String> = emptySet(),
     val lastClipboardLink: String = "",
 )
 
@@ -124,6 +130,11 @@ class Settings(private val context: Context) {
         val resume = booleanPreferencesKey("resume_playback")
         val speed = floatPreferencesKey("playback_speed")
         val browserAdBlock = booleanPreferencesKey("browser_ad_block")
+        val browserShieldsAggressive = booleanPreferencesKey("browser_shields_aggressive")
+        val browserBlockPopups = booleanPreferencesKey("browser_block_popups")
+        val browserCosmeticFilter = booleanPreferencesKey("browser_cosmetic_filter")
+        val browserStripTrackers = booleanPreferencesKey("browser_strip_trackers")
+        val browserShieldsAllowlist = stringSetPreferencesKey("browser_shields_allowlist")
         val lastClip = stringPreferencesKey("last_clipboard_link")
     }
 
@@ -173,6 +184,11 @@ class Settings(private val context: Context) {
         resumePlayback = this[K.resume] ?: true,
         playbackSpeed = this[K.speed] ?: 1f,
         browserAdBlock = this[K.browserAdBlock] ?: true,
+        browserShieldsAggressive = this[K.browserShieldsAggressive] ?: true,
+        browserBlockPopups = this[K.browserBlockPopups] ?: true,
+        browserCosmeticFilter = this[K.browserCosmeticFilter] ?: true,
+        browserStripTrackers = this[K.browserStripTrackers] ?: true,
+        browserShieldsAllowlist = this[K.browserShieldsAllowlist] ?: emptySet(),
         lastClipboardLink = this[K.lastClip] ?: "",
     )
 
@@ -221,6 +237,11 @@ class Settings(private val context: Context) {
             p[K.resume] = s.resumePlayback
             p[K.speed] = s.playbackSpeed
             p[K.browserAdBlock] = s.browserAdBlock
+            p[K.browserShieldsAggressive] = s.browserShieldsAggressive
+            p[K.browserBlockPopups] = s.browserBlockPopups
+            p[K.browserCosmeticFilter] = s.browserCosmeticFilter
+            p[K.browserStripTrackers] = s.browserStripTrackers
+            p[K.browserShieldsAllowlist] = s.browserShieldsAllowlist
             p[K.lastClip] = s.lastClipboardLink
         }
     }

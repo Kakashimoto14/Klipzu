@@ -133,4 +133,64 @@ class BrowserAdBlockAndCandidateTest {
         assertTrue(search.startsWith("https://www.google.com/search?q="))
         assertTrue(search.contains("boxing"))
     }
+
+    @Test
+    fun braveShieldsBlocksPopupsRedirectsAggressiveSubdomainsAndGeneratesSiteCosmetics() {
+        val blocker = bundledEngine()
+        assertTrue("Expected v2+ Shields rules", blocker.rulesVersion >= 2)
+        assertTrue("Expected rich network ruleset", blocker.networkRuleCount >= 250)
+        assertTrue("Expected cosmetic ruleset", blocker.cosmeticRuleCount >= 50)
+
+        val streamPage = "https://watch-free-clips.example/video/42"
+
+        // Aggressive mode blocks unlisted ad/popunder/telemetry subdomains on third-party hosts
+        assertTrue(blocker.shouldBlock("https://ads.unlisted-network.xyz/loader.js", streamPage, aggressive = true))
+        assertTrue(blocker.shouldBlock("https://popunder.shady-cdn.top/p.js", streamPage, aggressive = true))
+        assertTrue(blocker.shouldBlock("https://telemetry.watch-free-clips.example/ping", streamPage, aggressive = true))
+        assertTrue(blocker.shouldBlock("https://pl234.effectivegatecpm.com/invoke.js", streamPage, aggressive = true))
+
+        // Never heuristically blocks real .mp4 / .m3u8 media streams on unlisted non-ad hosts
+        assertFalse(blocker.shouldBlock("https://media-node-4.watch-free-clips.example/ads/clip_720p.mp4", streamPage, aggressive = true))
+        assertFalse(blocker.shouldBlock("https://edge01.independent-video-cdn.org/hls/master.m3u8", streamPage, aggressive = true))
+
+        // Popup & redirect hijack blocking protects streaming sites while preserving same-site & OAuth
+        assertTrue(blocker.evaluateNavigation("https://www.popads.net/click?id=9", streamPage).blocked)
+        assertTrue(blocker.evaluateNavigation("https://effectivegatecpm.com/lander/1", streamPage).blocked)
+        assertTrue(blocker.evaluateNavigation("https://shady-offer.xyz/afu.php?zone=1", streamPage).blocked)
+        assertFalse(blocker.evaluateNavigation("https://watch-free-clips.example/video/43", streamPage).blocked)
+        assertFalse(blocker.evaluateNavigation("https://accounts.google.com/o/oauth2/auth", streamPage).blocked)
+
+        assertTrue(blocker.evaluatePopup("about:blank", streamPage).blocked)
+        assertTrue(blocker.evaluatePopup("https://random-gambling-popup.xyz/promo", streamPage).blocked)
+        assertFalse(blocker.evaluatePopup("https://accounts.google.com/signin", streamPage).blocked)
+
+        // VAST video pre-roll detection
+        assertTrue(blocker.isVastXmlRequest("https://pubads.g.doubleclick.net/gampad/ads?iu=/123/vast"))
+        assertFalse(blocker.isVastXmlRequest("https://cdn.example.com/script.js"))
+
+        // Cosmetic CSS: includes global + site-specific YouTube rules without leaking to unrelated sites
+        val ytCss = blocker.cosmeticCssFor("https://m.youtube.com/watch?v=abc", aggressive = true)
+        assertTrue(ytCss.contains("ins.adsbygoogle"))
+        assertTrue(ytCss.contains("ytm-promoted-sparkles-web-renderer"))
+        assertTrue(ytCss.contains("ad-slot-renderer"))
+
+        val genericCss = blocker.cosmeticCssFor("https://example.org/article", aggressive = true)
+        assertTrue(genericCss.contains("ins.adsbygoogle"))
+        assertFalse(genericCss.contains("ytm-promoted-sparkles-web-renderer"))
+
+        // Cosmetic exception (#@#) works cleanly
+        val custom = AdBlockEngine.parse("##.banner-ad\nsafe.example#@#.banner-ad\n")
+        assertTrue(custom.cosmeticCssFor("https://other.example/", aggressive = false).contains(".banner-ad"))
+        assertFalse(custom.cosmeticCssFor("https://safe.example/", aggressive = false).contains(".banner-ad"))
+
+        // Brave-style tracking parameter stripping keeps video IDs intact
+        val stripped = AdBlockEngine.stripTrackingParams(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_source=share&fbclid=IwAR123&t=42"
+        )
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42", stripped)
+        assertEquals(
+            "https://www.facebook.com/reel/1130066219853409/",
+            AdBlockEngine.stripTrackingParams("https://www.facebook.com/reel/1130066219853409/?fbclid=XYZ&utm_medium=social"),
+        )
+    }
 }
