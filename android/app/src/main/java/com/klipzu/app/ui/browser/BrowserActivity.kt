@@ -118,6 +118,7 @@ class BrowserActivity : ComponentActivity() {
     private var autoJob: Job? = null
     private var done = false
     private var proxied = false
+    private var adBlockingEnabled by mutableStateOf(true)
     /** Set in sign-in mode: the site (like "bilibili.com") whose cookies "Done" keeps. */
     private var signInSite: String? = null
     private val visited = mutableListOf<String>()
