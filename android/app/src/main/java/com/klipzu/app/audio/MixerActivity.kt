@@ -129,15 +129,9 @@ private fun MixerScreen(onBack: () -> Unit) {
     val selected = state.selected
     fun set(change: (MixerParams) -> MixerParams) = MixerStore.setParams(change(p))
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(bottom = Space.xxl)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
-            Text(stringResource(R.string.mix_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            Switch(
-                checked = p.enabled, onCheckedChange = MixerStore::setEnabled,
-                modifier = Modifier.padding(end = Space.l).semantics { contentDescription = context.getString(R.string.mix_on) },
-            )
-        }
+    val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+    val overviewAndTone: @Composable () -> Unit = {
         Text(
             stringResource(if (!p.enabled) R.string.mix_turn_on else if (now.hasMedia) R.string.mix_only_klipzu else R.string.mix_play_something),
             Modifier.padding(horizontal = Space.screen),
@@ -179,7 +173,9 @@ private fun MixerScreen(onBack: () -> Unit) {
             Modifier.padding(horizontal = Space.screen, vertical = Space.s),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
 
+    val eqBands: @Composable () -> Unit = {
         SectionHeader(stringResource(R.string.mix_eq))
         MixerDsp.BANDS_HZ.forEachIndexed { i, f ->
             LabeledSlider(
@@ -187,7 +183,9 @@ private fun MixerScreen(onBack: () -> Unit) {
                 enabled = p.enabled,
             ) { v -> set { it.copy(bands = it.bands.toMutableList().also { b -> b[i] = v }) } }
         }
+    }
 
+    val toneAndOutput: @Composable () -> Unit = {
         SectionHeader(stringResource(R.string.mix_tone))
         LabeledSlider(stringResource(R.string.mix_bass), db(p.bassDb), p.bassDb, 0f..MixerDsp.MAX_TONE_DB, 0.5f, p.enabled) { v -> set { it.copy(bassDb = v) } }
         LabeledSlider(stringResource(R.string.mix_treble), db(p.trebleDb), p.trebleDb, 0f..MixerDsp.MAX_TONE_DB, 0.5f, p.enabled) { v -> set { it.copy(trebleDb = v) } }
@@ -224,6 +222,34 @@ private fun MixerScreen(onBack: () -> Unit) {
                 Modifier.padding(horizontal = Space.screen, vertical = Space.s),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
+            Text(stringResource(R.string.mix_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Switch(
+                checked = p.enabled, onCheckedChange = MixerStore::setEnabled,
+                modifier = Modifier.padding(end = Space.l).semantics { contentDescription = context.getString(R.string.mix_on) },
+            )
+        }
+        if (isLandscape) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = Space.xxl)) {
+                    overviewAndTone()
+                    toneAndOutput()
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = Space.xxl)) {
+                    eqBands()
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = Space.xxl)) {
+                overviewAndTone()
+                eqBands()
+                toneAndOutput()
+            }
         }
     }
 

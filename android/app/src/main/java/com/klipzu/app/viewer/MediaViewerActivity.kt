@@ -721,11 +721,25 @@ class MediaViewerActivity : ComponentActivity() {
      */
     private fun extractEmbeddedMotionMp4(uri: Uri): File? {
         return runCatching {
+            val maxRead = 25 * 1024 * 1024 // guard against huge non-motion files
+            val declaredSize = contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+            }
+            if (declaredSize != null && (declaredSize > maxRead || declaredSize < 4096L)) return null
+
             val bytes = contentResolver.openInputStream(uri)?.use { stream ->
-                val maxRead = 25 * 1024 * 1024 // guard against huge non-motion files
-                val buf = stream.readBytes()
-                if (buf.size > maxRead || buf.size < 4096) return null
-                buf
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val r = stream.read(buf)
+                    if (r <= 0) break
+                    total += r
+                    if (total > maxRead) return null
+                    out.write(buf, 0, r)
+                }
+                if (total < 4096) return null
+                out.toByteArray()
             } ?: return null
 
             // Locate MP4 box signature `ftyp` occurring after byte 1024 (past JPEG header)

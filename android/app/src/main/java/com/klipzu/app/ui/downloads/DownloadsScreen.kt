@@ -103,8 +103,9 @@ import kotlinx.coroutines.withContext
 fun DownloadsScreen() {
     val all by History.items.collectAsState()
     val context = LocalContext.current
-    var filter by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
+    val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirmDelete by remember { mutableStateOf<Set<String>?>(null) }
     var details by remember { mutableStateOf<DownloadItem?>(null) }
@@ -202,11 +203,28 @@ fun DownloadsScreen() {
                 if (pending.isNotEmpty() || shownFailed.isNotEmpty()) {
                     item("doneh") { SectionHeader("${stringResource(R.string.finished)} (${shownCompleted.size})", Modifier.padding(start = 0.dp)) }
                 }
-                items(shownCompleted, key = { it.id }) { item ->
-                    DownloadRow(item, context, item.id in selected, selecting,
-                        onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
-                        onDetails = { details = item },
-                        onDelete = { confirmDelete = setOf(item.id) })
+                if (isLandscape) {
+                    val pairs = shownCompleted.chunked(2)
+                    items(pairs, key = { pair -> "dlrow_${pair.first().id}" }) { rowItems ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                            rowItems.forEach { item ->
+                                Box(Modifier.weight(1f)) {
+                                    DownloadRow(item, context, item.id in selected, selecting,
+                                        onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
+                                        onDetails = { details = item },
+                                        onDelete = { confirmDelete = setOf(item.id) })
+                                }
+                            }
+                            if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    items(shownCompleted, key = { it.id }) { item ->
+                        DownloadRow(item, context, item.id in selected, selecting,
+                            onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
+                            onDetails = { details = item },
+                            onDelete = { confirmDelete = setOf(item.id) })
+                    }
                 }
             }
         }

@@ -655,7 +655,7 @@ object Engine {
             ready()
             val cleaned = query.trim()
             if (cleaned.isEmpty()) return@withContext emptyList()
-            val target = "ytsearch${limit.coerceIn(5, 25)}:$cleaned"
+            val target = "ytsearch${limit.coerceIn(5, 40)}:$cleaned"
             val mode = dnsFor("https://www.youtube.com/", secureDns)
             val req = YoutubeDLRequest(target).apply {
                 addOption("--dump-single-json")
@@ -701,6 +701,33 @@ object Engine {
                 )
             }
         }
+
+    /**
+     * Resolves complete ad-free playback streams (1080p/720p/480p/360p/Audio-only progressive + adaptive pairs),
+     * chapters, description, and download Media object so [com.klipzu.app.watch.WatchActivity] plays directly
+     * inside Klipzu without EVER opening a browser!
+     */
+    suspend fun resolveWatchStreams(
+        videoUrl: String,
+        allowHdr: Boolean = false,
+        preferH264: Boolean = true,
+        secureDns: Boolean = true,
+    ): WatchStreamData = withContext(Dispatchers.IO) {
+        ready()
+        val mode = dnsFor(videoUrl, secureDns)
+        val req = baseRequest(videoUrl, mode).apply {
+            addOption("--dump-single-json")
+            addOption("--no-warnings")
+            addOption("--skip-download")
+        }
+        val out = exec(req).out.trim()
+        val line = out.lineSequence().lastOrNull { it.trimStart().startsWith("{") }
+            ?: throw EngineException("Couldn't load video stream.")
+        val root = json.parseToJsonElement(line).jsonObject
+        val parsed = SearchSuggest.parseWatchStreams(videoUrl, root, allowHdr, preferH264)
+        if (parsed.streams.isEmpty()) throw EngineException("No playable stream found for this video.")
+        parsed
+    }
 
     /** Resolves a direct ad-free playable stream URL for instant playback in Klipzu's cinema PlayerActivity. */
     suspend fun resolveDirectPlayUrl(videoUrl: String, secureDns: Boolean = true): String? =
