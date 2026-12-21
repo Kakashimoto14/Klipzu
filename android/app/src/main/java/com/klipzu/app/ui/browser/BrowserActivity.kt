@@ -62,6 +62,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.res.Configuration
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -125,6 +126,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
@@ -135,6 +137,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import coil3.compose.AsyncImage
@@ -456,6 +459,7 @@ class BrowserActivity : ComponentActivity() {
 
     private val extractLock = Mutex()
     private var mobileUserAgent: String? = null
+    private var mobileUserAgentMetadata: UserAgentMetadata? = null
     private var userAgent: String? = null
     private var proxied = false
     private var signInSite: String? = null
@@ -561,6 +565,7 @@ class BrowserActivity : ComponentActivity() {
 
     private fun injectShieldsCosmetics(wv: WebView, url: String) {
         if (forceDarkWeb) applyDarkWeb(wv)
+        if (desktopMode) applyDesktopViewport(wv)
         if (signInSite != null) return
         if (!isShieldsUpForSite(url) || !shieldsCosmeticFilter) {
             wv.evaluateJavascript(BraveShieldsJs.REMOVE_COSMETIC_JS, null)
@@ -580,13 +585,31 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
+    private fun applyDesktopViewport(wv: WebView) {
+        val js = """
+            (function(){
+              try {
+                var m = document.querySelector('meta[name="viewport"]');
+                if (!m) {
+                  m = document.createElement('meta');
+                  m.name = 'viewport';
+                  (document.head || document.documentElement).appendChild(m);
+                }
+                m.setAttribute('content', 'width=1280, initial-scale=0.35, minimum-scale=0.1, maximum-scale=5.0, user-scalable=yes');
+              } catch (_) {}
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+
     private fun displayUrl(url: String): String = currentHost(url).ifBlank { url }
     private fun isHttps(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
 
     private fun navigateTo(rawInput: String) {
         val resolved = MediaCandidateEngine.resolveBrowserInput(rawInput)
         val upgraded = if (adBlockingEnabled) AdBlockEngine.upgradeToHttps(resolved) else resolved
-        val target = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
+        val stripped = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
+        val target = if (desktopMode) BrowserMediaHelper.rewriteUrlForDesktopMode(stripped, desktop = true) else stripped
         bannerNotice = null
         pageUrl = target
         syncShieldsVolatiles(target)
@@ -594,16 +617,47 @@ class BrowserActivity : ComponentActivity() {
         webView?.loadUrl(target, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
+    private fun applyDesktopUserAgent(wv: WebView, enabled: Boolean) {
+        val desktopUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        wv.settings.userAgentString = if (enabled) desktopUa else (mobileUserAgent ?: wv.settings.userAgentString)
+        userAgent = wv.settings.userAgentString
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            runCatching {
+                val meta = if (enabled) {
+                    UserAgentMetadata.Builder()
+                        .setMobile(false)
+                        .setPlatform("Windows")
+                        .setPlatformVersion("15.0.0")
+                        .setArchitecture("x86")
+                        .setBitness(64)
+                        .setModel("")
+                        .build()
+                } else {
+                    mobileUserAgentMetadata ?: UserAgentMetadata.Builder().setMobile(true).setPlatform("Android").build()
+                }
+                WebSettingsCompat.setUserAgentMetadata(wv.settings, meta)
+            }
+        }
+        wv.settings.useWideViewPort = true
+        wv.settings.loadWithOverviewMode = true
+        wv.settings.setSupportZoom(true)
+        wv.settings.builtInZoomControls = true
+        wv.settings.displayZoomControls = false
+    }
+
     private fun toggleDesktopMode() {
         val next = !desktopMode
         desktopMode = next
         webView?.let { wv ->
-            val desktopUa = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            wv.settings.userAgentString = if (next) desktopUa else (mobileUserAgent ?: wv.settings.userAgentString)
-            userAgent = wv.settings.userAgentString
-            wv.settings.useWideViewPort = true
-            wv.settings.loadWithOverviewMode = true
-            wv.reload()
+            applyDesktopUserAgent(wv, next)
+            val current = wv.url?.takeIf { it.startsWith("http", ignoreCase = true) } ?: pageUrl
+            val target = BrowserMediaHelper.rewriteUrlForDesktopMode(current, desktop = next)
+            pageUrl = target
+            syncShieldsVolatiles(target)
+            if (!addressFocused) addressText = displayUrl(target)
+            // Always loadUrl (not reload) so rewritten m.* -> www.* and updated Sec-CH-UA-Mobile headers take effect cleanly!
+            val headers = BraveShieldsJs.PRIVACY_HEADERS + ("Cache-Control" to "no-cache")
+            wv.loadUrl(target, headers)
         }
         Toast.makeText(this, if (next) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
     }
@@ -705,22 +759,31 @@ class BrowserActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun Screen() {
         val focusManager = LocalFocusManager.current
+        val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         BackHandler(enabled = findBarOpen || canGoBack) {
             if (findBarOpen) closeFindBar() else webView?.goBack()
         }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                // 1. Clean single-row Top Search, Shields & Triple-Dot Menu Bar
+                // 1. Clean single-row Top Search, Shields & Triple-Dot Menu Bar (merges nav in landscape!)
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.fillMaxWidth()) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = if (isLandscape) 3.dp else 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             IconButton(onClick = { finish() }, modifier = Modifier.size(36.dp)) {
                                 Icon(Icons.Rounded.Close, "Close browser", Modifier.size(20.dp))
+                            }
+                            if (isLandscape && signInSite == null) {
+                                IconButton(onClick = { webView?.goBack() }, enabled = canGoBack, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { webView?.goForward() }, enabled = canGoForward, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", Modifier.size(18.dp))
+                                }
                             }
 
                             if (signInSite != null) {
@@ -1046,8 +1109,8 @@ class BrowserActivity : ComponentActivity() {
                     }
                 }
 
-                // 3. Minimalist Slim Bottom Navigation Bar
-                if (signInSite == null) {
+                // 3. Minimalist Slim Bottom Navigation Bar (portrait only — landscape folds nav into top bar!)
+                if (signInSite == null && !isLandscape) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Row(
@@ -1972,6 +2035,9 @@ class BrowserActivity : ComponentActivity() {
         settings.setSupportMultipleWindows(true)
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.allowFileAccess = false
         settings.allowContentAccess = false
@@ -1986,6 +2052,10 @@ class BrowserActivity : ComponentActivity() {
         settings.userAgentString = settings.userAgentString.replace("; wv", "").replace(Regex("""Version/\d+\.\d+ """), "")
         mobileUserAgent = settings.userAgentString
         userAgent = settings.userAgentString
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            mobileUserAgentMetadata = runCatching { WebSettingsCompat.getUserAgentMetadata(settings) }.getOrNull()
+        }
+        if (desktopMode) applyDesktopUserAgent(this, true)
         setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
             findMatchIndex = activeMatchOrdinal
             findMatchCount = numberOfMatches

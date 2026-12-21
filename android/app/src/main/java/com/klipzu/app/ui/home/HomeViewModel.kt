@@ -69,12 +69,16 @@ data class HomeState(
     val pick: CollectionPick? = null,
     /** Links you went through to get here (a channel, then its Videos tab), for Back. */
     val trail: List<String> = emptyList(),
-    /** Built-in Ad-Free Home Video Search state (browse videos like YouTube with zero ads). */
+    /** Built-in Ad-Free Home Video Search state (YouTube-like live autocomplete + in-app WatchActivity). */
     val searchQuery: String = "",
     val searchLoading: Boolean = false,
+    val searchLoadingMore: Boolean = false,
+    val searchLimit: Int = 15,
     val searchResults: List<SearchVideo> = emptyList(),
     val searchError: String? = null,
     val recentSearches: List<String> = emptyList(),
+    val searchSuggestions: List<String> = emptyList(),
+    val searchBarExpanded: Boolean = false,
     val watchingVideoId: String? = null,
 )
 
@@ -87,6 +91,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val events: SharedFlow<Event> = _events
     private var job: Job? = null
     private var searchJob: Job? = null
+    private var suggestJob: Job? = null
 
     /** A snackbar message; [toDownloads] adds a "View" button. */
     data class Event(val message: String, val toDownloads: Boolean = false)
@@ -133,9 +138,37 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var dismissedClip: String? = null
     private var lastSucceededClip: String? = null
 
-    fun setInput(text: String) = _state.update {
+    fun setInput(text: String) {
         val links = Format.findLinks(text)
-        it.copy(input = text, error = null, errorKind = null, batch = if (links.size > 1) links else emptyList())
+        val trimmed = text.trim()
+        val isQuery = trimmed.isNotEmpty() && Format.findLink(trimmed) == null
+        _state.update {
+            it.copy(
+                input = text,
+                error = null,
+                errorKind = null,
+                batch = if (links.size > 1) links else emptyList(),
+                searchSuggestions = if (isQuery) it.searchSuggestions else emptyList(),
+            )
+        }
+        suggestJob?.cancel()
+        if (isQuery) {
+            suggestJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(160)
+                val suggestions = com.klipzu.app.engine.SearchSuggest.fetchSuggestions(trimmed, limit = 8)
+                _state.update { cur ->
+                    if (cur.input.trim() == trimmed) cur.copy(searchSuggestions = suggestions) else cur
+                }
+            }
+        }
+    }
+
+    fun setSearchBarExpanded(expanded: Boolean) = _state.update {
+        it.copy(searchBarExpanded = expanded)
+    }
+
+    fun removeRecentSearch(query: String) = _state.update {
+        it.copy(recentSearches = it.recentSearches.filterNot { r -> r.equals(query, ignoreCase = true) })
     }
 
     fun setSaveAs(v: String) = _state.update { it.copy(saveAs = v) }
@@ -442,22 +475,27 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (added == 0) say(R.string.already_in_queue, toDownloads = true) else say(R.string.collection_queued, added, toDownloads = true)
     }
 
-    // --- Ad-Free Home Video Search & Watch ---
+    // --- Ad-Free Home Video Search & Native In-App Watch ---
 
     fun searchVideos(rawQuery: String) {
         val q = rawQuery.trim()
         if (q.isEmpty()) return
         searchJob?.cancel()
+        suggestJob?.cancel()
         _state.update { st ->
-            val updatedRecent = (listOf(q) + st.recentSearches.filterNot { it.equals(q, true) }).take(6)
+            val updatedRecent = (listOf(q) + st.recentSearches.filterNot { it.equals(q, true) }).take(8)
             st.copy(
                 input = q,
                 media = null,
                 pick = null,
                 error = null,
                 searchQuery = q,
+                searchLimit = 15,
                 searchLoading = true,
+                searchLoadingMore = false,
                 searchError = null,
+                searchBarExpanded = false,
+                searchSuggestions = emptyList(),
                 recentSearches = updatedRecent,
             )
         }
@@ -477,43 +515,46 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         searchLoading = false,
-                        searchError = t.message ?: "Search couldn't complete. Try again or use Browse.",
+                        searchError = t.message ?: "Search couldn't complete. Try again.",
                     )
                 }
             }
         }
     }
 
+    fun loadMoreSearch() {
+        val cur = _state.value
+        val q = cur.searchQuery.trim()
+        if (q.isEmpty() || cur.searchLoading || cur.searchLoadingMore || cur.searchLimit >= 35) return
+        val nextLimit = (cur.searchLimit + 15).coerceAtMost(35)
+        _state.update { it.copy(searchLoadingMore = true, searchLimit = nextLimit) }
+        searchJob = viewModelScope.launch {
+            val s = settings.current()
+            runCatching { Engine.searchVideos(q, limit = nextLimit, secureDns = s.secureDns) }
+                .onSuccess { results ->
+                    _state.update { it.copy(searchLoadingMore = false, searchResults = results.ifEmpty { it.searchResults }) }
+                }
+                .onFailure {
+                    _state.update { it.copy(searchLoadingMore = false) }
+                }
+        }
+    }
+
     fun clearSearch() {
         searchJob?.cancel()
+        suggestJob?.cancel()
         _state.update {
             it.copy(
                 searchQuery = "",
                 searchLoading = false,
+                searchLoadingMore = false,
+                searchLimit = 15,
                 searchResults = emptyList(),
                 searchError = null,
+                searchSuggestions = emptyList(),
+                searchBarExpanded = false,
                 watchingVideoId = null,
             )
-        }
-    }
-
-    /** Resolves an ad-free direct stream URL and plays in cinema PlayerActivity (or falls back to Shields Browser). */
-    fun watchAdFree(
-        video: SearchVideo,
-        onPlayDirect: (android.net.Uri, String) -> Unit,
-        onFallbackBrowser: (String) -> Unit,
-    ) {
-        if (_state.value.watchingVideoId != null) return
-        _state.update { it.copy(watchingVideoId = video.id) }
-        viewModelScope.launch {
-            val s = settings.current()
-            val direct = runCatching { Engine.resolveDirectPlayUrl(video.url, s.secureDns) }.getOrNull()
-            _state.update { it.copy(watchingVideoId = null) }
-            if (!direct.isNullOrBlank()) {
-                onPlayDirect(android.net.Uri.parse(direct), video.title)
-            } else {
-                onFallbackBrowser(video.url)
-            }
         }
     }
 }

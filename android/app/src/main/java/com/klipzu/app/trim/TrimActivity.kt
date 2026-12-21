@@ -239,6 +239,7 @@ class TrimActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun Screen(settings: AppSettings) {
+        val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         // Stop the preview at the end of the selection.
         LaunchedEffect(range, durationMs) {
             while (isActive) {
@@ -249,34 +250,71 @@ class TrimActivity : ComponentActivity() {
             }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { if (phase == Phase.WORKING) cancel() else finish() }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back))
                     }
                     Text(stringResource(R.string.trim_title), style = MaterialTheme.typography.titleLarge)
                 }
-                Text(
-                    title.orEmpty(), Modifier.padding(horizontal = Space.screen),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(Space.m))
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                            player = this@TrimActivity.player
-                            setShowNextButton(false); setShowPreviousButton(false)
+                if (isLandscape) {
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = Space.screen, vertical = Space.xs),
+                        horizontalArrangement = Arrangement.spacedBy(Space.l),
+                    ) {
+                        Column(Modifier.weight(1.05f), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                            Text(
+                                title.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                                        player = this@TrimActivity.player
+                                        setShowNextButton(false); setShowPreviousButton(false)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                            )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth().aspectRatio(if (audioOnly) 3f else 16f / 9f),
-                )
-                Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                    when (phase) {
-                        Phase.EDIT, Phase.FAILED -> Editor(settings)
-                        Phase.WORKING -> Working()
-                        Phase.DONE -> Done()
+                        Column(
+                            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = Space.l),
+                            verticalArrangement = Arrangement.spacedBy(Space.m),
+                        ) {
+                            when (phase) {
+                                Phase.EDIT, Phase.FAILED -> Editor(settings)
+                                Phase.WORKING -> Working()
+                                Phase.DONE -> Done()
+                            }
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        Text(
+                            title.orEmpty(), Modifier.padding(horizontal = Space.screen),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(Space.m))
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                                    player = this@TrimActivity.player
+                                    setShowNextButton(false); setShowPreviousButton(false)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().aspectRatio(if (audioOnly) 3f else 16f / 9f),
+                        )
+                        Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                            when (phase) {
+                                Phase.EDIT, Phase.FAILED -> Editor(settings)
+                                Phase.WORKING -> Working()
+                                Phase.DONE -> Done()
+                            }
+                        }
                     }
                 }
             }

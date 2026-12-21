@@ -187,4 +187,55 @@ object BrowserMediaHelper {
             else -> "${h}p"
         }
     }
+
+    /**
+     * Rewrites mobile subdomains (`m.youtube.com`, `m.facebook.com`, `mbasic.facebook.com`,
+     * `en.m.wikipedia.org`, `m.bilibili.com`, `m.soundcloud.com`, `mobile.twitter.com`, etc.)
+     * to their real desktop counterparts when switching to Desktop Site mode (and vice versa).
+     */
+    fun rewriteUrlForDesktopMode(rawUrl: String, desktop: Boolean): String {
+        val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return rawUrl
+        val host = uri.host?.lowercase() ?: return rawUrl
+        val scheme = uri.scheme ?: "https"
+        val port = if (uri.port > 0) ":${uri.port}" else ""
+        val path = uri.rawPath.orEmpty()
+        val query = uri.rawQuery.orEmpty()
+        val frag = uri.rawFragment?.let { "#$it" }.orEmpty()
+
+        val newHost = if (desktop) {
+            when {
+                host == "m.youtube.com" -> "www.youtube.com"
+                host == "m.facebook.com" || host == "mbasic.facebook.com" || host == "touch.facebook.com" -> "www.facebook.com"
+                host == "m.bilibili.com" -> "www.bilibili.com"
+                host == "m.soundcloud.com" -> "soundcloud.com"
+                host == "mobile.twitter.com" || host == "mobile.x.com" -> "x.com"
+                host.contains(".m.wikipedia.org") -> host.replace(".m.wikipedia.org", ".wikipedia.org")
+                host.startsWith("m.") && host.count { it == '.' } >= 2 -> "www.${host.removePrefix("m.")}"
+                host.startsWith("mobile.") && host.count { it == '.' } >= 2 -> "www.${host.removePrefix("mobile.")}"
+                else -> host
+            }
+        } else {
+            when {
+                host == "www.youtube.com" || host == "youtube.com" -> "m.youtube.com"
+                host == "www.facebook.com" || host == "facebook.com" -> "m.facebook.com"
+                host == "www.bilibili.com" -> "m.bilibili.com"
+                host == "soundcloud.com" || host == "www.soundcloud.com" -> "m.soundcloud.com"
+                else -> host
+            }
+        }
+
+        // For YouTube desktop, persist desktop mode via app=desktop query param; strip it for mobile
+        val updatedQuery = when {
+            desktop && newHost == "www.youtube.com" -> {
+                val cleaned = query.split("&").filter { it.isNotBlank() && !it.startsWith("app=") }
+                (cleaned + "app=desktop").joinToString("&")
+            }
+            !desktop && newHost == "m.youtube.com" -> {
+                query.split("&").filter { it.isNotBlank() && !it.startsWith("app=") }.joinToString("&")
+            }
+            else -> query
+        }
+        val qPart = if (updatedQuery.isNotBlank()) "?$updatedQuery" else ""
+        return "$scheme://$newHost$port$path$qPart$frag"
+    }
 }

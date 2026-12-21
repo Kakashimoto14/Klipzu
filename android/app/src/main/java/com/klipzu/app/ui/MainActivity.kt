@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
         settings = Settings(applicationContext)
         splash.setKeepOnScreenCondition { Engine.state.value is Engine.State.Starting && System.nanoTime() - started < 600_000_000L }
         savedInstanceState?.getString(EXTRA_TAB)?.let { Tab.of(it) }?.let { tab.value = it }
+        if (savedInstanceState != null) nowPlaying.value = savedInstanceState.getBoolean("now_playing", false)
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
@@ -123,6 +124,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(EXTRA_TAB, tab.value.key)
+        outState.putBoolean("now_playing", nowPlaying.value)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -101,8 +101,9 @@ fun SettingsScreen(settings: Settings) {
     val s by settings.flow.collectAsState(initial = AppSettings())
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     fun set(block: (AppSettings) -> AppSettings) = scope.launch { settings.update(block) }
-    var selectedCategory by remember { mutableStateOf("all") }
+    var selectedCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("all") }
     var categoryMenuOpen by remember { mutableStateOf(false) }
     val categories = listOf(
         "all" to "All",
@@ -133,55 +134,84 @@ fun SettingsScreen(settings: Settings) {
 
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = Space.screen)
-                .padding(bottom = Space.s),
-            horizontalArrangement = Arrangement.spacedBy(Space.s),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.clip(CircleShape).clickable { categoryMenuOpen = true },
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        if (!isLandscape) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = Space.screen)
+                    .padding(bottom = Space.s),
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.clip(CircleShape).clickable { categoryMenuOpen = true },
                     ) {
-                        Text(
-                            categories.first { it.first == selectedCategory }.second,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                        Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                categories.first { it.first == selectedCategory }.second,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                    DropdownMenu(expanded = categoryMenuOpen, onDismissRequest = { categoryMenuOpen = false }) {
+                        categories.forEach { (key, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = { selectedCategory = key; categoryMenuOpen = false },
+                            )
+                        }
                     }
                 }
-                DropdownMenu(expanded = categoryMenuOpen, onDismissRequest = { categoryMenuOpen = false }) {
-                    categories.forEach { (key, label) ->
-                        DropdownMenuItem(
-                            text = { Text(label) },
-                            onClick = { selectedCategory = key; categoryMenuOpen = false },
+                quickCategories.forEach { (key, label) ->
+                    if (selectedCategory != key) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { selectedCategory = key },
+                            label = { Text(label) },
                         )
                     }
                 }
             }
-            quickCategories.forEach { (key, label) ->
-                if (selectedCategory != key) {
-                    FilterChip(
-                        selected = false,
-                        onClick = { selectedCategory = key },
-                        label = { Text(label) },
-                    )
-                }
-            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-        Column(Modifier.animateContentSize().weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
+        Row(Modifier.fillMaxSize().weight(1f)) {
+            if (isLandscape) {
+                Column(
+                    Modifier
+                        .size(width = 210.dp, height = androidx.compose.ui.unit.Dp.Unspecified)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Space.s, vertical = Space.xs),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    categories.forEach { (key, label) ->
+                        val active = selectedCategory == key
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+                            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { selectedCategory = key },
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            Column(Modifier.animateContentSize().weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
         if (show("queue")) {
             UpdatesCard(s, settings)
 
@@ -401,6 +431,7 @@ fun SettingsScreen(settings: Settings) {
                 Text("Klipzu ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.set_about_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
         }
         }
         }
