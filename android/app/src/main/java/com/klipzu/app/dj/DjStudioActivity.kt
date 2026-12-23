@@ -1,10 +1,12 @@
 package com.klipzu.app.dj
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -110,7 +112,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioFocusRequestCompat
+import androidx.media3.common.audio.AudioManagerCompat
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -118,11 +123,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.klipzu.app.library.LocalMedia
 import com.klipzu.app.library.MediaRepo
 import com.klipzu.app.music.MusicPlayer
+import com.klipzu.app.playback.ScreenPlaybackService
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.ui.theme.Space
@@ -173,6 +180,18 @@ class DjStudioActivity : ComponentActivity() {
     private lateinit var playerB: ExoPlayer
     private lateinit var sfxBoard: PartySfxBoard
     private lateinit var micRouter: PartyMicRouter
+    private var session: MediaSession? = null
+
+    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+    private var hasFocus = false
+    /** Decks a phone call (or another short interruption) paused, to start again after it. */
+    private val interrupted = mutableListOf<ExoPlayer>()
+    private val focusRequest by lazy {
+        AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build())
+            .setOnAudioFocusChangeListener(::onFocusChange)
+            .build()
+    }
 
     private val liveFxParams = AtomicReference(DjFxParams())
 
@@ -237,7 +256,10 @@ class DjStudioActivity : ComponentActivity() {
             }
         }
         return ExoPlayer.Builder(this, renderersFactory)
+            // Two players asking for audio focus would pause each other, so the screen asks for both (see requestFocus).
             .setAudioAttributes(attrs, false)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
     }
 
@@ -256,6 +278,14 @@ class DjStudioActivity : ComponentActivity() {
         playerB = buildLowLatencyDeckPlayer()
         wirePlayerListener(playerA, deckA)
         wirePlayerListener(playerB, deckB)
+        session = MediaSession.Builder(this, playerA).setId("dj-studio")
+            .setSessionActivity(
+                PendingIntent.getActivity(
+                    this, 8, Intent(this, DjStudioActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            )
+            .build().also { ScreenPlaybackService.attach(this, it) }
 
         // Pre-warm SoundPool SFX pads immediately so every pad tap is <15ms!
         sfxBoard = PartySfxBoard(this)
@@ -285,6 +315,7 @@ class DjStudioActivity : ComponentActivity() {
                 tickDeck(playerA, deckA)
                 tickDeck(playerB, deckB)
                 applyMixVolumes()
+                updateSessionPlayer()
                 delay(50)
             }
         }
@@ -296,10 +327,53 @@ class DjStudioActivity : ComponentActivity() {
         }
     }
 
+    /** Asks other apps to stop their sound. False if they can't now (a call is going on). */
+    private fun requestFocus(): Boolean {
+        if (!hasFocus) {
+            hasFocus = AudioManagerCompat.requestAudioFocus(audioManager, focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+        return hasFocus
+    }
+
+    private fun onFocusChange(change: Int) {
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasFocus = true
+                interrupted.toList().also { interrupted.clear() }.forEach { it.play() }
+            }
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasFocus = false
+                interrupted.clear()
+                if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    interrupted += listOf(playerA, playerB).filter { it.playWhenReady }
+                }
+                playerA.pause()
+                playerB.pause()
+                micRouter.stopMic()
+            }
+            // For a short beep (AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) Android turns us down by itself.
+        }
+    }
+
+    private fun startMic(): Boolean = requestFocus() && micRouter.startMic()
+
+    /** The notification controls the deck you hear: the playing one, or the one the crossfader favours. */
+    private fun updateSessionPlayer() {
+        val s = session ?: return
+        val favoured = if (crossfader <= 0.5f) playerA else playerB
+        val other = if (favoured === playerA) playerB else playerA
+        val shown = if (!favoured.isPlaying && other.isPlaying) other else favoured
+        if (s.player !== shown) s.player = shown
+    }
+
     private fun wirePlayerListener(player: ExoPlayer, deck: DeckState) {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 deck.isPlaying = isPlaying
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady && !requestFocus()) player.pause()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -318,7 +392,11 @@ class DjStudioActivity : ComponentActivity() {
         deck.loopSec = 0
         for (i in deck.hotCues.indices) deck.hotCues[i] = null
         val p = playerFor(deck)
-        p.setMediaItem(MediaItem.fromUri(uri))
+        p.setMediaItem(
+            MediaItem.Builder().setUri(uri)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist("DJ Studio · Deck ${deck.id}").build())
+                .build()
+        )
         p.setPlaybackSpeed(deck.speed)
         p.prepare()
         applyMixVolumes()
@@ -405,9 +483,18 @@ class DjStudioActivity : ComponentActivity() {
         }
     }
 
+    /** The decks may go on playing, but never leave a live microphone behind. */
+    override fun onStop() {
+        super.onStop()
+        micRouter.stopMic()
+    }
+
     override fun onDestroy() {
         autoMixJob?.cancel()
         micRouter.stopMonitoringDevices()
+        AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest)
+        session?.let { ScreenPlaybackService.detach(it); it.release() }
+        session = null
         sfxBoard.release()
         playerA.release()
         playerB.release()
@@ -431,7 +518,7 @@ class DjStudioActivity : ComponentActivity() {
         ) { granted ->
             if (granted[Manifest.permission.RECORD_AUDIO] == true) {
                 micRouter.refreshDevices()
-                if (!micRouter.startMic()) {
+                if (!startMic()) {
                     Toast.makeText(this, "Could not start mic on this device", Toast.LENGTH_SHORT).show()
                 }
             } else {
@@ -469,7 +556,7 @@ class DjStudioActivity : ComponentActivity() {
                 micPermLauncher.launch(needed.toTypedArray())
             } else {
                 micRouter.refreshDevices()
-                if (!micRouter.startMic()) {
+                if (!startMic()) {
                     Toast.makeText(this, "Could not start live mic", Toast.LENGTH_SHORT).show()
                 }
             }

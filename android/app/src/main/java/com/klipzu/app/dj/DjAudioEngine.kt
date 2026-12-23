@@ -19,6 +19,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.klipzu.app.audio.Biquad
+import com.klipzu.app.audio.PeakLimiter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -105,7 +106,7 @@ data class DjFxParams(
  * - Tempo-Synced Club Echo / Feedback Delay
  * - LFO Jet Flanger
  * - 4-Comb + 2-Allpass Schroeder Club Reverb
- * - Transparent Soft Peak Limiter (prevents clipping when stacking FX)
+ * - [PeakLimiter] (prevents clipping when stacking FX)
  */
 class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private var applied: DjFxParams? = null
@@ -115,6 +116,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private val subBass = Biquad(channels)
     private val sweepFilter = Biquad(channels)
     private var sweepActive = false
+    private val limiter = PeakLimiter(sampleRate)
 
     // Tempo-synced stereo echo ring buffer (up to 1.2s)
     private val maxEchoSamples = (sampleRate * 1.2).toInt().coerceAtLeast(4096)
@@ -192,6 +194,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         flangerL.fill(0f); flangerR.fill(0f); flangerIdx = 0
         combs.forEach { it.fill(0f) }; combIdx.fill(0)
         allpass.forEach { it.fill(0f) }; apIdx.fill(0)
+        limiter.reset()
     }
 
     fun process(buf: FloatArray, frames: Int, p: DjFxParams) {
@@ -293,17 +296,12 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
                 r -= rev * curReverb * 0.55f // stereo decorrelated reverb
             }
 
-            // 6. Transparent Soft Peak Limiter (prevents harsh clipping)
-            buf[idx] = softLimit(l)
-            if (ch >= 2) buf[idx + 1] = softLimit(r)
+            // 6. Peak limiter: both channels get the same gain, so the stereo image stays put
+            val gain = limiter.next(if (ch >= 2) max(abs(l), abs(r)) else abs(l))
+            buf[idx] = l * gain
+            if (ch >= 2) buf[idx + 1] = r * gain
             idx += ch
         }
-    }
-
-    private fun softLimit(x: Float): Float {
-        val ax = abs(x)
-        if (ax <= 0.85f) return x
-        return (x / (1f + (ax - 0.85f) * 1.8f)).coerceIn(-0.98f, 0.98f)
     }
 
     companion object {
@@ -350,6 +348,8 @@ class DjAudioProcessor(
     private var scratch = FloatArray(0)
     private var encoding = C.ENCODING_INVALID
     private var channels = 0
+    private var sampleRate = 0
+    private var bypassed = true
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val supported = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
@@ -365,10 +365,11 @@ class DjAudioProcessor(
             dsp = null
             return
         }
-        if (dsp == null || channels != f.channelCount || encoding != f.encoding) {
+        if (dsp == null || channels != f.channelCount || encoding != f.encoding || sampleRate != f.sampleRate) {
             dsp = DjDsp(f.sampleRate, f.channelCount)
             channels = f.channelCount
             encoding = f.encoding
+            sampleRate = f.sampleRate
         } else {
             dsp?.reset()
         }
@@ -379,6 +380,7 @@ class DjAudioProcessor(
         scratch = FloatArray(0)
         encoding = C.ENCODING_INVALID
         channels = 0
+        sampleRate = 0
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -388,10 +390,13 @@ class DjAudioProcessor(
         val p = paramsProvider()
         val d = dsp
         if (d == null || p.isBypass) {
+            bypassed = true
             out.put(inputBuffer)
             out.flip()
             return
         }
+        // Old echo and reverb tails must not come back when effects are switched on again.
+        if (bypassed) { d.reset(); bypassed = false }
         val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
         val samples = size / bytesPerSample
         val frames = samples / channels
@@ -643,6 +648,9 @@ class PartyMicRouter(private val context: Context, private val scope: CoroutineS
             .sortedBy { inputSortPriority(it.deviceInfo.type) }
         _inputs.value = parsedIn
 
+        // The live mic was unplugged. Falling back to the phone's own mic next to its speaker would howl.
+        if (_active.value && _selectedInputId.value != null && parsedIn.none { it.id == _selectedInputId.value }) stopMic()
+
         if (_selectedInputId.value == null || parsedIn.none { it.id == _selectedInputId.value }) {
             _selectedInputId.value = parsedIn.firstOrNull()?.id
         }
@@ -771,7 +779,8 @@ class PartyMicRouter(private val context: Context, private val scope: CoroutineS
                 player.play()
                 while (isActive && _active.value) {
                     val n = recorder.read(chunk, 0, chunk.size)
-                    if (n <= 0) continue
+                    if (n < 0) break // the mic is gone (unplugged, or taken by a call)
+                    if (n == 0) continue
                     val gain = micGain.coerceIn(0f, 3f)
                     val echoMix = micEcho.coerceIn(0f, 0.7f)
                     var sumSq = 0.0
@@ -802,8 +811,12 @@ class PartyMicRouter(private val context: Context, private val scope: CoroutineS
             } finally {
                 _micLevel.value = 0f
                 _speaking.value = false
-                runCatching { recorder.stop(); recorder.release() }
-                runCatching { player.stop(); player.release() }
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+                runCatching { player.stop() }
+                runCatching { player.release() }
+                // Ended by itself, not by stopMic(): show that it's off.
+                if (isActive) stopMic()
             }
         }
         return true

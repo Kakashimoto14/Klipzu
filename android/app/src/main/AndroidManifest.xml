@@ -157,6 +157,12 @@
             </intent-filter>
         </service>
 
+        <!-- Watch (audio-only) and DJ Studio: keeps playing when you leave the screen or lock the phone. -->
+        <service
+            android:name=".playback.ScreenPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <activity
             android:name=".ui.browser.BrowserActivity"
             android:exported="false"

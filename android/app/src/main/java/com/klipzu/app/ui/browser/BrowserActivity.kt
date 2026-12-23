@@ -3,11 +3,14 @@ package com.klipzu.app.ui.browser
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -16,10 +19,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -113,6 +118,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -134,6 +140,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -410,6 +419,13 @@ class BrowserActivity : ComponentActivity() {
     private lateinit var candidateEngine: MediaCandidateEngine
 
     private var webView: WebView? = null
+    private var webViewNumber by mutableIntStateOf(0)
+    private var lastCrashAt = 0L
+    private var fullscreenView by mutableStateOf<View?>(null)
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private val fullscreenBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = hideFullscreen()
+    }
     private var pageLoading by mutableStateOf(true)
     private var loadProgress by mutableIntStateOf(0)
     private var extracting by mutableStateOf(false)
@@ -475,6 +491,7 @@ class BrowserActivity : ComponentActivity() {
         currentPageUrlVolatile = initialUrl
         addressText = displayUrl(initialUrl)
         signInSite = intent.getStringExtra(EXTRA_SIGN_IN)
+        onBackPressedDispatcher.addCallback(this, fullscreenBack)
         appSettings = Settings(applicationContext)
         adBlocker = AdBlockEngine.get(applicationContext)
         candidateEngine = MediaCandidateEngine(adBlocker)
@@ -760,7 +777,7 @@ class BrowserActivity : ComponentActivity() {
     private fun Screen() {
         val focusManager = LocalFocusManager.current
         val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-        BackHandler(enabled = findBarOpen || canGoBack) {
+        BackHandler(enabled = fullscreenView == null && (findBarOpen || canGoBack)) {
             if (findBarOpen) closeFindBar() else webView?.goBack()
         }
 
@@ -1038,10 +1055,13 @@ class BrowserActivity : ComponentActivity() {
 
                 // 2. Full-bleed WebView + Recognizable Floating Download Button (FAB)
                 Box(Modifier.fillMaxWidth().weight(1f)) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx -> buildWebView(ctx).also { webView = it } },
-                    )
+                    // A crashed page can't be used again: the next number makes a new one.
+                    key(webViewNumber) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx -> buildWebView(ctx).also { webView = it } },
+                        )
+                    }
 
                     if (signInSite == null) {
                         val ready = isVideoReadyOnPage()
@@ -2064,6 +2084,12 @@ class BrowserActivity : ComponentActivity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, signInSite != null || !shieldsUpVolatile)
 
         webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view != null) showFullscreen(view, callback) else callback?.onCustomViewHidden()
+            }
+
+            override fun onHideCustomView() = hideFullscreen()
+
             override fun onReceivedTitle(view: WebView?, title: String?) { pageTitle = title }
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 loadProgress = newProgress
@@ -2115,6 +2141,13 @@ class BrowserActivity : ComponentActivity() {
         }
 
         webViewClient = object : WebViewClient() {
+            @RequiresApi(26)
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                Log.w(TAG, "page process gone (crashed=${detail?.didCrash()})")
+                if (view != null) recoverFromCrash(view)
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val rawUrl = request?.url?.toString() ?: return true
                 val scheme = request.url?.scheme?.lowercase() ?: return true
@@ -2285,6 +2318,61 @@ class BrowserActivity : ComponentActivity() {
         loadUrl(pageUrl, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
+    /** A site's own full-screen button: its video covers everything, bars included, until Back. */
+    private fun showFullscreen(view: View, callback: WebChromeClient.CustomViewCallback?) {
+        if (fullscreenView != null) { callback?.onCustomViewHidden(); return }
+        fullscreenView = view
+        fullscreenCallback = callback
+        view.setBackgroundColor(android.graphics.Color.BLACK)
+        view.keepScreenOn = true
+        (window.decorView as ViewGroup).addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        WindowCompat.getInsetsController(window, view).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        // Follow the phone in every direction, even with rotation locked, so a video can go wide.
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        fullscreenBack.isEnabled = true
+    }
+
+    private fun hideFullscreen() {
+        val view = fullscreenView ?: return
+        fullscreenView = null
+        fullscreenBack.isEnabled = false
+        (view.parent as? ViewGroup)?.removeView(view)
+        WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        fullscreenCallback?.onCustomViewHidden()
+        fullscreenCallback = null
+    }
+
+    /**
+     * Android stopped the page's process (out of memory, or a bug in the page). Without this the
+     * whole app would close. Loads the page again, or the start page if it keeps crashing.
+     */
+    private fun recoverFromCrash(dead: WebView) {
+        hideFullscreen()
+        (dead.parent as? ViewGroup)?.removeView(dead)
+        dead.destroy()
+        if (dead !== webView) return
+        webView = null
+        val now = android.os.SystemClock.elapsedRealtime()
+        val again = lastCrashAt > 0 && now - lastCrashAt < 30_000
+        lastCrashAt = now
+        if (again && signInSite == null) {
+            pageUrl = "https://www.google.com/"
+            syncShieldsVolatiles()
+            addressText = displayUrl(pageUrl)
+        }
+        canGoBack = false
+        canGoForward = false
+        extracting = false
+        candidateEngine.onNavigate(pageUrl, clearPrevious = true)
+        rankedCandidates.clear()
+        bannerNotice = if (again) "That page keeps crashing, so Klipzu closed it." else "The page crashed. Klipzu opened it again."
+        webViewNumber++
+    }
+
     private fun finishSignIn(site: String) {
         val n = SiteCookies.save(site, visited + pageUrl, userAgent)
         Engine.forgetAll()
@@ -2329,6 +2417,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        hideFullscreen()
         webView?.let { wv ->
             runCatching {
                 wv.stopLoading()

@@ -71,7 +71,11 @@ object Downloads {
         OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).ownSiteCookies().build()
     }
     private lateinit var app: Context
-    @Volatile private var settings = AppSettings()
+    /** Items being stopped because Wi-Fi went away: they go back in the queue with their partial file. */
+    private val holding = ConcurrentHashMap.newKeySet<String>()
+    /** Null until your settings are read: nothing may start before "Wi-Fi only" is known. */
+    @Volatile private var loadedSettings: AppSettings? = null
+    private val settings: AppSettings get() = loadedSettings ?: AppSettings()
 
     /** True while the phone is on an unmetered network (Wi-Fi, Ethernet). */
     private val _unmetered = MutableStateFlow(true)
@@ -82,15 +86,16 @@ object Downloads {
     /** Call once from the Application: watches settings and the network, cleans up leftovers. */
     fun init(context: Context) {
         app = context.applicationContext
-        scope.launch { Settings(app).flow.collect { settings = it; if (::app.isInitialized) pumpIfRunning() } }
+        scope.launch { Settings(app).flow.collect { loadedSettings = it; onRulesChanged() } }
         runCatching {
             val cm = app.getSystemService(ConnectivityManager::class.java)
+            _unmetered.value = !cm.isActiveNetworkMetered
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     _unmetered.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    pumpIfRunning()
+                    onRulesChanged()
                 }
-                override fun onLost(network: Network) { _unmetered.value = false }
+                override fun onLost(network: Network) { _unmetered.value = false; onRulesChanged() }
             })
         }
         scope.launch {
@@ -253,6 +258,7 @@ object Downloads {
     /** Stops a download and deletes its partial file. */
     fun cancel(id: String) {
         pausing -= id
+        holding -= id
         retryAt.remove(id)
         Engine.cancel(id)
         jobs[id]?.cancel()
@@ -279,6 +285,18 @@ object Downloads {
 
     @Volatile private var serviceRunning = false
     fun onServiceState(running: Boolean) { serviceRunning = running }
+    /** The network or a setting changed: stop what may not run any more, start what may. */
+    private fun onRulesChanged() {
+        if (Queue.mustHold(settings.wifiOnly, _unmetered.value)) {
+            History.items.value.filter { jobs.containsKey(it.id) && !it.isProcessing }.forEach { item ->
+                holding += item.id
+                Engine.cancel(item.id)
+                jobs[item.id]?.cancel()
+            }
+        }
+        pumpIfRunning()
+    }
+
     private fun pumpIfRunning() { if (serviceRunning) pump(app) }
 
     private const val MIN_FREE_BYTES = 200L shl 20
@@ -289,13 +307,14 @@ object Downloads {
     private fun waitingReason(context: Context, item: DownloadItem): String? {
         val now = System.currentTimeMillis()
         retryAt[item.id]?.let { at -> if (now < at) return context.getString(R.string.waiting_retry, ((at - now) / 1000).coerceAtLeast(1)) }
-        if (settings.wifiOnly && !_unmetered.value) return context.getString(R.string.waiting_wifi)
+        if (Queue.mustHold(settings.wifiOnly, _unmetered.value)) return context.getString(R.string.waiting_wifi)
         return null
     }
 
     /** Called by the service: start queued items, up to the number allowed at once. */
     @Synchronized
     fun pump(context: Context) {
+        if (loadedSettings == null) return // init() calls again as soon as they are
         val all = History.items.value
         // Say why waiting items wait (and clear the reason for the ones that may go).
         all.filter { it.status == Status.QUEUED }.forEach { item ->
@@ -305,15 +324,15 @@ object Downloads {
         val next = Queue.nextToStart(History.items.value, jobs.keys, settings.maxConcurrent) { waitingReason(context, it) == null }
         next.forEach { item ->
             History.update(item.id) { it.copy(status = Status.PREPARING, stage = context.getString(R.string.stage_preparing), stageCode = "", waiting = null) }
-            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                try {
-                    run(context.applicationContext, item.id)
-                } finally {
-                    jobs.remove(item.id)
-                    pump(context)
-                }
-            }
+            holding -= item.id
+            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { run(context.applicationContext, item.id) }
             jobs[item.id] = job
+            // Not a finally block: that wouldn't run for a job stopped before its first line.
+            job.invokeOnCompletion {
+                jobs.remove(item.id)
+                History.update(item.id) { if (it.status == Status.PREPARING) it.copy(status = Status.QUEUED, stage = "") else it }
+                scope.launch { pump(context) }
+            }
             job.start()
         }
     }
@@ -464,6 +483,9 @@ object Downloads {
             if (stopped && pausing.remove(id)) {
                 keepWork = true
                 History.update(id) { it.copy(status = Status.PAUSED, stage = "", stageCode = "", speedBps = 0, etaSec = -1) }
+            } else if (stopped && holding.remove(id) && History.get(id)?.isActive == true) {
+                keepWork = true
+                History.update(id) { it.copy(status = Status.QUEUED, stage = "", stageCode = "", speedBps = 0, etaSec = -1) }
             } else if (stopped) {
                 History.update(id) { if (it.status == Status.PAUSED) it else it.copy(status = Status.CANCELLED, stage = "", stageCode = "", speedBps = 0) }
                 keepWork = History.get(id)?.status == Status.PAUSED

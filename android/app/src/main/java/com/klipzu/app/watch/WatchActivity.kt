@@ -1,5 +1,6 @@
 package com.klipzu.app.watch
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -119,10 +120,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -130,6 +133,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
@@ -145,6 +149,7 @@ import com.klipzu.app.engine.SearchVideo
 import com.klipzu.app.engine.WatchQueueItem
 import com.klipzu.app.engine.WatchStream
 import com.klipzu.app.engine.WatchStreamData
+import com.klipzu.app.playback.ScreenPlaybackService
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.Pill
 import com.klipzu.app.ui.theme.Brand
@@ -169,6 +174,7 @@ import kotlinx.serialization.json.Json
 class WatchActivity : ComponentActivity() {
 
     private lateinit var player: ExoPlayer
+    private var session: MediaSession? = null
     private lateinit var appSettings: Settings
     private var resolveJob: Job? = null
 
@@ -213,9 +219,19 @@ class WatchActivity : ComponentActivity() {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(10_000L)
             .setSeekForwardIncrementMs(10_000L)
             .build()
+
+        session = MediaSession.Builder(this, player).setId("watch")
+            .setSessionActivity(
+                PendingIntent.getActivity(
+                    this, 9, Intent(this, WatchActivity::class.java).setAction(ACTION_RETURN).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            )
+            .build().also { ScreenPlaybackService.attach(this, it) }
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -263,6 +279,8 @@ class WatchActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Tapped the playback notification: the video is already here.
+        if (intent.action == ACTION_RETURN) return
         setIntent(intent)
         parseIntentAndLoad(intent)
     }
@@ -282,8 +300,10 @@ class WatchActivity : ComponentActivity() {
 
     private fun loadVideo(item: WatchQueueItem) {
         resolveJob?.cancel()
-        player.stop()
-        player.clearMediaItems()
+        // Listening with the screen off: the next video is only listened to as well, and the ended
+        // one stays loaded meanwhile, because Android ends background playback of an empty player.
+        val listening = activeStream?.isAudioOnly == true
+        if (listening) player.pause() else { player.stop(); player.clearMediaItems() }
         currentItem = item
         streamData = null
         activeStream = null
@@ -306,7 +326,8 @@ class WatchActivity : ComponentActivity() {
                 streamData = data
                 resolving = false
                 // Default to 720p (or highest <= 720p, else first available) for fast, crisp start
-                val preferredIdx = data.streams.indexOfFirst { !it.isAudioOnly && it.height <= 720 }
+                val preferredIdx = data.streams.indexOfFirst { it.isAudioOnly }.takeIf { listening && it >= 0 }
+                    ?: data.streams.indexOfFirst { !it.isAudioOnly && it.height <= 720 }
                     .takeIf { it >= 0 }
                     ?: data.streams.indexOfFirst { !it.isAudioOnly }.takeIf { it >= 0 }
                     ?: 0
@@ -330,17 +351,27 @@ class WatchActivity : ComponentActivity() {
             .apply {
                 if (stream.headers.isNotEmpty()) setDefaultRequestProperties(stream.headers)
             }
+        fun source(url: String) = ProgressiveMediaSource.Factory(factory).createMediaSource(
+            MediaItem.Builder().setUri(url)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(streamData?.title ?: currentItem?.title)
+                        .setArtworkUri((streamData?.thumbnail ?: currentItem?.thumbnail)?.let(Uri::parse))
+                        .build()
+                )
+                .build()
+        )
         val mediaSource = when {
             stream.isAudioOnly && stream.audioUrl != null -> {
-                ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(stream.audioUrl))
+                source(stream.audioUrl)
             }
             stream.videoUrl != null && stream.audioUrl != null -> {
-                val vSrc = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(stream.videoUrl))
-                val aSrc = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(stream.audioUrl))
+                val vSrc = source(stream.videoUrl)
+                val aSrc = source(stream.audioUrl)
                 MergingMediaSource(vSrc, aSrc)
             }
             stream.videoUrl != null -> {
-                ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(stream.videoUrl))
+                source(stream.videoUrl)
             }
             else -> return
         }
@@ -348,7 +379,8 @@ class WatchActivity : ComponentActivity() {
         player.setPlaybackSpeed(speed)
         player.repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.prepare()
-        player.play()
+        // A video that finished loading after you left waits for you instead of playing unseen.
+        player.playWhenReady = stream.isAudioOnly || inPip || lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     }
 
     private fun playNextInQueue() {
@@ -404,6 +436,8 @@ class WatchActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         if (isInPictureInPictureMode) controlsVisible = false
+        // The small window was closed (not opened up again): stop, or the sound would go on.
+        else if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) player.pause()
     }
 
     override fun onStop() {
@@ -413,6 +447,8 @@ class WatchActivity : ComponentActivity() {
 
     override fun onDestroy() {
         resolveJob?.cancel()
+        session?.let { ScreenPlaybackService.detach(it); it.release() }
+        session = null
         player.release()
         super.onDestroy()
     }
@@ -1240,6 +1276,7 @@ class WatchActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_ITEM = "watch_item"
+        private const val ACTION_RETURN = "com.klipzu.app.watch.RETURN"
         private const val EXTRA_QUEUE = "watch_queue"
         private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         private val json = Json { ignoreUnknownKeys = true }
