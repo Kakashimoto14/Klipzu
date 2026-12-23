@@ -56,10 +56,12 @@ def test_any_public_site_is_accepted():
 
 def test_dns_check_blocks_private_hosts(monkeypatch):
     import socket
-    monkeypatch.setattr(socket, "getaddrinfo",
+
+    from app import netguard
+    monkeypatch.setattr(netguard, "_getaddrinfo",
                         lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.10", 0))])
     with pytest.raises(InvalidLink):
         normalize("https://sneaky.example.com/video", check_dns=True)
-    monkeypatch.setattr(socket, "getaddrinfo",
+    monkeypatch.setattr(netguard, "_getaddrinfo",
                         lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 0))])
     assert normalize("https://fine.example.com/video", check_dns=True)[1] == "other"

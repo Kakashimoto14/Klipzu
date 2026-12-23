@@ -1,7 +1,7 @@
 # Klipzu
 
 Save videos, sound and photos from a link. Klipzu is a small, phone-first web app:
-paste a link from TikTok, YouTube, Instagram, Facebook, X or almost any other video site
+paste a link from TikTok, Instagram, Facebook, X or almost any other video site
 (yt-dlp supports about 1,800, and finds embedded videos on other pages), or share it to
 Klipzu from the app's Share button, and download
 

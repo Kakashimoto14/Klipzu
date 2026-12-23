@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import socket
 from urllib.parse import urlsplit, urlunsplit
+
+from . import netguard
 
 MAX_URL_LENGTH = 2048
 
@@ -66,23 +67,11 @@ def platform_for_host(host: str) -> str | None:
 
 
 def _host_is_public(host: str) -> bool:
-    """True if every address the host resolves to is on the public internet.
-
-    Klipzu fetches whatever page it's given, so it must refuse links that
-    point at the server itself or its private network.
-    """
-    host = host.strip("[]").lower()
-    if host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
-        return False
+    """False for links that point at the server itself or its private network."""
     try:
-        return ipaddress.ip_address(host).is_global
-    except ValueError:
-        pass
-    try:
-        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    except (socket.gaierror, UnicodeError, OSError):
+        return netguard.host_is_public(host)
+    except (UnicodeError, OSError):
         raise InvalidLink("That website doesn't exist or can't be reached.") from None
-    return bool(infos) and all(ipaddress.ip_address(info[4][0].split("%")[0]).is_global for info in infos)
 
 
 def site_name(host: str) -> str:

@@ -88,7 +88,8 @@
     padding-top: max(var(--s4), env(safe-area-inset-top));
     padding-bottom: var(--s4);
   }
-  main { display: grid; gap: var(--s5); }
+  /* minmax(0, …): long text or a wide row must shrink with the phone, not stretch the page. */
+  main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
   .hero { padding-top: var(--s4); }
 }
 
