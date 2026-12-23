@@ -146,6 +146,13 @@ abstract class KlipzuDb : RoomDatabase() {
     abstract fun playlists(): PlaylistDao
     abstract fun imported(): ImportedDao
 
+    /** Rewrites the file so nothing deleted or replaced can still be read from it. */
+    fun compact() {
+        val sql = openHelper.writableDatabase
+        sql.execSQL("VACUUM")
+        sql.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+    }
+
     companion object {
         @Volatile private var instance: KlipzuDb? = null
 

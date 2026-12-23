@@ -106,7 +106,7 @@ object SearchSuggest {
             return buildMap {
                 hObj.forEach { (k, v) ->
                     val s = (v as? JsonPrimitive)?.content
-                    if (!s.isNullOrBlank()) put(k, s)
+                    if (!s.isNullOrBlank() && !k.equals("Cookie", true)) put(k, s)
                 }
             }
         }

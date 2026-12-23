@@ -1546,7 +1546,7 @@ class BrowserActivity : ComponentActivity() {
             refreshCandidateList()
             val resolvedUrl = effectivePageUrl()
             val fbNorm = FacebookUrl.normalize(resolvedUrl)
-            val cookieHeader = buildCookieHeader(listOf(pageUrl, resolvedUrl, "https://www.facebook.com/", "https://m.facebook.com/"))
+            val cookieHeader = facebookCookieHeader(listOf(pageUrl, resolvedUrl, "https://www.facebook.com/", "https://m.facebook.com/"))
             val smartFallbackTitle = BrowserMediaHelper.smartTitle(
                 candidates = listOf(domSnap?.title, pageTitle),
                 pageUrl = resolvedUrl,
@@ -1676,11 +1676,10 @@ class BrowserActivity : ComponentActivity() {
     private suspend fun extractSingleStreamInner(cand: MediaCandidateEngine.Candidate, domSnap: DomSnapshot?) {
         val s = appSettings.current()
         val resolvedUrl = effectivePageUrl()
-        val cookieHeader = buildCookieHeader(listOf(pageUrl, resolvedUrl, cand.url))
+        // No cookies here: these headers are saved with the download. OwnSiteCookies adds the right ones as each request leaves.
         val headers = buildMap {
             userAgent?.let { put("User-Agent", it) }
             put("Referer", resolvedUrl)
-            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
         }
 
         val smartTitle = BrowserMediaHelper.smartTitle(
@@ -2297,11 +2296,12 @@ class BrowserActivity : ComponentActivity() {
         if (n > 0) finish()
     }
 
-    private fun buildCookieHeader(urls: List<String>): String? {
+    private fun facebookCookieHeader(urls: List<String>): String? {
         val cm = CookieManager.getInstance()
         cm.flush()
         val pairs = LinkedHashMap<String, String>()
-        for (u in urls.distinct()) {
+        // The page itself says what its address is, so only trust Facebook's own hosts.
+        for (u in urls.distinct().filter { FacebookUrl.isFacebookHost(runCatching { URI(it).host }.getOrNull()) }) {
             cm.getCookie(u)?.split(";")?.map { it.trim() }?.filter { it.contains("=") }?.forEach { c ->
                 pairs[c.substringBefore("=")] = c.substringAfter("=")
             }

@@ -28,6 +28,8 @@ import com.klipzu.app.engine.ErrorKind
 import com.klipzu.app.engine.Errors
 import com.klipzu.app.engine.Media
 import com.klipzu.app.engine.MediaCollection
+import com.klipzu.app.engine.OwnSiteCookies.Companion.mediaHeaders
+import com.klipzu.app.engine.OwnSiteCookies.Companion.ownSiteCookies
 import com.klipzu.app.engine.Photo
 import com.klipzu.app.engine.Quality
 import com.klipzu.app.media.MotionPhoto
@@ -66,7 +68,7 @@ object Downloads {
     /** Earliest time an automatic retry may start. */
     private val retryAt = ConcurrentHashMap<String, Long>()
     private val http by lazy {
-        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).ownSiteCookies().build()
     }
     private lateinit var app: Context
     @Volatile private var settings = AppSettings()
@@ -99,8 +101,15 @@ object Downloads {
 
     /** Deletes partial downloads that no queued or paused item owns any more (never saved media). */
     private fun cleanOrphans() {
-        val keep = History.items.value.filter { it.isPending }.map { it.id }.toSet()
-        File(app.cacheDir, "dl").listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() }
+        File(app.cacheDir, "dl").listFiles()?.filter { it.name !in partialsToKeep() }?.forEach { it.deleteRecursively() }
+    }
+
+    /** Items whose unfinished files are still useful: unfinished ones, and recent ones the network stopped (Retry resumes them). */
+    private fun partialsToKeep(): Set<String> {
+        val recent = System.currentTimeMillis() - 24 * 3600_000L
+        return History.items.value.filter {
+            it.isPending || (it.status == Status.FAILED && it.errorKind == ErrorKind.NETWORK.name && it.updatedAt > recent)
+        }.map { it.id }.toSet()
     }
 
     class Enqueued(val id: String, val duplicate: Boolean)
@@ -383,7 +392,7 @@ object Downloads {
                         } catch (e: EngineException) {
                             // If a signed Facebook direct stream expired, refresh via FacebookExtractor once.
                             if (com.klipzu.app.engine.FacebookUrl.normalize(item.url).isFacebook && Errors.isExpiredCdn(e.raw)) {
-                                work.listFiles()?.forEach { it.deleteRecursively() }
+                                // Same file at a new address: DirectDownloader checks that and carries on from its partial file.
                                 val fresh = com.klipzu.app.engine.FacebookExtractor.extract(
                                     url = item.url,
                                     cookieHeader = com.klipzu.app.data.SiteCookies.cookieHeaderFor(item.url)?.first,
@@ -477,6 +486,7 @@ object Downloads {
                     }
                     scope.launch { delay(wait + 200); retryAt.remove(id); pumpIfRunning() }
                 } else {
+                    keepWork = kind == ErrorKind.NETWORK
                     History.update(id) {
                         it.copy(
                             status = Status.FAILED, error = e.message ?: context.getString(R.string.err_download_failed),
@@ -593,9 +603,9 @@ object Downloads {
     /** Downloads [url] to [base] plus the right extension. Null if the site said no or returned non-media. */
     private fun fetch(url: String, headers: Map<String, String>, base: File, video: Boolean = false): File? {
         val req = Request.Builder().url(url).apply {
-            header("User-Agent", headers["User-Agent"] ?: UA)
-            header("Referer", headers["Referer"] ?: "https://www.tiktok.com/")
-            headers["Cookie"]?.let { header("Cookie", it) }
+            header("User-Agent", UA)
+            header("Referer", "https://www.tiktok.com/")
+            mediaHeaders(url, headers)
         }.build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
@@ -621,7 +631,7 @@ object Downloads {
 
     /** Partial downloads and other temporary files Klipzu made (never your saved media). */
     fun tempBytes(context: Context): Long {
-        val keep = History.items.value.filter { it.isPending }.map { it.id }.toSet()
+        val keep = partialsToKeep()
         return listOfNotNull(
             File(context.cacheDir, "dl").listFiles()?.filter { it.name !in keep }, File(context.cacheDir, "lookups").listFiles()?.toList(),
             File(context.cacheDir, "trim").listFiles()?.toList(), File(context.cacheDir, "update").listFiles()?.toList(),

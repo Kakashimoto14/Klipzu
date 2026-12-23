@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import com.klipzu.app.db.DownloadEntity
 import com.klipzu.app.db.KlipzuDb
+import com.klipzu.app.engine.OwnSiteCookies.Companion.withoutCookies
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +104,12 @@ data class DownloadItem(
     val isPending get() = isActive || status == Status.PAUSED
     /** True when download transfer finished and Klipzu is merging, converting, verifying, or saving. */
     val isProcessing get() = status == Status.RUNNING && stageCode in setOf("MERGING", "CONVERTING", "VERIFYING", "SAVING", "POST_PROCESSING")
+    /** The item as it may be written down: sign-in cookies stay in memory, out of the database and its backups. */
+    fun withoutCookies(): DownloadItem = copy(
+        directHeaders = directHeaders.withoutCookies(),
+        photoItems = photoItems.map { it.copy(headers = it.headers.withoutCookies(), motionHeaders = it.motionHeaders.withoutCookies()) },
+    )
+
     val firstUri: Uri? get() = files.firstOrNull()?.uri?.let(Uri::parse)
 
     /** Same link, same choice: queuing it again would make a duplicate. */
@@ -135,9 +142,15 @@ object History {
                 val database = KlipzuDb.get(app).also { db = it }
                 val dao = database.downloads()
                 if (dao.count() == 0) migrateLegacy(app, database)
-                val restored = dao.all().mapNotNull { e -> runCatching { json.decodeFromString<DownloadItem>(e.payload) }.getOrNull() }
+                val saved = dao.all().mapNotNull { e -> runCatching { json.decodeFromString<DownloadItem>(e.payload) }.getOrNull() }
+                // Klipzu 1.5.0 and older saved some downloads with their sign-in cookies: take them out.
+                val restored = saved.map { it.withoutCookies() }
+                val leaky = saved.zip(restored).filter { (old, clean) -> old != clean }.map { it.second.id }.toSet()
                 _items.value = Queue.recoverAfterRestart(restored)
-                dao.upsert(_items.value.filter { it.status != restored.firstOrNull { r -> r.id == it.id }?.status }.map(::entity))
+                val before = restored.associate { it.id to it.status }
+                dao.upsert(_items.value.filter { it.id in leaky || it.status != before[it.id] }.map(::entity))
+                // Rewritten rows leave their old text in the file's free space until it is compacted.
+                if (leaky.isNotEmpty()) runCatching { database.compact() }.onFailure { Log.w(TAG, "couldn't compact the database", it) }
             } catch (t: Throwable) {
                 Log.e(TAG, "couldn't load history", t)
             } finally {
@@ -182,7 +195,7 @@ object History {
 
     internal fun entity(item: DownloadItem) = DownloadEntity(
         id = item.id, url = item.url, title = item.title, kind = item.kind, status = item.status.name,
-        createdAt = item.createdAt, updatedAt = item.updatedAt, payload = json.encodeToString(item),
+        createdAt = item.createdAt, updatedAt = item.updatedAt, payload = json.encodeToString(item.withoutCookies()),
     )
 
     private fun touched(id: String) { dirty.trySend(id) }
