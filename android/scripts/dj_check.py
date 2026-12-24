@@ -43,6 +43,8 @@ def check(path):
     print(f"recorded {len(x) / RATE:.1f} s, {len(a)} beats of A, {len(b)} beats of B, loudest {np.abs(x).max():.2f}")
     if len(x) < RATE * 25 or len(a) < 20 or len(b) < 20:
         sys.exit("the recording misses a song")
+    print("beats of A, in ms:", *(a * 1000).astype(int))
+    print("beats of B, in ms:", *(b * 1000).astype(int))
     both = [(t, min(b - t, key=abs)) for t in a if b[0] <= t <= b[-1]]
     print("B after A, in ms:", " ".join(f"{t:.0f}s:{d * 1000:+.0f}" for t, d in both[::3]))
     length = lambda v: np.median(np.diff(v)) * 1000

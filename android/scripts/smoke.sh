@@ -96,6 +96,7 @@ dj_mix() {
   sleep 6
   local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
   adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/mix.m4a || return 1
+  adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
   $dj check /tmp/dj/mix.m4a
 }
 if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi

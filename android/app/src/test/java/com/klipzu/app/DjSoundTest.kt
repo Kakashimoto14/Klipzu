@@ -1,10 +1,17 @@
 package com.klipzu.app
 
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessingPipeline
+import androidx.media3.common.audio.AudioProcessor
+import com.google.common.collect.ImmutableList
+import com.klipzu.app.dj.DeckAudioChain
+import com.klipzu.app.dj.DjAudioProcessor
 import com.klipzu.app.dj.DjFxParams
 import com.klipzu.app.dj.DjDsp
 import com.klipzu.app.dj.DjLooper
 import com.klipzu.app.dj.DjMath
 import com.klipzu.app.dj.MixTimeline
+import com.klipzu.app.dj.PcmTap
 import com.klipzu.app.dj.TrackAnalyzer
 import com.klipzu.app.dj.TrackInfo
 import com.klipzu.app.dj.TrackStore
@@ -13,6 +20,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import kotlin.math.PI
 import kotlin.math.abs
@@ -134,6 +143,30 @@ class DjSoundTest {
         assertTrue(out[5_000 * 2] > 10_000)
         assertEquals(0, out[30_000 * 2].toInt())
         assertTrue(out[53_000 * 2] > 10_000)
+    }
+
+    /** The recording went out of time with every small speed correction. */
+    @Test fun aSpeedChangeDoesNotMoveASongInTheRecording() {
+        var restarts = 0; var frames = 0
+        val tap = PcmTap({ true }, { restarts++ }) { _, n, _, _ -> frames += n }
+        val chain = AudioProcessingPipeline(ImmutableList.copyOf(DeckAudioChain(DjAudioProcessor(), tap).audioProcessors))
+        fun play() {
+            chain.queueInput(ByteBuffer.allocateDirect(4_410 * 4).order(ByteOrder.nativeOrder()))
+            while (chain.output.hasRemaining()) chain.output.run { position(limit()) }
+        }
+        chain.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
+        chain.flush()
+        play()
+        assertEquals(1, restarts)
+        // How the player changes the speed: it plays out what it has, then goes on.
+        chain.queueEndOfStream()
+        while (!chain.isEnded) chain.output.run { position(limit()) }
+        chain.flush()
+        play()
+        assertEquals(1, restarts)
+        assertEquals(8_820, frames)
+        chain.flush() // a seek
+        assertEquals(2, restarts)
     }
 
     @Test fun bassOutRemovesTheBass() {

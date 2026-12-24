@@ -504,7 +504,16 @@ class PcmTap(
         if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) inputAudioFormat
         else AudioProcessor.AudioFormat.NOT_SET
 
-    override fun onFlush() = onRestart()
+    private var ended = false
+
+    override fun onQueueEndOfStream() { ended = true }
+
+    // A seek throws away what was still to come. A speed change plays everything out first, and the sound goes on
+    // without a gap: putting it at the current time again would shift the song in the recording.
+    override fun onFlush() {
+        if (!ended) onRestart()
+        ended = false
+    }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()

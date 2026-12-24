@@ -111,6 +111,8 @@ class MixRecorder(context: Context) {
     @Volatile private var run: Run? = null
     private var job: Job? = null
     val recording get() = run != null
+    /** How far the recording is. */
+    fun nowMs() = run?.let { it.now() * 1000 / it.timeline.rate } ?: 0L
 
     /** Adds sound to the recording, if there is one. Any thread. */
     fun write(source: MixTimeline.Source, pcm: FloatArray, frames: Int, channels: Int, rate: Int, gain: Float) {

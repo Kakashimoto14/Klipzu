@@ -3,6 +3,7 @@ package com.klipzu.app.dj
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -435,6 +436,7 @@ class DjMixer(
         if (d.offsets.size < 9) return
         val off = d.offsets.sorted()[d.offsets.size / 2]
         d.offsets.clear()
+        Log.i("KlipzuDj", "beat of ${d.id}: ${off.toInt()} ms off at ${recorder.nowMs()}")
         when {
             abs(off) < 15f -> d.settleAt = t + 2_000
             abs(off) > 90f && d.jumpsLeft > 0 -> {
@@ -656,6 +658,7 @@ class DjMixer(
     /** Positions for the screen, as often as it draws. */
     fun refresh() = decks.forEach { d -> if (d.isPlaying) d.posMs = d.position() }
 
+    private var probe = 0
     fun tick() {
         for (d in decks) {
             d.posMs = d.position()
@@ -669,6 +672,8 @@ class DjMixer(
                 d.loopBase = back - done
             }
         }
+        // TEMPORARY: where each song is, to compare with the recording.
+        if (recording && ++probe % 10 == 0) Log.i("KlipzuDj", "probe ${recorder.nowMs()} A ${a.player.currentPosition} ${a.isPlaying} B ${b.player.currentPosition} ${b.isPlaying}")
         decks.forEach(::keepBeat)
         stepFade()
         autoDjStep()
