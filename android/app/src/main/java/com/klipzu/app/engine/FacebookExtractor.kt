@@ -1,5 +1,6 @@
 package com.klipzu.app.engine
 
+import com.klipzu.app.engine.OwnSiteCookies.Companion.ownSiteCookies
 import kotlinx.coroutines.Dispatchers
 import okio.ByteString.Companion.decodeBase64
 import kotlinx.coroutines.async
@@ -36,6 +37,7 @@ object FacebookExtractor {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
+            .ownSiteCookies(saved = false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
@@ -45,6 +47,7 @@ object FacebookExtractor {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
+            .ownSiteCookies(saved = false)
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .build()
@@ -197,7 +200,7 @@ object FacebookExtractor {
 
         // Probe exact sizes in parallel via HEAD (bounded 6s timeout).
         val sizedTracks = probeSizes(parsed.tracks, cookieHeader)
-        buildMedia(canonicalUrl, parsed.copy(tracks = sizedTracks), fallbackTitle, cookieHeader)
+        buildMedia(canonicalUrl, parsed.copy(tracks = sizedTracks), fallbackTitle)
     }
 
     /**
@@ -239,7 +242,7 @@ object FacebookExtractor {
             durationSec = durationSec,
             tracks = sized,
         )
-        buildMedia(norm.url, page, title, cookieHeader)
+        buildMedia(norm.url, page, title)
     }
 
     private fun fetchHtml(url: String, cookieHeader: String?): String? {
@@ -254,7 +257,7 @@ object FacebookExtractor {
             .header("Sec-Fetch-User", "?1")
             .header("Upgrade-Insecure-Requests", "1")
             .apply {
-                if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
+                facebookCookie(cookieHeader)
             }
             .get()
             .build()
@@ -439,14 +442,19 @@ object FacebookExtractor {
         }.awaitAll()
     }
 
+    /** Lets [header] reach Facebook's own hosts only, never the CDN or wherever a redirect leads. */
+    private fun Request.Builder.facebookCookie(header: String?) = apply {
+        if (!header.isNullOrBlank()) {
+            tag(OwnSiteCookies.OwnCookie::class.java, OwnSiteCookies.OwnCookie(header) { it.isHttps && FacebookUrl.isFacebookHost(it.host) })
+        }
+    }
+
     private fun headContentLength(url: String, cookieHeader: String?): Long? {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", MEDIA_FETCH_UA)
             .apply {
-                if (!cookieHeader.isNullOrBlank() && FacebookUrl.isFacebookHost(runCatching { URI(url).host }.getOrNull())) {
-                    header("Cookie", cookieHeader)
-                }
+                facebookCookie(cookieHeader)
             }
             .head()
             .build()
@@ -464,7 +472,6 @@ object FacebookExtractor {
         canonicalUrl: String,
         page: ParsedPage,
         fallbackTitle: String?,
-        cookieHeader: String?,
     ): Media {
         val audioTracks = page.tracks.filter { it.isAudio }
         val bestAudio = audioTracks.maxByOrNull { it.bitrateKbps ?: (it.sizeBytes?.toDouble() ?: 0.0) }
@@ -473,7 +480,6 @@ object FacebookExtractor {
         val headers = buildMap {
             put("User-Agent", MEDIA_FETCH_UA)
             put("Referer", "https://www.facebook.com/")
-            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
         }
 
         // Prefer combined progressive tracks at equal resolution (no merge needed!), then highest-bitrate H.264 DASH track.

@@ -33,7 +33,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 # Lookups are the slow part (seconds each). Cap how many run at once so a
 # burst of requests can't starve downloads on a small box.
 _lookup_slots = asyncio.Semaphore(4)
-_http: httpx.AsyncClient | None = None
+_http: httpx.Client | None = None
 
 
 async def _janitor() -> None:
@@ -51,7 +51,7 @@ async def _janitor() -> None:
 async def lifespan(_: FastAPI):
     global _http
     settings.work_dir.mkdir(parents=True, exist_ok=True)
-    _http = httpx.AsyncClient(timeout=15, follow_redirects=True, limits=httpx.Limits(max_connections=20))
+    _http = httpx.Client(timeout=15, follow_redirects=True, limits=httpx.Limits(max_connections=20))
     task = asyncio.create_task(_janitor())
     log.info("Klipzu %s ready (work dir %s)", __version__, settings.work_dir)
     for tool in ("ffmpeg", "deno"):
@@ -61,7 +61,7 @@ async def lifespan(_: FastAPI):
         yield
     finally:
         task.cancel()
-        await _http.aclose()
+        _http.close()
         jobs.shutdown()
 
 
@@ -284,7 +284,8 @@ async def api_image(entry_id: str, index: int):
 
 async def _proxy_image(entry, url: str) -> Response:
     assert _http is not None
-    content, ctype = await media.stream_remote_image(_http, url, media.request_headers(entry.platform))
+    content, ctype = await asyncio.to_thread(
+        media.fetch_remote_image, _http, url, media.request_headers(entry.platform))
     return Response(content, media_type=ctype, headers={"Cache-Control": "private, max-age=600"})
 
 

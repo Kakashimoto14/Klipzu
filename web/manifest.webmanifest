@@ -1,7 +1,7 @@
 {
   "name": "Klipzu",
   "short_name": "Klipzu",
-  "description": "Save TikTok, YouTube, Instagram, Facebook, X and other videos without watermark, as MP3, or as photos.",
+  "description": "Save TikTok, Instagram, Facebook, X and other videos without watermark, as MP3, or as photos.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

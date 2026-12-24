@@ -11,7 +11,7 @@ plugins {
 
 // One place to bump for a release: CI publishes a GitHub release for every
 // new versionName that lands on main, and the app updates itself from it.
-val appVersionName = "1.5.0"
+val appVersionName = "1.5.1"
 val appVersionCode = appVersionName.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
 
 // Release signing comes from CI (see .github/workflows/android.yml).
@@ -30,7 +30,9 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
-        buildConfigField("String", "UPDATE_REPO", "\"Kakashimoto14/Klipzu\"")
+        // Where the app looks for updates; the newest release wins. klipzu-releases holds only the
+        // APKs, so updates keep working when the code's own repository isn't public.
+        buildConfigField("String", "UPDATE_REPOS", "\"Kakashimoto14/klipzu-releases,Kakashimoto14/Klipzu\"")
     }
 
     signingConfigs {
@@ -153,6 +155,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.1.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.15.1")
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("androidx.room:room-testing:$room")

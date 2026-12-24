@@ -655,7 +655,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    listOfNotNull(now.artist, now.album).joinToString(" · ").ifBlank { "Local audio" },
+                    listOfNotNull(now.artist, now.album).joinToString(" · ").ifBlank { stringResource(R.string.music_local) },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -700,7 +700,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                         Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.music_previous), Modifier.size(30.dp))
                     }
                     IconButton(onClick = { MusicPlayer.seekRelative(-10_000L); position = MusicPlayer.position() }, modifier = Modifier.size(42.dp)) {
-                        Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(26.dp))
+                        Icon(Icons.Rounded.Replay10, stringResource(R.string.back_10), Modifier.size(26.dp))
                     }
                     FilledIconButton(
                         onClick = MusicPlayer::toggle,
@@ -717,7 +717,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                         )
                     }
                     IconButton(onClick = { MusicPlayer.seekRelative(10_000L); position = MusicPlayer.position() }, modifier = Modifier.size(42.dp)) {
-                        Icon(Icons.Rounded.Forward10, "Forward 10 seconds", Modifier.size(26.dp))
+                        Icon(Icons.Rounded.Forward10, stringResource(R.string.forward_10), Modifier.size(26.dp))
                     }
                     IconButton(onClick = MusicPlayer::next, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.Rounded.SkipNext, stringResource(R.string.music_next), Modifier.size(30.dp))
@@ -761,7 +761,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                         }
                     }
                     Box {
-                        val sleepLabel = if (sleepLeftSec > 0) "${sleepLeftSec / 60}:${(sleepLeftSec % 60).toString().padStart(2, '0')}" else "Sleep"
+                        val sleepLabel = if (sleepLeftSec > 0) "${sleepLeftSec / 60}:${(sleepLeftSec % 60).toString().padStart(2, '0')}" else stringResource(R.string.music_sleep)
                         PlayerActionPill(
                             icon = Icons.Rounded.Bedtime,
                             label = sleepLabel,
@@ -769,9 +769,9 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                             onClick = { sleepMenu = true },
                         )
                         DropdownMenu(sleepMenu, { sleepMenu = false }) {
-                            listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 45 to "45 min", 60 to "60 min").forEach { (mins, lbl) ->
+                            listOf(0, 15, 30, 45, 60).forEach { mins ->
                                 DropdownMenuItem(
-                                    text = { Text(lbl) },
+                                    text = { Text(if (mins == 0) stringResource(R.string.off) else stringResource(R.string.n_min, mins)) },
                                     onClick = { MusicPlayer.setSleepTimer(mins); sleepMenu = false },
                                 )
                             }
@@ -779,7 +779,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                     }
                     PlayerActionPill(
                         icon = Icons.Rounded.GraphicEq,
-                        label = "Mixer",
+                        label = stringResource(R.string.mixer),
                         active = false,
                         onClick = { com.klipzu.app.audio.MixerActivity.start(context) },
                     )

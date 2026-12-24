@@ -24,6 +24,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -33,7 +34,7 @@ import java.util.concurrent.TimeUnit
 data class UpdateInfo(val version: String, val notes: String, val apkUrl: String, val size: Long, val sha256: String? = null)
 
 /**
- * Updates Klipzu from the GitHub releases of the Klipzu repo.
+ * Updates Klipzu from GitHub releases (see UPDATE_REPOS in build.gradle.kts).
  * After the first update Klipzu is the "installer of record", and on
  * Android 12+ later updates install without a confirmation tap.
  */
@@ -59,19 +60,8 @@ object AppUpdater {
     suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
         _state.value = State.Checking
         try {
-            val req = Request.Builder()
-                .url("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest")
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "Klipzu-Android")
-                .build()
-            val body = http.newCall(req).execute().use { r ->
-                if (r.code == 404) { _state.value = State.UpToDate; return@withContext null }
-                if (r.code == 403 || r.code == 429) error("GitHub is busy right now. Klipzu will try again later.")
-                if (!r.isSuccessful) error("GitHub answered ${r.code}")
-                r.body!!.string()
-            }
-            val release = json.parseToJsonElement(body).jsonObject
-            val tag = (release["tag_name"] as? JsonPrimitive)?.contentOrNull.orEmpty().removePrefix("v")
+            val release = newestRelease()
+            val tag = release.tag()
             if (!isNewer(tag, currentVersion())) { _state.value = State.UpToDate; return@withContext null }
             val assets = (release["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
             fun JsonObject.name() = (this["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -98,6 +88,34 @@ object AppUpdater {
                 if (t is IllegalStateException) t.message.orEmpty() else "Couldn't check for updates. Check your connection."
             )
             null
+        }
+    }
+
+    private fun JsonObject.tag() = (this["tag_name"] as? JsonPrimitive)?.contentOrNull.orEmpty().removePrefix("v")
+
+    /**
+     * The newest release across every place Klipzu publishes to. One place being missing, private
+     * or busy doesn't matter while another one answers.
+     */
+    private suspend fun newestRelease(): JsonObject = coroutineScope {
+        val answers = BuildConfig.UPDATE_REPOS.split(",").map { repo -> async { runCatching { latestRelease(repo) } } }.awaitAll()
+        val found = answers.mapNotNull { it.getOrNull() }
+        UpdateCheck.newest(found.map { it.tag() })?.let { found[it] }
+            ?: throw answers.firstNotNullOfOrNull { it.exceptionOrNull() } ?: IllegalStateException("Couldn't find Klipzu's updates.")
+    }
+
+    /** [repo]'s latest release, or null when it has none (or isn't public). */
+    private fun latestRelease(repo: String): JsonObject? {
+        val req = Request.Builder()
+            .url("https://api.github.com/repos/$repo/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "Klipzu-Android")
+            .build()
+        return http.newCall(req).execute().use { r ->
+            if (r.code == 404) return null
+            if (r.code == 403 || r.code == 429) error("GitHub is busy right now. Klipzu will try again later.")
+            if (!r.isSuccessful) error("GitHub answered ${r.code}")
+            json.parseToJsonElement(r.body!!.string()).jsonObject
         }
     }
 

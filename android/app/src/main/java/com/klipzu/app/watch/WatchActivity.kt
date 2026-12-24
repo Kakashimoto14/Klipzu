@@ -1,5 +1,6 @@
 package com.klipzu.app.watch
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -18,6 +19,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -119,10 +121,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -130,9 +134,11 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.klipzu.app.R
 import com.klipzu.app.data.AppSettings
 import com.klipzu.app.data.Profile
 import com.klipzu.app.data.Settings
@@ -145,6 +151,7 @@ import com.klipzu.app.engine.SearchVideo
 import com.klipzu.app.engine.WatchQueueItem
 import com.klipzu.app.engine.WatchStream
 import com.klipzu.app.engine.WatchStreamData
+import com.klipzu.app.playback.ScreenPlaybackService
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.Pill
 import com.klipzu.app.ui.theme.Brand
@@ -169,6 +176,7 @@ import kotlinx.serialization.json.Json
 class WatchActivity : ComponentActivity() {
 
     private lateinit var player: ExoPlayer
+    private var session: MediaSession? = null
     private lateinit var appSettings: Settings
     private var resolveJob: Job? = null
 
@@ -203,7 +211,8 @@ class WatchActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Dark behind both system bars whatever the theme, so their icons must be light.
+        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT).let { enableEdgeToEdge(it, it) }
         volumeControlStream = AudioManager.STREAM_MUSIC
         appSettings = Settings(applicationContext)
 
@@ -213,9 +222,19 @@ class WatchActivity : ComponentActivity() {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(10_000L)
             .setSeekForwardIncrementMs(10_000L)
             .build()
+
+        session = MediaSession.Builder(this, player).setId("watch")
+            .setSessionActivity(
+                PendingIntent.getActivity(
+                    this, 9, Intent(this, WatchActivity::class.java).setAction(ACTION_RETURN).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            )
+            .build().also { ScreenPlaybackService.attach(this, it) }
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -246,7 +265,7 @@ class WatchActivity : ComponentActivity() {
                     attemptedStreamIndices.add(nextIdx)
                     playStream(streams[nextIdx], seekMs = player.currentPosition.coerceAtLeast(0L))
                 } else {
-                    resolveError = "Stream hiccup (${error.errorCodeName}). Tap Retry to reload."
+                    resolveError = getString(R.string.watch_err_stream, error.errorCodeName)
                 }
             }
         })
@@ -263,6 +282,8 @@ class WatchActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Tapped the playback notification: the video is already here.
+        if (intent.action == ACTION_RETURN) return
         setIntent(intent)
         parseIntentAndLoad(intent)
     }
@@ -282,8 +303,10 @@ class WatchActivity : ComponentActivity() {
 
     private fun loadVideo(item: WatchQueueItem) {
         resolveJob?.cancel()
-        player.stop()
-        player.clearMediaItems()
+        // Listening with the screen off: the next video is only listened to as well, and the ended
+        // one stays loaded meanwhile, because Android ends background playback of an empty player.
+        val listening = activeStream?.isAudioOnly == true
+        if (listening) player.pause() else { player.stop(); player.clearMediaItems() }
         currentItem = item
         streamData = null
         activeStream = null
@@ -306,7 +329,8 @@ class WatchActivity : ComponentActivity() {
                 streamData = data
                 resolving = false
                 // Default to 720p (or highest <= 720p, else first available) for fast, crisp start
-                val preferredIdx = data.streams.indexOfFirst { !it.isAudioOnly && it.height <= 720 }
+                val preferredIdx = data.streams.indexOfFirst { it.isAudioOnly }.takeIf { listening && it >= 0 }
+                    ?: data.streams.indexOfFirst { !it.isAudioOnly && it.height <= 720 }
                     .takeIf { it >= 0 }
                     ?: data.streams.indexOfFirst { !it.isAudioOnly }.takeIf { it >= 0 }
                     ?: 0
@@ -315,7 +339,7 @@ class WatchActivity : ComponentActivity() {
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 resolving = false
-                resolveError = t.message ?: "Couldn't load this video right now. Tap Retry."
+                resolveError = t.message ?: getString(R.string.watch_err_load)
             }
         }
     }
@@ -330,17 +354,27 @@ class WatchActivity : ComponentActivity() {
             .apply {
                 if (stream.headers.isNotEmpty()) setDefaultRequestProperties(stream.headers)
             }
+        fun source(url: String) = ProgressiveMediaSource.Factory(factory).createMediaSource(
+            MediaItem.Builder().setUri(url)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(streamData?.title ?: currentItem?.title)
+                        .setArtworkUri((streamData?.thumbnail ?: currentItem?.thumbnail)?.let(Uri::parse))
+                        .build()
+                )
+                .build()
+        )
         val mediaSource = when {
             stream.isAudioOnly && stream.audioUrl != null -> {
-                ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(stream.audioUrl))
+                source(stream.audioUrl)
             }
             stream.videoUrl != null && stream.audioUrl != null -> {
-                val vSrc = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(stream.videoUrl))
-                val aSrc = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(stream.audioUrl))
+                val vSrc = source(stream.videoUrl)
+                val aSrc = source(stream.audioUrl)
                 MergingMediaSource(vSrc, aSrc)
             }
             stream.videoUrl != null -> {
-                ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(stream.videoUrl))
+                source(stream.videoUrl)
             }
             else -> return
         }
@@ -348,7 +382,8 @@ class WatchActivity : ComponentActivity() {
         player.setPlaybackSpeed(speed)
         player.repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.prepare()
-        player.play()
+        // A video that finished loading after you left waits for you instead of playing unseen.
+        player.playWhenReady = stream.isAudioOnly || inPip || lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     }
 
     private fun playNextInQueue() {
@@ -404,6 +439,8 @@ class WatchActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         if (isInPictureInPictureMode) controlsVisible = false
+        // The small window was closed (not opened up again): stop, or the sound would go on.
+        else if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) player.pause()
     }
 
     override fun onStop() {
@@ -413,6 +450,8 @@ class WatchActivity : ComponentActivity() {
 
     override fun onDestroy() {
         resolveJob?.cancel()
+        session?.let { ScreenPlaybackService.detach(it); it.release() }
+        session = null
         player.release()
         super.onDestroy()
     }
@@ -420,14 +459,14 @@ class WatchActivity : ComponentActivity() {
     private fun quickSaveAudio() {
         val media = streamData?.media
         if (media == null) {
-            Toast.makeText(this, "Waiting for video info…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.watch_waiting_info), Toast.LENGTH_SHORT).show()
             return
         }
         val opt = media.audioOptions.firstOrNull { it.isRecommended } ?: media.audioOptions.firstOrNull()
         val res = Downloads.enqueue(applicationContext, media, Media.Kind.AUDIO, null, profile = Profile.AUDIO_ONLY, audioOption = opt)
         Toast.makeText(
             this,
-            if (res.duplicate) "Already in Downloads" else "Saving MP3 to Downloads…",
+            if (res.duplicate) getString(R.string.toast_already) else getString(R.string.watch_saving_mp3),
             Toast.LENGTH_SHORT,
         ).show()
     }
@@ -436,7 +475,7 @@ class WatchActivity : ComponentActivity() {
         val url = currentItem?.url ?: return
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("Video link", url))
-        Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.toast_link_copied), Toast.LENGTH_SHORT).show()
     }
 
     private fun shareCurrentVideo() {
@@ -446,7 +485,7 @@ class WatchActivity : ComponentActivity() {
             putExtra(Intent.EXTRA_SUBJECT, item.title)
             putExtra(Intent.EXTRA_TEXT, item.url)
         }
-        startActivity(Intent.createChooser(intent, "Share video"))
+        startActivity(Intent.createChooser(intent, getString(R.string.share_video)))
     }
 
     @kotlin.OptIn(ExperimentalMaterial3Api::class)
@@ -532,7 +571,7 @@ class WatchActivity : ComponentActivity() {
             val streams = streamData?.streams.orEmpty()
             AlertDialog(
                 onDismissRequest = { showQualityDialog = false },
-                title = { Text("Playback quality") },
+                title = { Text(getString(R.string.watch_quality)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         streams.forEachIndexed { idx, st ->
@@ -562,14 +601,14 @@ class WatchActivity : ComponentActivity() {
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { showQualityDialog = false }) { Text("Close") } },
+                confirmButton = { TextButton(onClick = { showQualityDialog = false }) { Text(getString(R.string.close)) } },
             )
         }
 
         if (showSpeedDialog) {
             AlertDialog(
                 onDismissRequest = { showSpeedDialog = false },
-                title = { Text("Playback speed") },
+                title = { Text(getString(R.string.playback_speed)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SPEEDS.forEach { sp ->
@@ -585,7 +624,7 @@ class WatchActivity : ComponentActivity() {
                                 },
                             ) {
                                 Text(
-                                    if (sp == 1f) "1× (Normal)" else "${sp}×",
+                                    if (sp == 1f) getString(R.string.speed_normal) else "${sp}×",
                                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
                                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -594,7 +633,7 @@ class WatchActivity : ComponentActivity() {
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { showSpeedDialog = false }) { Text("Close") } },
+                confirmButton = { TextButton(onClick = { showSpeedDialog = false }) { Text(getString(R.string.close)) } },
             )
         }
 
@@ -611,7 +650,7 @@ class WatchActivity : ComponentActivity() {
                         val res = Downloads.enqueue(applicationContext, media, Media.Kind.VIDEO, q, profile = Profile.CUSTOM)
                         Toast.makeText(
                             this@WatchActivity,
-                            if (res.duplicate) "Already in Downloads" else "Downloading ${q?.label ?: "video"}…",
+                            if (res.duplicate) getString(R.string.toast_already) else getString(R.string.toast_downloading_x, q?.label ?: getString(R.string.kind_video)),
                             Toast.LENGTH_SHORT,
                         ).show()
                     },
@@ -620,7 +659,7 @@ class WatchActivity : ComponentActivity() {
                         val res = Downloads.enqueue(applicationContext, media, Media.Kind.AUDIO, null, profile = Profile.AUDIO_ONLY, audioOption = opt)
                         Toast.makeText(
                             this@WatchActivity,
-                            if (res.duplicate) "Already in Downloads" else "Downloading ${opt.label}…",
+                            if (res.duplicate) getString(R.string.toast_already) else getString(R.string.toast_downloading_x, opt.label),
                             Toast.LENGTH_SHORT,
                         ).show()
                     },
@@ -673,7 +712,7 @@ class WatchActivity : ComponentActivity() {
                 ) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Headphones, null, tint = Brand.Lime)
-                        Text("Audio-Only Mode", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                        Text(getString(R.string.watch_audio_only), color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -722,7 +761,7 @@ class WatchActivity : ComponentActivity() {
                 ) {
                     CircularProgressIndicator(Modifier.size(38.dp), color = Brand.Lime, strokeWidth = 3.dp)
                     if (resolving) {
-                        Text("Loading ad-free stream…", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        Text(getString(R.string.watch_loading), color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -744,7 +783,7 @@ class WatchActivity : ComponentActivity() {
                         Button(onClick = { currentItem?.let(::loadVideo) }) {
                             Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Retry")
+                            Text(getString(R.string.retry))
                         }
                     }
                 }
@@ -760,7 +799,7 @@ class WatchActivity : ComponentActivity() {
                 Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.72f)) {
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (boost2x) Icon(Icons.Rounded.FastForward, null, Modifier.size(15.dp), tint = Brand.Lime)
-                        Text(if (boost2x) "2× Speed" else hudText.orEmpty(), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        Text(if (boost2x) getString(R.string.speed_2x) else hudText.orEmpty(), color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -787,7 +826,7 @@ class WatchActivity : ComponentActivity() {
                             if (isLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                             else finish()
                         }) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, getString(R.string.back), tint = Color.White)
                         }
                         if (isLandscape) {
                             Text(
@@ -808,7 +847,7 @@ class WatchActivity : ComponentActivity() {
                                 modifier = Modifier.clip(CircleShape).clickable { showQualityDialog = true; bumpControls() },
                             ) {
                                 Text(
-                                    activeStream?.label ?: "Auto",
+                                    activeStream?.label ?: getString(R.string.auto),
                                     color = Brand.Lime,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
@@ -818,14 +857,14 @@ class WatchActivity : ComponentActivity() {
                         }
                         if (Build.VERSION.SDK_INT >= 26) {
                             IconButton(onClick = { enterPip() }) {
-                                Icon(Icons.Rounded.PictureInPictureAlt, "Picture-in-Picture", tint = Color.White, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.PictureInPictureAlt, getString(R.string.watch_pip), tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                         }
                         if (isLandscape) {
                             IconButton(onClick = { landscapeShowPanel = !landscapeShowPanel; bumpControls() }) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ViewSidebar,
-                                    "Toggle tools & Up Next",
+                                    getString(R.string.watch_toggle_panel),
                                     tint = if (landscapeShowPanel) Brand.Lime else Color.White,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -844,7 +883,7 @@ class WatchActivity : ComponentActivity() {
                                 onClick = { player.seekBack(); positionMs = player.currentPosition; bumpControls() },
                                 modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                             ) {
-                                Icon(Icons.Rounded.Replay10, "-10s", tint = Color.White, modifier = Modifier.size(26.dp))
+                                Icon(Icons.Rounded.Replay10, getString(R.string.back_10), tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                             Surface(
                                 shape = CircleShape,
@@ -857,7 +896,7 @@ class WatchActivity : ComponentActivity() {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        if (isPlaying) "Pause" else "Play",
+                                        getString(if (isPlaying) R.string.pause else R.string.music_play),
                                         tint = Brand.Ink,
                                         modifier = Modifier.size(32.dp),
                                     )
@@ -867,7 +906,7 @@ class WatchActivity : ComponentActivity() {
                                 onClick = { player.seekForward(); positionMs = player.currentPosition; bumpControls() },
                                 modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                             ) {
-                                Icon(Icons.Rounded.Forward10, "+10s", tint = Color.White, modifier = Modifier.size(26.dp))
+                                Icon(Icons.Rounded.Forward10, getString(R.string.forward_10), tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                         }
                     }
@@ -893,13 +932,13 @@ class WatchActivity : ComponentActivity() {
                             Spacer(Modifier.weight(1f))
                             if (isLandscape) {
                                 IconButton(onClick = { zoomFill = !zoomFill; bumpControls() }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.AspectRatio, "Fit/Zoom", tint = if (zoomFill) Brand.Lime else Color.White, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.AspectRatio, getString(R.string.watch_fit_zoom), tint = if (zoomFill) Brand.Lime else Color.White, modifier = Modifier.size(18.dp))
                                 }
                             }
                             IconButton(onClick = { toggleFullscreenOrientation(); bumpControls() }, modifier = Modifier.size(32.dp)) {
                                 Icon(
                                     if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                    "Fullscreen",
+                                    getString(R.string.fullscreen),
                                     tint = Color.White,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -945,7 +984,7 @@ class WatchActivity : ComponentActivity() {
             item("meta") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Pill("AD-FREE", color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Pill(getString(R.string.ad_free), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
                         activeStream?.let {
                             Pill(it.label, color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)
                         }
@@ -958,9 +997,9 @@ class WatchActivity : ComponentActivity() {
                     )
                     val views = (data?.viewCount ?: item.viewCount)?.let { v ->
                         when {
-                            v >= 1_000_000L -> "${String.format(java.util.Locale.US, "%.1f", v / 1_000_000.0)}M views"
-                            v >= 1_000L -> "${v / 1_000L}K views"
-                            else -> "$v views"
+                            v >= 1_000_000L -> getString(R.string.n_views, "${String.format(java.util.Locale.US, "%.1f", v / 1_000_000.0)}M")
+                            v >= 1_000L -> getString(R.string.n_views, "${v / 1_000L}K")
+                            else -> getString(R.string.n_views, "$v")
                         }
                     }
                     val meta = listOfNotNull(data?.channel ?: item.channel, views, Format.uploadDate(data?.uploadDate)).joinToString(" · ")
@@ -978,47 +1017,47 @@ class WatchActivity : ComponentActivity() {
                 ) {
                     ToolPill(
                         icon = Icons.Rounded.Download,
-                        label = "Download",
+                        label = getString(R.string.download),
                         primary = true,
                         enabled = data != null,
                         onClick = { showDownloadSheet = true },
                     )
                     ToolPill(
                         icon = Icons.Rounded.MusicNote,
-                        label = "Save MP3",
+                        label = getString(R.string.watch_save_mp3),
                         enabled = data != null,
                         onClick = { quickSaveAudio() },
                     )
                     ToolPill(
                         icon = Icons.Rounded.HighQuality,
-                        label = activeStream?.label ?: "Quality",
+                        label = activeStream?.label ?: getString(R.string.quality),
                         enabled = data != null,
                         onClick = { showQualityDialog = true },
                     )
                     ToolPill(
                         icon = Icons.Rounded.Speed,
-                        label = if (speed == 1f) "Speed" else "${speed}×",
+                        label = if (speed == 1f) getString(R.string.speed) else "${speed}×",
                         active = speed != 1f,
                         onClick = { showSpeedDialog = true },
                     )
                     ToolPill(
                         icon = Icons.Rounded.Repeat,
-                        label = "Loop",
+                        label = getString(R.string.loop),
                         active = loopEnabled,
                         onClick = {
                             loopEnabled = !loopEnabled
                             player.repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                            showHud(if (loopEnabled) "Loop ON" else "Loop OFF")
+                            showHud(if (loopEnabled) getString(R.string.loop_on) else getString(R.string.loop_off))
                         },
                     )
                     ToolPill(
                         icon = Icons.Rounded.Share,
-                        label = "Share",
+                        label = getString(R.string.share),
                         onClick = { shareCurrentVideo() },
                     )
                     ToolPill(
                         icon = Icons.Rounded.ContentCopy,
-                        label = "Copy link",
+                        label = getString(R.string.copy_link),
                         onClick = { copyCurrentLink() },
                     )
                 }
@@ -1028,7 +1067,7 @@ class WatchActivity : ComponentActivity() {
             if (data != null && data.chapters.isNotEmpty()) {
                 item("chapters") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Chapters", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(getString(R.string.player_chapters), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                             data.chapters.forEach { ch ->
                                 Surface(
@@ -1065,7 +1104,7 @@ class WatchActivity : ComponentActivity() {
                     ) {
                         Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Description", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                Text(getString(R.string.description), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                                 Icon(if (showDescription) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
                             }
                             Text(
@@ -1084,8 +1123,8 @@ class WatchActivity : ComponentActivity() {
             if (upNext.isNotEmpty()) {
                 item("upNextHead") {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Up next", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        Text("Auto-play", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(getString(R.string.up_next), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text(getString(R.string.auto_play), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(6.dp))
                         Switch(checked = autoPlayNext, onCheckedChange = { autoPlayNext = it })
                     }
@@ -1178,9 +1217,9 @@ class WatchActivity : ComponentActivity() {
                 .padding(horizontal = Space.screen, vertical = Space.s),
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
-            Text("Save to Klipzu Downloads", style = MaterialTheme.typography.titleLarge)
+            Text(getString(R.string.watch_save_title), style = MaterialTheme.typography.titleLarge)
             if (media.audioOptions.isNotEmpty()) {
-                Text("Audio / MP3", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(getString(R.string.audio_mp3), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     media.audioOptions.forEach { opt ->
                         val sel = pickedAudio == opt
@@ -1192,7 +1231,7 @@ class WatchActivity : ComponentActivity() {
                 }
             }
             if (media.qualities.isNotEmpty()) {
-                Text("Video", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(getString(R.string.kind_video), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     media.qualities.forEach { q ->
                         val sel = pickedVideo == q && pickedAudio == null
@@ -1212,7 +1251,7 @@ class WatchActivity : ComponentActivity() {
             ) {
                 Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(pickedAudio?.let { "Download ${it.label}" } ?: pickedVideo?.let { "Download ${it.label}" } ?: "Download")
+                Text(pickedAudio?.let { getString(R.string.download_x, it.label) } ?: pickedVideo?.let { getString(R.string.download_x, it.label) } ?: getString(R.string.download))
             }
             Spacer(Modifier.height(Space.m))
         }
@@ -1240,6 +1279,7 @@ class WatchActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_ITEM = "watch_item"
+        private const val ACTION_RETURN = "com.klipzu.app.watch.RETURN"
         private const val EXTRA_QUEUE = "watch_queue"
         private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         private val json = Json { ignoreUnknownKeys = true }

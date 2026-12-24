@@ -1,5 +1,7 @@
 package com.klipzu.app.ui.browser
 
+import android.content.Context
+import com.klipzu.app.R
 import com.klipzu.app.engine.Engine
 import com.klipzu.app.engine.FacebookUrl
 import java.net.URI
@@ -33,14 +35,14 @@ class MediaCandidateEngine(
     ) {
         val host: String get() = runCatching { URI(url).host?.lowercase()?.removePrefix("www.") }.getOrNull().orEmpty()
 
-        fun displayLabel(index: Int): String {
-            val typeLabel = when (kind) {
-                Kind.PAGE -> "Page video"
-                Kind.HLS -> "HLS stream"
-                Kind.DASH -> "DASH stream"
-                Kind.PROGRESSIVE_VIDEO -> "Video"
-                Kind.AUDIO -> "Audio"
-            }
+        fun displayLabel(context: Context): String {
+            val typeLabel = context.getString(when (kind) {
+                Kind.PAGE -> R.string.br_page_video
+                Kind.HLS -> R.string.br_kind_hls
+                Kind.DASH -> R.string.br_kind_dash
+                Kind.PROGRESSIVE_VIDEO -> R.string.kind_video
+                Kind.AUDIO -> R.string.kind_audio
+            })
             val q = qualityHint?.let { " $it" }.orEmpty()
             val dom = host.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
             return "$typeLabel$q$dom"

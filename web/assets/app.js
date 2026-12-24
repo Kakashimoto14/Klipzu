@@ -118,6 +118,9 @@ async function lookup(raw) {
   $(".btn-label", els.go).textContent = "Looking it up…";
   els.result.setAttribute("aria-busy", "true");
   els.result.replaceChildren($("#tpl-skeleton").content.cloneNode(true));
+  const slow = setTimeout(() => {
+    if (seq === lookupSeq) els.result.append(h("p", { class: "hint", role: "status" }, "Still working. If nobody used Klipzu for a while, the server needs up to a minute to wake up."));
+  }, 7000);
 
   try {
     const info = await api("/api/info", { method: "POST", body: JSON.stringify({ url }) });
@@ -127,6 +130,7 @@ async function lookup(raw) {
     if (seq !== lookupSeq) return;
     renderError(err.message, () => lookup(url));
   } finally {
+    clearTimeout(slow);
     if (seq === lookupSeq) {
       setBusy(els.go, false);
       $(".btn-label", els.go).textContent = "Get download";
@@ -226,7 +230,7 @@ function renderResult(info) {
   const duration = fmtDuration(info.duration);
   const thumb = h("div", { class: "thumb" },
     info.thumbnail ? h("img", { src: info.thumbnail, alt: "", loading: "eager", decoding: "async", width: "120", height: "160" }) : null,
-    duration ? h("span", { class: "badge" }, h("span", { class: "visually-hidden" }, "Length "), duration) : null,
+    duration && info.kind !== "images" ? h("span", { class: "badge" }, h("span", { class: "visually-hidden" }, "Length "), duration) : null,
     info.kind === "images" ? h("span", { class: "badge" }, `${info.images.length} photos`) : null,
   );
   const img = $("img", thumb);

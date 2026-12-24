@@ -94,7 +94,10 @@ object Engine {
     private val tempCookies = java.util.concurrent.ConcurrentHashMap<YoutubeDLRequest, File>()
 
     private suspend fun execInner(request: YoutubeDLRequest, processId: String?, onProgress: ((Tick) -> Unit)?): Run {
-        val warm = WarmEngine.run(request.buildCommand(), processId, onProgress?.let { cb -> { line: String -> Progress.parse(line)?.let(cb) } })
+        val warm = WarmEngine.run(request.buildCommand(), processId, onProgress?.let { cb ->
+            val parts = PartProgress()
+            ({ line: String -> parts.read(line)?.let(cb) })
+        })
         if (warm != null) {
             if (warm.code != 0) {
                 val raw = warm.err.ifBlank { warm.out }.ifBlank { "yt-dlp stopped (code ${warm.code})" }
@@ -103,7 +106,10 @@ object Engine {
             return Run(warm.out, warm.err)
         }
         return try {
-            val r = YoutubeDL.execute(request, processId, onProgress?.let { cb -> { p: Float, eta: Long, line: String -> cb(Progress.parse(line) ?: Tick(p, eta)) } })
+            val r = YoutubeDL.execute(request, processId, onProgress?.let { cb ->
+                val parts = PartProgress()
+                ({ _: Float, _: Long, line: String -> parts.read(line)?.let(cb) })
+            })
             Run(r.out, r.err)
         } catch (_: YoutubeDL.CanceledException) {
             throw CancelledException()
@@ -113,9 +119,8 @@ object Engine {
     }
 
     private lateinit var pluginRoots: Map<Dns, File>
-    private lateinit var dnsUsedLogs: List<File>
-    private lateinit var alwaysHostsFile: File
-    private val alwaysHosts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private lateinit var dnsUsedLog: File
+    @Volatile private var dnsMemory = SecureDnsMemory(null)
 
     /**
      * Copies the bundled yt-dlp plugins (TikTok slideshows, secure DNS) out of the APK.
@@ -124,15 +129,14 @@ object Engine {
      */
     private fun installPlugins(context: Context): File {
         val base = File(context.filesDir, "ytdlp-plugins").apply { deleteRecursively() }
-        alwaysHostsFile = File(context.filesDir, "secure-dns-hosts.txt")
-        runCatching { alwaysHosts += alwaysHostsFile.readLines().map { it.trim() }.filter { it.isNotEmpty() } }
+        dnsMemory = SecureDnsMemory(File(context.filesDir, "secure-dns-hosts.txt"))
         pluginRoots = Dns.entries.associateWith { mode ->
             val root = File(base, mode.key)
             copyAssets(context, "plugins", File(root, "klipzu"))
             File(root, "klipzu/klipzu_dns.json").writeText("{\"mode\": \"${mode.key}\"}")
             root
         }
-        dnsUsedLogs = pluginRoots.values.map { File(it, "klipzu/klipzu_dns_used.txt") }
+        dnsUsedLog = File(pluginRoots.getValue(Dns.FALLBACK), "klipzu/klipzu_dns_used.txt")
         return base
     }
 
@@ -155,18 +159,17 @@ object Engine {
     /** The DNS mode to use for a link, given the "get around blocks" setting. */
     fun dnsFor(url: String, secureDns: Boolean): Dns = when {
         !secureDns -> Dns.OFF
-        siteKey(url)?.let { it in alwaysHosts } == true -> Dns.ALWAYS
+        siteKey(url)?.let(dnsMemory::needsIt) == true -> Dns.ALWAYS
         else -> Dns.FALLBACK
     }
 
     private fun rememberSecureDns(url: String) {
-        val key = siteKey(url) ?: return
-        if (alwaysHosts.add(key)) runCatching { alwaysHostsFile.writeText(alwaysHosts.joinToString("\n")) }
+        siteKey(url)?.let(dnsMemory::remember)
     }
 
-    /** True if secure DNS had to step in during the last runs (for messages). */
-    private fun secureDnsWasUsed(): Boolean = dnsUsedLogs.any { it.exists() && it.length() > 0 }
-    private fun clearDnsLogs() = dnsUsedLogs.forEach { it.delete() }
+    /** True if normal lookups failed in the last runs and secure DNS had to step in. */
+    private fun secureDnsWasUsed(): Boolean = dnsUsedLog.exists() && dnsUsedLog.length() > 0
+    private fun clearDnsLogs() { dnsUsedLog.delete() }
 
     private const val INFO_TTL_MS = 20 * 60 * 1000L
     private const val SIGNED_INFO_TTL_MS = 4 * 60 * 1000L
@@ -330,7 +333,8 @@ object Engine {
                 rememberSecureDns(url)
                 media
             }
-            if (secureDnsWasUsed()) rememberSecureDns(url)
+            // In the "always" mode every lookup uses it, which says nothing about the site.
+            if (mode == Dns.FALLBACK && secureDnsWasUsed()) rememberSecureDns(url)
             result
         }
 
@@ -338,6 +342,7 @@ object Engine {
         val f = File(path)
         if (!f.exists()) return null
         com.klipzu.app.data.Netscape.parse(f.readText())
+            .filter { FacebookUrl.isFacebookHost(it.domain.removePrefix(".")) }
             .joinToString("; ") { "${it.name}=${it.value}" }
             .ifBlank { null }
     }.getOrNull()
@@ -490,6 +495,7 @@ object Engine {
             try {
                 return@withContext runAndVerify(formatId, formatHasAudio, options, mode, info)
             } catch (e: EngineException) {
+                if (Partials.keep(outDir, e, isOnline())) throw e.asNetworkError()
                 Log.i(TAG, "download from saved lookup failed, asking the site again: ${e.raw?.take(200)}")
                 outDir.listFiles()?.forEach { it.deleteRecursively() }
                 forget(url)
@@ -498,6 +504,8 @@ object Engine {
         try {
             runAndVerify(formatId, formatHasAudio, options, mode, null)
         } catch (e: EngineException) {
+            // The connection dropped: what is already here stays, and the queue's retry carries on from it.
+            if (Partials.keep(outDir, e, isOnline())) throw e.asNetworkError()
             if (Errors.isInvalidMediaInput(e.raw) || Errors.isExpiredCdn(e.raw)) {
                 Log.w(TAG, "media input/post-processing failed; retrying fresh without turbo and with compatible format: ${e.raw?.take(200)}")
                 outDir.listFiles()?.forEach { it.deleteRecursively() }
@@ -524,12 +532,17 @@ object Engine {
         }
     }
 
+    /** aria2c just says "code 1" when the phone goes offline: name the real reason so it's retried. */
+    private fun EngineException.asNetworkError(): EngineException =
+        if (Errors.isNetwork(raw)) this else EngineException(Errors.OFFLINE, "${raw.orEmpty()}\nERROR: network is unreachable", this)
+
     private suspend fun runDownload(
         url: String, kind: Media.Kind, maxHeight: Int?, formatId: String?, formatHasAudio: Boolean, isTikTok: Boolean,
         options: Options, dns: Dns, extras: RequestExtras?, outDir: File, processId: String, onProgress: (Tick) -> Unit,
         info: File? = null, playlistIndex: Int? = null,
     ): List<File> {
         val useTurbo = shouldUseTurbo(url, options.turbo, dns, extras)
+        if (!useTurbo) Partials.dropTurbo(outDir)
         val request = baseRequest(url, dns, extras, loadInfo = info, playlistIndex = playlistIndex).apply {
             // A link that is a whole playlist, queued as one item, saves only its first video.
             if (playlistIndex == null) addOption("--playlist-items", 1)
@@ -603,6 +616,8 @@ object Engine {
                     !it.name.endsWith(".png") &&
                     !it.name.endsWith(".json")
             }
+            // A resumed download can leave a video-only or sound-only half next to the finished file.
+            ?.let { all -> all.filterNot { Partials.isHalf(it.name) }.ifEmpty { all } }
             ?.sortedByDescending { it.length() }
             ?.take(1)
             .orEmpty()
@@ -839,6 +854,51 @@ object Progress {
         YTDLP_NO_ETA.find(line)?.let { return Tick(it.groupValues[1].toFloat(), -1L, stage = Stage.DOWNLOADING) }
         return null
     }
+}
+
+/**
+ * One steady percentage for a download made of parts. yt-dlp reports the picture and the sound as
+ * separate files that each go from 0 to 100, so the bar would fill up, then start over.
+ */
+class PartProgress {
+    private companion object {
+        val PARTS = Regex("""^\[info] .*Downloading \d+ format\(s\): (\S+)""")
+        val FILE = Regex("""^\[download] (?:Destination: (.+)|(.+) has already been downloaded)$""")
+        val PART_FILE = Regex("""\.f[\w-]+\.\w+$""")
+        val EXTRA_FILE = Regex("""\.(vtt|srt|ass|ssa|ttml|srv[123]|json3?|lrc|jpe?g|png|webp)$""", RegexOption.IGNORE_CASE)
+    }
+
+    private var parts = 1
+    private var part = 0
+    private var file: String? = null
+    private var extra = false
+
+    /** What [line] says about the whole download, or null when it says nothing. */
+    fun read(line: String): Tick? {
+        val text = line.trim()
+        PARTS.find(text)?.let { parts = it.groupValues[1].split(',').first().count { c -> c == '+' } + 1; return null }
+        FILE.find(text)?.let { m ->
+            val name = m.groupValues[1].ifEmpty { m.groupValues[2] }
+            extra = EXTRA_FILE.containsMatchIn(name)
+            if (!extra && name != file) {
+                if (file != null && PART_FILE.containsMatchIn(name)) part++
+                file = name
+            }
+            return null
+        }
+        val tick = Progress.parse(line) ?: return null
+        if (tick.stage != Progress.Stage.DOWNLOADING) return tick
+        if (extra) return null // subtitles and covers are tiny and come before the video
+        return tick.copy(percent = tick.percent?.let { overall(it, part, parts) })
+    }
+}
+
+/** The first part (the picture) is nearly all of the file; the others share the last tenth. */
+internal fun overall(percent: Float, part: Int, parts: Int): Float {
+    if (parts <= 1) return percent
+    if (part == 0) return percent * 0.9f
+    val share = 10f / (parts - 1)
+    return (90f + share * (part - 1) + share * percent / 100f).coerceAtMost(100f)
 }
 
 object Formats {

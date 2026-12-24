@@ -185,12 +185,12 @@ fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: @Composab
 
 /** A clean eyebrow section heading inside a screen. */
 @Composable
-fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+fun SectionHeader(text: String, modifier: Modifier = Modifier, side: Dp = Space.screen) {
     Text(
         text,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(start = Space.screen, end = Space.screen, top = Space.l, bottom = Space.s).semantics { heading() },
+        modifier = modifier.padding(start = side, end = side, top = Space.l, bottom = Space.s).semantics { heading() },
     )
 }
 

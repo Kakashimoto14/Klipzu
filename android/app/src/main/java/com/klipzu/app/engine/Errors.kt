@@ -51,7 +51,9 @@ object Errors {
         "temporary failure in name resolution|failed to resolve|network is unreachable|connection refused|" +
         "connection reset|connection aborted|remote end closed|timed out|read operation timed out|" +
         "certificate verify failed|\\bssl\\b|sslerror|eof occurred in violation|unable to download webpage: <urlopen error|" +
-        "transport ?error|max retries exceeded|newconnectionerror"
+        "transport ?error|max retries exceeded|newconnectionerror|incomplete ?read|bytes read, \\d+ more expected|" +
+        // aria2c (Turbo): 2 = timed out, 6 = network problem, 19 = name lookup failed.
+        "aria2c\\S* exited with code (2|6|19)\\b"
 
     const val BLOCKED = "Couldn't reach this site, even with secure DNS. If other sites work, your internet " +
         "provider is probably blocking it. Turn on a VPN (for example Cloudflare's free 1.1.1.1 app) and try again."

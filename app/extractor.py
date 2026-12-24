@@ -21,9 +21,12 @@ import yt_dlp
 from yt_dlp.extractor.tiktok import TikTokIE
 from yt_dlp.utils import DownloadError, ExtractorError, traverse_obj, url_or_none
 
+from . import netguard
 from .config import settings
 
 log = logging.getLogger("klipzu.extractor")
+
+netguard.install()
 
 # Every yt-dlp extractor is allowed (about 1,800 sites plus the generic one,
 # which finds videos embedded in any page). Ours goes first for TikTok.
@@ -107,8 +110,9 @@ class FriendlyError(Exception):
 
 
 _ERROR_RULES: list[tuple[re.Pattern, str]] = [
+    (re.compile(re.escape(netguard.BLOCKED)), "That link points to a private address."),
     (re.compile(r"confirm you.?re not a bot|sign in to confirm|po.?token", re.I),
-     "YouTube is blocking this server as a bot. YouTube needs cookies set up on the server to work here."),
+     "YouTube takes this website's server for a bot and blocks it. The Klipzu Android app downloads YouTube on your own connection."),
     (re.compile(r"challenge solving failed|javascript runtime|js runtime|ejs", re.I),
      "YouTube needs a JavaScript helper (Deno) that isn't installed on this server."),
     (re.compile(r"ffmpeg|ffprobe", re.I),

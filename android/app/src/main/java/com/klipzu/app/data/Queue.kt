@@ -50,6 +50,9 @@ object Queue {
     fun dedupeKey(url: String, kind: String, formatId: String?, saveAs: String, playlistIndex: Int?, photos: Int): String =
         listOf(url.trim().trimEnd('/'), kind, formatId.orEmpty(), saveAs, playlistIndex?.toString().orEmpty(), photos.toString()).joinToString("|")
 
+    /** "Wi-Fi only" is on and this is mobile data (or no network): nothing may download. */
+    fun mustHold(wifiOnly: Boolean, unmetered: Boolean): Boolean = wifiOnly && !unmetered
+
     /** An item still to do with the same link and choice, if there is one. */
     fun findDuplicate(items: List<DownloadItem>, candidate: DownloadItem): DownloadItem? =
         items.firstOrNull { it.isPending && it.id != candidate.id && it.dedupeKey == candidate.dedupeKey }

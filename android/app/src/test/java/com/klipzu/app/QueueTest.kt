@@ -32,6 +32,12 @@ class QueueTest {
         assertNull(out[2].notice)
     }
 
+    @Test fun wifiOnlyHoldsDownloadsOnMobileData() {
+        assertTrue(Queue.mustHold(wifiOnly = true, unmetered = false))
+        assertFalse(Queue.mustHold(wifiOnly = true, unmetered = true))
+        assertFalse(Queue.mustHold(wifiOnly = false, unmetered = false))
+    }
+
     @Test fun startsOldestFirstWithinLimit() {
         val items = listOf(item("new", created = 30), item("old", created = 10), item("mid", created = 20), item("run", Status.RUNNING, 5))
         val next = Queue.nextToStart(items, running = setOf("run"), limit = 3) { true }

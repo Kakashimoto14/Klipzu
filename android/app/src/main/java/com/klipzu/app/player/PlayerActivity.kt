@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.ViewGroup
+import androidx.annotation.StringRes
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -147,10 +148,10 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private enum class ResizeOption(val mode: Int, val label: String) {
-        FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Fit"),
-        ZOOM(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Zoom"),
-        FILL(AspectRatioFrameLayout.RESIZE_MODE_FILL, "Fill"),
+    private enum class ResizeOption(val mode: Int, @StringRes val label: Int) {
+        FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT, R.string.fit),
+        ZOOM(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, R.string.zoom),
+        FILL(AspectRatioFrameLayout.RESIZE_MODE_FILL, R.string.fill),
     }
 
     private data class HudState(
@@ -321,7 +322,7 @@ class PlayerActivity : ComponentActivity() {
         player.replaceMediaItem(player.currentMediaItemIndex, updated)
         player.seekTo(pos)
         player.prepare()
-        showHud(Icons.Rounded.ClosedCaption, "Subtitles loaded")
+        showHud(Icons.Rounded.ClosedCaption, getString(R.string.player_subs_loaded))
     }
 
     private fun systemBars(show: Boolean) {
@@ -576,7 +577,7 @@ class PlayerActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(Icons.Rounded.FastForward, null, Modifier.size(16.dp), tint = Brand.Lime)
-                        Text("2× Speed", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                        Text(getString(R.string.speed_2x), color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -643,7 +644,7 @@ class PlayerActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(Icons.Rounded.LockOpen, null, Modifier.size(18.dp), tint = Brand.Lime)
-                        Text("Tap to unlock", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                        Text(getString(R.string.player_unlock), color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -701,7 +702,7 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                         IconButton(onClick = { locked = true; controlsVisible = false }) {
-                            Icon(Icons.Rounded.Lock, "Lock screen", tint = Color.White)
+                            Icon(Icons.Rounded.Lock, getString(R.string.player_lock), tint = Color.White)
                         }
                     }
 
@@ -717,7 +718,7 @@ class PlayerActivity : ComponentActivity() {
                                 enabled = player.hasPreviousMediaItem(),
                                 modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                             ) {
-                                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(26.dp))
+                                Icon(Icons.Rounded.SkipPrevious, getString(R.string.music_previous), tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                         }
                         IconButton(
@@ -728,7 +729,7 @@ class PlayerActivity : ComponentActivity() {
                             },
                             modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                         ) {
-                            Icon(Icons.Rounded.Replay10, "Back 10 seconds", tint = Color.White, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Rounded.Replay10, getString(R.string.back_10), tint = Color.White, modifier = Modifier.size(28.dp))
                         }
                         Surface(
                             shape = CircleShape,
@@ -741,7 +742,7 @@ class PlayerActivity : ComponentActivity() {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    contentDescription = getString(if (isPlaying) R.string.pause else R.string.music_play),
                                     tint = Brand.Ink,
                                     modifier = Modifier.size(36.dp),
                                 )
@@ -755,7 +756,7 @@ class PlayerActivity : ComponentActivity() {
                             },
                             modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                         ) {
-                            Icon(Icons.Rounded.Forward10, "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Rounded.Forward10, getString(R.string.forward_10), tint = Color.White, modifier = Modifier.size(28.dp))
                         }
                         if (playlistSize > 1) {
                             IconButton(
@@ -763,7 +764,7 @@ class PlayerActivity : ComponentActivity() {
                                 enabled = player.hasNextMediaItem(),
                                 modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                             ) {
-                                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(26.dp))
+                                Icon(Icons.Rounded.SkipNext, getString(R.string.music_next), tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                         }
                     }
@@ -826,12 +827,12 @@ class PlayerActivity : ComponentActivity() {
                             )
                             CinemaChip(
                                 icon = Icons.Rounded.AspectRatio,
-                                label = resizeOption.label,
+                                label = getString(resizeOption.label),
                                 highlighted = resizeOption != ResizeOption.FIT,
                                 onClick = {
                                     val next = ResizeOption.entries[(resizeOption.ordinal + 1) % ResizeOption.entries.size]
                                     resizeOption = next
-                                    showHud(Icons.Rounded.AspectRatio, next.label)
+                                    showHud(Icons.Rounded.AspectRatio, getString(next.label))
                                     bumpControls()
                                 },
                             )
@@ -860,7 +861,7 @@ class PlayerActivity : ComponentActivity() {
         if (showSpeedDialog) {
             AlertDialog(
                 onDismissRequest = { showSpeedDialog = false },
-                title = { Text("Playback speed") },
+                title = { Text(getString(R.string.playback_speed)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SPEEDS.forEach { sp ->
@@ -874,7 +875,7 @@ class PlayerActivity : ComponentActivity() {
                                 },
                             ) {
                                 Text(
-                                    if (sp == 1f) "1× (Normal)" else "${sp}×",
+                                    if (sp == 1f) getString(R.string.speed_normal) else "${sp}×",
                                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
                                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

@@ -28,6 +28,8 @@ import com.klipzu.app.engine.ErrorKind
 import com.klipzu.app.engine.Errors
 import com.klipzu.app.engine.Media
 import com.klipzu.app.engine.MediaCollection
+import com.klipzu.app.engine.OwnSiteCookies.Companion.mediaHeaders
+import com.klipzu.app.engine.OwnSiteCookies.Companion.ownSiteCookies
 import com.klipzu.app.engine.Photo
 import com.klipzu.app.engine.Quality
 import com.klipzu.app.media.MotionPhoto
@@ -66,10 +68,14 @@ object Downloads {
     /** Earliest time an automatic retry may start. */
     private val retryAt = ConcurrentHashMap<String, Long>()
     private val http by lazy {
-        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).ownSiteCookies().build()
     }
     private lateinit var app: Context
-    @Volatile private var settings = AppSettings()
+    /** Items being stopped because Wi-Fi went away: they go back in the queue with their partial file. */
+    private val holding = ConcurrentHashMap.newKeySet<String>()
+    /** Null until your settings are read: nothing may start before "Wi-Fi only" is known. */
+    @Volatile private var loadedSettings: AppSettings? = null
+    private val settings: AppSettings get() = loadedSettings ?: AppSettings()
 
     /** True while the phone is on an unmetered network (Wi-Fi, Ethernet). */
     private val _unmetered = MutableStateFlow(true)
@@ -80,15 +86,16 @@ object Downloads {
     /** Call once from the Application: watches settings and the network, cleans up leftovers. */
     fun init(context: Context) {
         app = context.applicationContext
-        scope.launch { Settings(app).flow.collect { settings = it; if (::app.isInitialized) pumpIfRunning() } }
+        scope.launch { Settings(app).flow.collect { loadedSettings = it; onRulesChanged() } }
         runCatching {
             val cm = app.getSystemService(ConnectivityManager::class.java)
+            _unmetered.value = !cm.isActiveNetworkMetered
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     _unmetered.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    pumpIfRunning()
+                    onRulesChanged()
                 }
-                override fun onLost(network: Network) { _unmetered.value = false }
+                override fun onLost(network: Network) { _unmetered.value = false; onRulesChanged() }
             })
         }
         scope.launch {
@@ -99,8 +106,15 @@ object Downloads {
 
     /** Deletes partial downloads that no queued or paused item owns any more (never saved media). */
     private fun cleanOrphans() {
-        val keep = History.items.value.filter { it.isPending }.map { it.id }.toSet()
-        File(app.cacheDir, "dl").listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() }
+        File(app.cacheDir, "dl").listFiles()?.filter { it.name !in partialsToKeep() }?.forEach { it.deleteRecursively() }
+    }
+
+    /** Items whose unfinished files are still useful: unfinished ones, and recent ones the network stopped (Retry resumes them). */
+    private fun partialsToKeep(): Set<String> {
+        val recent = System.currentTimeMillis() - 24 * 3600_000L
+        return History.items.value.filter {
+            it.isPending || (it.status == Status.FAILED && it.errorKind == ErrorKind.NETWORK.name && it.updatedAt > recent)
+        }.map { it.id }.toSet()
     }
 
     class Enqueued(val id: String, val duplicate: Boolean)
@@ -244,6 +258,7 @@ object Downloads {
     /** Stops a download and deletes its partial file. */
     fun cancel(id: String) {
         pausing -= id
+        holding -= id
         retryAt.remove(id)
         Engine.cancel(id)
         jobs[id]?.cancel()
@@ -270,6 +285,18 @@ object Downloads {
 
     @Volatile private var serviceRunning = false
     fun onServiceState(running: Boolean) { serviceRunning = running }
+    /** The network or a setting changed: stop what may not run any more, start what may. */
+    private fun onRulesChanged() {
+        if (Queue.mustHold(settings.wifiOnly, _unmetered.value)) {
+            History.items.value.filter { jobs.containsKey(it.id) && !it.isProcessing }.forEach { item ->
+                holding += item.id
+                Engine.cancel(item.id)
+                jobs[item.id]?.cancel()
+            }
+        }
+        pumpIfRunning()
+    }
+
     private fun pumpIfRunning() { if (serviceRunning) pump(app) }
 
     private const val MIN_FREE_BYTES = 200L shl 20
@@ -280,13 +307,14 @@ object Downloads {
     private fun waitingReason(context: Context, item: DownloadItem): String? {
         val now = System.currentTimeMillis()
         retryAt[item.id]?.let { at -> if (now < at) return context.getString(R.string.waiting_retry, ((at - now) / 1000).coerceAtLeast(1)) }
-        if (settings.wifiOnly && !_unmetered.value) return context.getString(R.string.waiting_wifi)
+        if (Queue.mustHold(settings.wifiOnly, _unmetered.value)) return context.getString(R.string.waiting_wifi)
         return null
     }
 
     /** Called by the service: start queued items, up to the number allowed at once. */
     @Synchronized
     fun pump(context: Context) {
+        if (loadedSettings == null) return // init() calls again as soon as they are
         val all = History.items.value
         // Say why waiting items wait (and clear the reason for the ones that may go).
         all.filter { it.status == Status.QUEUED }.forEach { item ->
@@ -296,15 +324,15 @@ object Downloads {
         val next = Queue.nextToStart(History.items.value, jobs.keys, settings.maxConcurrent) { waitingReason(context, it) == null }
         next.forEach { item ->
             History.update(item.id) { it.copy(status = Status.PREPARING, stage = context.getString(R.string.stage_preparing), stageCode = "", waiting = null) }
-            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                try {
-                    run(context.applicationContext, item.id)
-                } finally {
-                    jobs.remove(item.id)
-                    pump(context)
-                }
-            }
+            holding -= item.id
+            val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { run(context.applicationContext, item.id) }
             jobs[item.id] = job
+            // Not a finally block: that wouldn't run for a job stopped before its first line.
+            job.invokeOnCompletion {
+                jobs.remove(item.id)
+                History.update(item.id) { if (it.status == Status.PREPARING) it.copy(status = Status.QUEUED, stage = "") else it }
+                scope.launch { pump(context) }
+            }
             job.start()
         }
     }
@@ -345,9 +373,9 @@ object Downloads {
                 else -> {
                     val onTick: (com.klipzu.app.engine.Tick) -> Unit = { tick ->
                         val (stageLabel, stageCode) = when (tick.stage) {
-                            com.klipzu.app.engine.Progress.Stage.MERGING -> "Merging" to "MERGING"
-                            com.klipzu.app.engine.Progress.Stage.CONVERTING -> "Converting" to "CONVERTING"
-                            com.klipzu.app.engine.Progress.Stage.VERIFYING -> "Verifying" to "VERIFYING"
+                            com.klipzu.app.engine.Progress.Stage.MERGING -> context.getString(R.string.stage_merging) to "MERGING"
+                            com.klipzu.app.engine.Progress.Stage.CONVERTING -> context.getString(R.string.stage_converting) to "CONVERTING"
+                            com.klipzu.app.engine.Progress.Stage.VERIFYING -> context.getString(R.string.stage_verifying) to "VERIFYING"
                             com.klipzu.app.engine.Progress.Stage.POST_PROCESSING -> context.getString(R.string.stage_finishing) to "POST_PROCESSING"
                             com.klipzu.app.engine.Progress.Stage.DOWNLOADING ->
                                 if ((tick.percent ?: 0f) >= 100f) context.getString(R.string.stage_finishing) to "POST_PROCESSING"
@@ -383,7 +411,7 @@ object Downloads {
                         } catch (e: EngineException) {
                             // If a signed Facebook direct stream expired, refresh via FacebookExtractor once.
                             if (com.klipzu.app.engine.FacebookUrl.normalize(item.url).isFacebook && Errors.isExpiredCdn(e.raw)) {
-                                work.listFiles()?.forEach { it.deleteRecursively() }
+                                // Same file at a new address: DirectDownloader checks that and carries on from its partial file.
                                 val fresh = com.klipzu.app.engine.FacebookExtractor.extract(
                                     url = item.url,
                                     cookieHeader = com.klipzu.app.data.SiteCookies.cookieHeaderFor(item.url)?.first,
@@ -455,6 +483,9 @@ object Downloads {
             if (stopped && pausing.remove(id)) {
                 keepWork = true
                 History.update(id) { it.copy(status = Status.PAUSED, stage = "", stageCode = "", speedBps = 0, etaSec = -1) }
+            } else if (stopped && holding.remove(id) && History.get(id)?.isActive == true) {
+                keepWork = true
+                History.update(id) { it.copy(status = Status.QUEUED, stage = "", stageCode = "", speedBps = 0, etaSec = -1) }
             } else if (stopped) {
                 History.update(id) { if (it.status == Status.PAUSED) it else it.copy(status = Status.CANCELLED, stage = "", stageCode = "", speedBps = 0) }
                 keepWork = History.get(id)?.status == Status.PAUSED
@@ -477,6 +508,7 @@ object Downloads {
                     }
                     scope.launch { delay(wait + 200); retryAt.remove(id); pumpIfRunning() }
                 } else {
+                    keepWork = kind == ErrorKind.NETWORK
                     History.update(id) {
                         it.copy(
                             status = Status.FAILED, error = e.message ?: context.getString(R.string.err_download_failed),
@@ -593,9 +625,9 @@ object Downloads {
     /** Downloads [url] to [base] plus the right extension. Null if the site said no or returned non-media. */
     private fun fetch(url: String, headers: Map<String, String>, base: File, video: Boolean = false): File? {
         val req = Request.Builder().url(url).apply {
-            header("User-Agent", headers["User-Agent"] ?: UA)
-            header("Referer", headers["Referer"] ?: "https://www.tiktok.com/")
-            headers["Cookie"]?.let { header("Cookie", it) }
+            header("User-Agent", UA)
+            header("Referer", "https://www.tiktok.com/")
+            mediaHeaders(url, headers)
         }.build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
@@ -621,7 +653,7 @@ object Downloads {
 
     /** Partial downloads and other temporary files Klipzu made (never your saved media). */
     fun tempBytes(context: Context): Long {
-        val keep = History.items.value.filter { it.isPending }.map { it.id }.toSet()
+        val keep = partialsToKeep()
         return listOfNotNull(
             File(context.cacheDir, "dl").listFiles()?.filter { it.name !in keep }, File(context.cacheDir, "lookups").listFiles()?.toList(),
             File(context.cacheDir, "trim").listFiles()?.toList(), File(context.cacheDir, "update").listFiles()?.toList(),

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import re
 import unicodedata
 import zipfile
@@ -12,6 +11,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import netguard
 from .config import settings
 from .extractor import FriendlyError, MediaInfo
 
@@ -41,14 +41,14 @@ def safe_remote_url(url: str | None) -> bool:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         return False
-    host = parts.hostname.lower()
-    if host == "localhost" or host.endswith((".local", ".internal", ".localhost")):
-        return settings.allow_any_host
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
+    if settings.allow_any_host:
         return True
-    return settings.allow_any_host or ip.is_global
+    if netguard.is_local_name(parts.hostname):
+        return False
+    try:
+        return netguard.is_public_ip(parts.hostname)
+    except ValueError:
+        return True  # a name: netguard checks its addresses when it's opened
 
 
 def request_headers(platform: str) -> dict[str, str]:
@@ -117,11 +117,17 @@ def download_images(info: MediaInfo, out_dir: Path, index: int | None,
     return archive
 
 
-async def stream_remote_image(client: httpx.AsyncClient, url: str, headers: dict[str, str]):
-    """Fetch one image for preview. Returns (bytes, content_type)."""
+def fetch_remote_image(client: httpx.Client, url: str, headers: dict[str, str]):
+    """Fetch one image for preview. Returns (bytes, content_type).
+
+    Not async on purpose: the server's event loop looks names up without going through netguard.
+    """
     if not safe_remote_url(url):
         raise FriendlyError("That image link isn't allowed.", 400)
-    resp = await client.get(url, headers=headers)
+    try:
+        resp = client.get(url, headers=headers)
+    except httpx.HTTPError:
+        raise FriendlyError("Couldn't load that image.", 502) from None
     ctype = resp.headers.get("content-type", "")
     if resp.status_code != 200 or not ctype.startswith("image/"):
         raise FriendlyError("Couldn't load that image.", 502)

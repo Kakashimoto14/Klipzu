@@ -1,0 +1,23 @@
+name: Publish downloads
+# Copies the latest release's files to the public downloads repository, which is where the app
+# looks for updates first. Holds no code. Run by hand to copy again.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET: Kakashimoto14/klipzu-releases
+      TARGET_TOKEN: ${{ secrets.KLIPZU_DOWNLOADS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy the latest release
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+        run: bash android/scripts/publish_downloads.sh

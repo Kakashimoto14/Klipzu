@@ -17,6 +17,10 @@ object UpdateCheck {
         return false
     }
 
+    /** Index of the highest version in [versions]; the first one wins a tie. */
+    fun newest(versions: List<String>): Int? =
+        versions.indices.reduceOrNull { best, i -> if (isNewer(versions[i], versions[best])) i else best }
+
     fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
 
     fun sha256(file: File): String {

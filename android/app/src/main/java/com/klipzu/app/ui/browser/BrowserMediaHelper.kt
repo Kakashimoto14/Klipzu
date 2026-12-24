@@ -1,6 +1,8 @@
 package com.klipzu.app.ui.browser
 
 import com.klipzu.app.engine.AudioOption
+import com.klipzu.app.engine.OwnSiteCookies.Companion.mediaHeaders
+import com.klipzu.app.engine.OwnSiteCookies.Companion.ownSiteCookies
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -20,6 +22,7 @@ object BrowserMediaHelper {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
+            .ownSiteCookies()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .build()
@@ -130,7 +133,7 @@ object BrowserMediaHelper {
     suspend fun probeContentLength(url: String, headers: Map<String, String> = emptyMap()): Long? = withContext(Dispatchers.IO) {
         runCatching {
             val headReq = Request.Builder().url(url).head().apply {
-                headers.forEach { (k, v) -> if (v.isNotBlank()) header(k, v) }
+                mediaHeaders(url, headers)
             }.build()
             probeClient.newCall(headReq).execute().use { resp ->
                 if (resp.isSuccessful) {
@@ -139,7 +142,7 @@ object BrowserMediaHelper {
                 }
             }
             val rangeReq = Request.Builder().url(url).get().header("Range", "bytes=0-0").apply {
-                headers.forEach { (k, v) -> if (v.isNotBlank()) header(k, v) }
+                mediaHeaders(url, headers)
             }.build()
             probeClient.newCall(rangeReq).execute().use { resp ->
                 if (resp.isSuccessful || resp.code == 206) {

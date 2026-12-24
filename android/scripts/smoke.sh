@@ -61,6 +61,31 @@ if $UI tap "Watermark Studio"; then
   adb shell input keyevent KEYCODE_BACK; sleep 2
 else echo "No Watermark Studio entry in Settings"; fail=1; fi
 
+# Screens that only Klipzu itself may open. The emulator lets root start them directly.
+adb root >/dev/null; sleep 3; adb wait-for-device
+# open_screen NAME TEXT-TO-WAIT-FOR am-arguments...
+open_screen() {
+  local name=$1 expect=$2; shift 2
+  adb shell am start -W "$@"
+  if $UI wait "$expect" 40; then echo "--- $name:"; t=$($UI texts); echo "$t"; $UI shot "$name"
+    if echo "$t" | grep -qE "can't open this photo|Can't play"; then echo "$name couldn't show the file"; fail=1; fi
+  else echo "$name didn't open"; $UI texts; $UI shot "$name"; fail=1; fi
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+}
+open_screen browser "Browser menu" -n $PKG/.ui.browser.BrowserActivity
+open_screen dj "Auto-Mix" -n $PKG/.dj.DjStudioActivity
+open_screen watch "Smoke video" -n $PKG/.watch.WatchActivity --es watch_item \
+  "'{\"id\":\"aqz-KE-bpKQ\",\"title\":\"Smoke video\",\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"thumbnail\":\"\"}'"
+# The video downloaded above, and a photo (a screenshot of the phone), opened the way another app would.
+adb shell "mkdir -p /sdcard/Pictures && screencap -p /sdcard/Pictures/smoke.png"
+adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null; sleep 3
+media_id() { adb shell content query --uri "content://media/external/$1/media" --projection _id | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | tail -1; }
+video_id=$(media_id video); photo_id=$(media_id images)
+open_screen player "Back" -a android.intent.action.VIEW -t video/mp4 -d "content://media/external/video/media/$video_id" --grant-read-uri-permission -n $PKG/.player.PlayerActivity
+adb shell pm grant $PKG android.permission.READ_MEDIA_IMAGES
+open_screen viewer "Back" -a android.intent.action.VIEW -t image/png -d "content://media/external/images/media/$photo_id" --grant-read-uri-permission -n $PKG/.viewer.MediaViewerActivity
+adb shell am start -W -n $PKG/.ui.MainActivity
+
 echo "--- saved files:"
 adb shell ls -la /sdcard/Movies/Klipzu /sdcard/Music/Klipzu /sdcard/Pictures/Klipzu 2>&1
 

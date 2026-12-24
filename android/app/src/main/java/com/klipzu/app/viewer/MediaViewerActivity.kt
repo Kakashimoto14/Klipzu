@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -96,6 +97,7 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.request.ImageRequest
 import coil3.video.VideoFrameDecoder
+import com.klipzu.app.R
 import com.klipzu.app.player.PlayerActivity
 import com.klipzu.app.studio.StudioActivity
 import com.klipzu.app.ui.Format
@@ -273,11 +275,11 @@ class MediaViewerActivity : ComponentActivity() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { finish() }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, getString(R.string.back), tint = Color.White)
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                         Text(
-                            current.title ?: meta?.name ?: "Media",
+                            current.title ?: meta?.name ?: getString(R.string.media),
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
                             maxLines = 1,
@@ -325,7 +327,7 @@ class MediaViewerActivity : ComponentActivity() {
                         }
                     }
                     IconButton(onClick = { showInfo = true }) {
-                        Icon(Icons.Rounded.Info, "Details", tint = Color.White)
+                        Icon(Icons.Rounded.Info, getString(R.string.details), tint = Color.White)
                     }
                 }
             }
@@ -346,23 +348,23 @@ class MediaViewerActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ViewerAction(Icons.Rounded.Share, "Share") {
+                    ViewerAction(Icons.Rounded.Share, getString(R.string.share)) {
                         Open.share(context, listOf(current.uri), listOf(current.mime))
                     }
                     if (!current.isVideo) {
-                        ViewerAction(Icons.AutoMirrored.Rounded.RotateRight, "Rotate") {
+                        ViewerAction(Icons.AutoMirrored.Rounded.RotateRight, getString(R.string.rotate)) {
                             rotationDeg = (rotationDeg + 90f) % 360f
                         }
                     }
-                    ViewerAction(Icons.Rounded.AutoFixHigh, "Studio") {
+                    ViewerAction(Icons.Rounded.AutoFixHigh, getString(R.string.studio)) {
                         StudioActivity.start(context, current.uri, current.mime, current.title ?: meta?.name)
                     }
                     if (!current.isVideo && !current.isGif) {
-                        ViewerAction(Icons.Rounded.Wallpaper, "Wallpaper") {
+                        ViewerAction(Icons.Rounded.Wallpaper, getString(R.string.wallpaper)) {
                             setAsWallpaper(current.uri)
                         }
                     }
-                    ViewerAction(Icons.AutoMirrored.Rounded.OpenInNew, "Open with") {
+                    ViewerAction(Icons.AutoMirrored.Rounded.OpenInNew, getString(R.string.open_with)) {
                         Open.external(context, current.uri, current.mime)
                     }
                 }
@@ -378,17 +380,17 @@ class MediaViewerActivity : ComponentActivity() {
                     Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Media info", style = MaterialTheme.typography.titleLarge)
-                    InfoRow("Name", meta?.name ?: current.title ?: "Unknown")
-                    InfoRow("Format", meta?.mime ?: current.mime)
-                    meta?.sizeBytes?.let { InfoRow("Size", Format.size(it) ?: "$it B") }
+                    Text(getString(R.string.media_info), style = MaterialTheme.typography.titleLarge)
+                    InfoRow(getString(R.string.info_name), meta?.name ?: current.title ?: getString(R.string.unknown))
+                    InfoRow(getString(R.string.info_format), meta?.mime ?: current.mime)
+                    meta?.sizeBytes?.let { InfoRow(getString(R.string.info_size), Format.size(it) ?: "$it B") }
                     if (meta?.width != null && meta?.height != null) {
-                        InfoRow("Resolution", "${meta!!.width} × ${meta!!.height}")
+                        InfoRow(getString(R.string.info_resolution), "${meta!!.width} × ${meta!!.height}")
                     }
                     if (meta?.isMotionPhoto == true) {
-                        InfoRow("Live photo", "Embedded motion video detected")
+                        InfoRow(getString(R.string.live_photo), getString(R.string.info_live))
                     }
-                    InfoRow("URI", meta?.uriString ?: current.uri.toString())
+                    InfoRow(getString(R.string.info_address), meta?.uriString ?: current.uri.toString())
                     Spacer(Modifier.height(Space.l))
                 }
             }
@@ -416,6 +418,7 @@ class MediaViewerActivity : ComponentActivity() {
             onZoomChanged(next > 1.05f)
         }
 
+        var failed by remember(uri) { mutableStateOf(false) }
         Box(
             Modifier
                 .fillMaxSize()
@@ -441,6 +444,7 @@ class MediaViewerActivity : ComponentActivity() {
                 model = ImageRequest.Builder(context).data(uri).build(),
                 imageLoader = animatedLoader,
                 contentDescription = null,
+                onError = { failed = true },
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
@@ -452,6 +456,15 @@ class MediaViewerActivity : ComponentActivity() {
                         rotationZ = rotationDeg,
                     ),
             )
+            if (failed) {
+                Text(
+                    getString(R.string.viewer_cant_open),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 40.dp),
+                )
+            }
         }
     }
 
@@ -612,7 +625,7 @@ class MediaViewerActivity : ComponentActivity() {
                         },
                     ) {
                         Text(
-                            "Full player",
+                            getString(R.string.full_player),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -673,15 +686,15 @@ class MediaViewerActivity : ComponentActivity() {
                     putExtra("mimeType", "image/*")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                startActivity(Intent.createChooser(intent, "Set as wallpaper"))
+                startActivity(Intent.createChooser(intent, getString(R.string.viewer_wallpaper)))
             }.onFailure {
-                Toast.makeText(this, "Could not launch wallpaper picker", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.wallpaper_failed), Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     private fun inspectMedia(item: ViewerItem): Pair<MediaMeta, File?> {
-        var name = item.title ?: item.uri.lastPathSegment ?: "Media"
+        var name = item.title ?: item.uri.lastPathSegment ?: getString(R.string.media)
         var size: Long? = null
         runCatching {
             contentResolver.query(item.uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
