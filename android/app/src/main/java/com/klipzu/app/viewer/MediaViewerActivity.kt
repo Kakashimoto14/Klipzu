@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -417,6 +418,7 @@ class MediaViewerActivity : ComponentActivity() {
             onZoomChanged(next > 1.05f)
         }
 
+        var failed by remember(uri) { mutableStateOf(false) }
         Box(
             Modifier
                 .fillMaxSize()
@@ -442,6 +444,7 @@ class MediaViewerActivity : ComponentActivity() {
                 model = ImageRequest.Builder(context).data(uri).build(),
                 imageLoader = animatedLoader,
                 contentDescription = null,
+                onError = { failed = true },
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
@@ -453,6 +456,15 @@ class MediaViewerActivity : ComponentActivity() {
                         rotationZ = rotationDeg,
                     ),
             )
+            if (failed) {
+                Text(
+                    getString(R.string.viewer_cant_open),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 40.dp),
+                )
+            }
         }
     }
 

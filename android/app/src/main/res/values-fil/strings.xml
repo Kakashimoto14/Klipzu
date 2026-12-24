@@ -781,4 +781,5 @@
     <string name="stage_merging">Pinagsasama ang larawan at tunog</string>
     <string name="stage_converting">Kino-convert</string>
     <string name="stage_verifying">Tinitingnan ang file</string>
+    <string name="viewer_cant_open">Hindi mabuksan ng Klipzu ang litratong ito. Baka inilipat o binura ito, o walang permiso ang Klipzu na tingnan ito.</string>
 </resources>

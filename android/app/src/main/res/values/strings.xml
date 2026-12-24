@@ -782,4 +782,5 @@
     <string name="stage_merging">Joining picture and sound</string>
     <string name="stage_converting">Converting</string>
     <string name="stage_verifying">Checking the file</string>
+    <string name="viewer_cant_open">Klipzu can\'t open this photo. It may have been moved or deleted, or Klipzu may not have permission to see it.</string>
 </resources>

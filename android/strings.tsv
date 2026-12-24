@@ -779,3 +779,4 @@ dl_processing_n	Processing (%1$d)	Pinoproseso (%1$d)
 stage_merging	Joining picture and sound	Pinagsasama ang larawan at tunog
 stage_converting	Converting	Kino-convert
 stage_verifying	Checking the file	Tinitingnan ang file
+viewer_cant_open	Klipzu can't open this photo. It may have been moved or deleted, or Klipzu may not have permission to see it.	Hindi mabuksan ng Klipzu ang litratong ito. Baka inilipat o binura ito, o walang permiso ang Klipzu na tingnan ito.
