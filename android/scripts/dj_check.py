@@ -45,7 +45,14 @@ def check(path):
         sys.exit("the recording misses a song")
     both = [(t, min(b - t, key=abs)) for t in a if b[0] <= t <= b[-1]]
     print("B after A, in ms:", " ".join(f"{t:.0f}s:{d * 1000:+.0f}" for t, d in both[::3]))
-    print(f"beat of B lasts {np.median(np.diff(b)) * 1000:.1f} ms (128 BPM is 468.8)")
+    length = lambda v: np.median(np.diff(v)) * 1000
+    want = 60_000 / 128
+    after = b[b > a[-1] + 1]
+    if len(after) < 10:
+        sys.exit("the second song stops with the first")
+    print(f"a beat should last {want:.1f} ms: A {length(a):.1f}, B {length(b):.1f}, B after the mix {length(after):.1f}")
+    if any(abs(length(v) / want - 1) > 0.01 for v in (a, after)):
+        sys.exit("the tempo is wrong")
     late = [abs(d) for t, d in both[len(both) // 2:]]
     if not late or np.median(late) > 0.045:
         sys.exit("the beats don't fall together")

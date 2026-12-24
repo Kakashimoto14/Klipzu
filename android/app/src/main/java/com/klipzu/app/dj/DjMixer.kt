@@ -107,6 +107,7 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal var settleAt = 0L
     internal var nudgeUntil = 0L
     internal var jumpsLeft = 0
+    internal val offsets = ArrayList<Float>()
     /** The next start of the sound is our own jump to the beat, not yours. */
     internal var jumping = false
     internal var resumeAfterScrub = false
@@ -391,18 +392,25 @@ class DjMixer(
 
     /** Matches [d]'s tempo and beat to the other deck and keeps them together. False when a tempo is unknown. */
     fun sync(d: Deck): Boolean {
-        if (d.synced) { d.synced = false; setSpeed(d, d.speed); return true }
+        if (d.synced) { stopSync(d); return true }
         val lead = other(d)
         if (d.bpm <= 0f || lead.bpm <= 0f) return false
-        lead.synced = false
+        stopSync(lead)
         d.synced = true
         setSpeed(d, DjMath.syncSpeed(lead.liveBpm, d.bpm))
         lookForBeat(d)
         return true
     }
 
+    /** Also ends a beat correction halfway: the deck would keep its slightly wrong speed. */
+    private fun stopSync(d: Deck) {
+        d.synced = false
+        d.offsets.clear()
+        setSpeed(d, d.speed)
+    }
+
     private fun lookForBeat(d: Deck) {
-        for (x in decks) if (x.synced) { x.jumpsLeft = 2; x.settleAt = now() + 400 }
+        for (x in decks) if (x.synced) { x.jumpsLeft = 2; x.settleAt = now() + 400; x.offsets.clear() }
         d.nudgeUntil = 0
         if (d.player.playbackParameters.speed != d.speed) d.player.setPlaybackSpeed(d.speed)
     }
@@ -418,11 +426,15 @@ class DjMixer(
             setSpeed(d, d.speed)
             d.settleAt = t + 1_200
         }
-        if (t < d.settleAt || !d.isPlaying || !lead.isPlaying || d.looping || lead.looping) return
-        val off = DjMath.beatError(
+        if (t < d.settleAt || !d.isPlaying || !lead.isPlaying || d.looping || lead.looping) { d.offsets.clear(); return }
+        // One reading of the players' clocks can be tens of ms off, so go by the middle one of several.
+        d.offsets += DjMath.beatError(
             lead.player.currentPosition, lead.beatMs, lead.speed, lead.liveBpm,
             d.player.currentPosition, d.beatMs, d.speed, d.liveBpm,
         )
+        if (d.offsets.size < 9) return
+        val off = d.offsets.sorted()[d.offsets.size / 2]
+        d.offsets.clear()
         when {
             abs(off) < 15f -> d.settleAt = t + 2_000
             abs(off) > 90f && d.jumpsLeft > 0 -> {
@@ -563,7 +575,7 @@ class DjMixer(
         fade = null
         f.from.player.pause()
         seek(f.from, f.from.cueMs)
-        f.to.synced = false
+        stopSync(f.to)
         decks.forEach { setBassOut(it, 0f) }
     }
 
@@ -676,7 +688,7 @@ class DjMixer(
     companion object {
         val DECK_A = Color(0xFF35D7FF)
         val DECK_B = Color(0xFFFFB13D)
-        private const val NUDGE = 0.04f
+        private const val NUDGE = 0.02f
         /** Auto-Mix only matches tempos this close: more would make the song sound wrong. */
         private const val MAX_AUTO_STRETCH = 0.08f
     }
