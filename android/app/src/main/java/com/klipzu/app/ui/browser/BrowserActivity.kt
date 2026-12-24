@@ -23,7 +23,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -36,35 +35,24 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.res.Configuration
@@ -85,8 +73,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -106,15 +92,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import android.os.Message
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -122,7 +104,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,12 +112,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -149,14 +127,13 @@ import androidx.webkit.ProxyController
 import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
-import coil3.compose.AsyncImage
 import com.klipzu.app.R
+import com.klipzu.app.data.AppSettings
 import com.klipzu.app.data.Profile
 import com.klipzu.app.data.Redact
 import com.klipzu.app.data.Settings
 import com.klipzu.app.data.SiteCookies
 import com.klipzu.app.download.Downloads
-import com.klipzu.app.engine.AudioOption
 import com.klipzu.app.engine.Engine
 import com.klipzu.app.engine.FacebookExtractor
 import com.klipzu.app.engine.FacebookUrl
@@ -165,7 +142,6 @@ import com.klipzu.app.engine.Quality
 import com.klipzu.app.engine.RequestExtras
 import com.klipzu.app.net.DohProxy
 import com.klipzu.app.ui.Format
-import com.klipzu.app.ui.components.Pill
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.ui.theme.Space
 import com.klipzu.app.ui.theme.hairlineBorder
@@ -209,25 +185,6 @@ class BrowserActivity : ComponentActivity() {
         private const val EXTRA_SIGN_IN = "sign_in"
         private const val TAG = "KlipzuBrowser"
 
-        data class QuickSite(
-            val name: String,
-            val url: String,
-            @param:DrawableRes val logoRes: Int,
-        )
-
-        val QUICK_SITES = listOf(
-            QuickSite("Facebook", "https://m.facebook.com/", R.drawable.ic_logo_facebook),
-            QuickSite("YouTube", "https://m.youtube.com/", R.drawable.ic_logo_youtube),
-            QuickSite("TikTok", "https://www.tiktok.com/", R.drawable.ic_logo_tiktok),
-            QuickSite("Instagram", "https://www.instagram.com/", R.drawable.ic_logo_instagram),
-            QuickSite("X", "https://x.com/", R.drawable.ic_logo_x),
-            QuickSite("Bilibili", "https://m.bilibili.com/", R.drawable.ic_logo_bilibili),
-            QuickSite("Reddit", "https://www.reddit.com/", R.drawable.ic_logo_reddit),
-            QuickSite("Vimeo", "https://vimeo.com/", R.drawable.ic_logo_vimeo),
-            QuickSite("SoundCloud", "https://m.soundcloud.com/", R.drawable.ic_logo_soundcloud),
-            QuickSite("Google", "https://www.google.com/", R.drawable.ic_logo_google),
-        )
-
         fun open(context: Context, url: String = "https://www.google.com/") {
             context.startActivity(Intent(context, BrowserActivity::class.java).putExtra(EXTRA_URL, url))
         }
@@ -241,163 +198,6 @@ class BrowserActivity : ComponentActivity() {
             )
         }
 
-        /**
-         * Read-only DOM probe (NO @JavascriptInterface):
-         * 1. Reads live SPA `location.href`, active `<video>` URLs, resolution (`videoHeight`), duration, & poster
-         * 2. Extracts smart active title & author across YouTube Shorts/Watch SPAs, Facebook, TikTok, and generic sites
-         * 3. Resolves best thumbnail (`poster`, YouTube `videoDetails`, `og:image`, `twitter:image`, or live `<video>` frame)
-         * 4. On Facebook pages, extracts embedded `browser_native_*` / `playable_url*` / `dash_manifest` scripts
-         */
-        private val DOM_PROBE_JS = """
-            (function() {
-              try {
-                var href = location.href || null;
-                var urls = [];
-                var poster = null;
-                var duration = null;
-                var videoHeight = 0;
-                var hasVideoEl = false;
-                var activeVid = null;
-                var vids = document.querySelectorAll('video');
-                for (var i = 0; i < vids.length; i++) {
-                  var v = vids[i];
-                  var rect = v.getBoundingClientRect ? v.getBoundingClientRect() : { width: 0, height: 0, top: 0 };
-                  var visible = rect.width > 80 && rect.height > 80 && rect.bottom > 0 && rect.top < (window.innerHeight || 900);
-                  if (v.videoWidth > 120 || v.readyState >= 1 || v.currentSrc || v.src) hasVideoEl = true;
-                  if ((!v.paused && visible) || (!activeVid && visible && (v.readyState >= 1 || v.videoHeight > 0))) {
-                    activeVid = v;
-                  }
-                  if (v.videoHeight > videoHeight) videoHeight = v.videoHeight;
-                  if (!poster && v.poster && v.poster.indexOf('http') === 0) poster = v.poster;
-                  if (!duration && v.duration && isFinite(v.duration) && v.duration > 0) duration = v.duration;
-                  if (v.currentSrc && v.currentSrc.indexOf('http') === 0) urls.push(v.currentSrc);
-                  if (v.src && v.src.indexOf('http') === 0) urls.push(v.src);
-                  var srcs = v.querySelectorAll('source');
-                  for (var j = 0; j < srcs.length; j++) {
-                    if (srcs[j].src && srcs[j].src.indexOf('http') === 0) urls.push(srcs[j].src);
-                  }
-                }
-                if (activeVid) {
-                  if (activeVid.duration && isFinite(activeVid.duration) && activeVid.duration > 0) duration = activeVid.duration;
-                  if (activeVid.videoHeight > 0) videoHeight = activeVid.videoHeight;
-                  if (activeVid.poster && activeVid.poster.indexOf('http') === 0) poster = activeVid.poster;
-                }
-
-                var canon = null;
-                var linkEl = document.querySelector('link[rel="canonical"]');
-                if (linkEl && linkEl.href) canon = linkEl.href;
-                if (!canon) {
-                  var og = document.querySelector('meta[property="og:url"]');
-                  if (og && og.content) canon = og.content;
-                }
-
-                function firstText(sels) {
-                  for (var k = 0; k < sels.length; k++) {
-                    var el = document.querySelector(sels[k]);
-                    if (el) {
-                      var t = (el.textContent || el.getAttribute('content') || '').replace(/\s+/g, ' ').trim();
-                      if (t.length >= 2) return t;
-                    }
-                  }
-                  return null;
-                }
-
-                var activeTitle = null;
-                var author = null;
-                var ytThumb = null;
-                var host = (location.hostname || '').toLowerCase();
-
-                if (host.indexOf('youtube.com') !== -1) {
-                  // YouTube Shorts & Watch mobile SPA live DOM title & channel
-                  activeTitle = firstText([
-                    'ytm-reel-video-renderer[is-active] yt-shorts-video-title-view-model',
-                    'ytm-reel-video-renderer[is-active] h2.reel-player-header-title',
-                    'ytm-reel-video-renderer[is-active] .ytShortsVideoTitleViewModelShortsVideoTitle',
-                    'ytm-reel-video-renderer[is-active] .reel-player-header-title',
-                    'yt-shorts-video-title-view-model',
-                    '.ytShortsVideoTitleViewModelShortsVideoTitle',
-                    'h2.reel-player-header-title',
-                    '.slim-video-information-title .yt-core-attributed-string',
-                    '.slim-video-information-title',
-                    'h2.slim-video-information-title',
-                    'h1.ytd-watch-metadata'
-                  ]);
-                  author = firstText([
-                    'ytm-reel-video-renderer[is-active] .ytReelChannelBarViewModelChannelName',
-                    '.ytReelChannelBarViewModelChannelName',
-                    '.slim-owner-channel-name',
-                    'ytm-reel-player-header-renderer a'
-                  ]);
-                  try {
-                    var vd = window.ytInitialPlayerResponse && window.ytInitialPlayerResponse.videoDetails;
-                    if (vd) {
-                      var idInHref = (href || '').match(/(?:shorts\/|[?&]v=)([A-Za-z0-9_-]{11})/);
-                      if (!idInHref || vd.videoId === idInHref[1]) {
-                        if (!activeTitle && vd.title) activeTitle = vd.title;
-                        if (!author && vd.author) author = vd.author;
-                        var thumbs = vd.thumbnail && vd.thumbnail.thumbnails;
-                        if (thumbs && thumbs.length > 0) ytThumb = thumbs[thumbs.length - 1].url;
-                      }
-                    }
-                  } catch (_) {}
-                }
-
-                var ogTitle = firstText(['meta[property="og:title"]', 'meta[name="twitter:title"]']);
-                var h1Title = firstText(['h1', 'article h2', '[data-testid*="title"]']);
-                var ogImg = firstText(['meta[property="og:image"]', 'meta[name="twitter:image"]', 'meta[property="og:image:secure_url"]']);
-
-                var bestThumb = poster || ytThumb || ogImg || null;
-                var frameData = null;
-                // Fallback live frame snapshot ONLY if no HTTP thumbnail exists on a generic site
-                if (!bestThumb && host.indexOf('youtube.com') === -1 && activeVid && activeVid.videoWidth > 60 && activeVid.videoHeight > 60) {
-                  try {
-                    var cv = document.createElement('canvas');
-                    var w = 320;
-                    var h = Math.max(120, Math.round(w * (activeVid.videoHeight / activeVid.videoWidth)));
-                    cv.width = w;
-                    cv.height = h;
-                    cv.getContext('2d').drawImage(activeVid, 0, 0, w, h);
-                    frameData = cv.toDataURL('image/jpeg', 0.65);
-                  } catch (_) {}
-                }
-
-                var fbChunks = [];
-                if (host.indexOf('facebook.com') !== -1) {
-                  var scripts = document.querySelectorAll('script');
-                  for (var s = 0; s < scripts.length; s++) {
-                    var txt = scripts[s].textContent || '';
-                    if (txt.length > 50 && txt.length < 350000 &&
-                       (txt.indexOf('browser_native_hd_url') !== -1 ||
-                        txt.indexOf('browser_native_sd_url') !== -1 ||
-                        txt.indexOf('playable_url') !== -1 ||
-                        txt.indexOf('progressive_url') !== -1 ||
-                        txt.indexOf('dash_manifest') !== -1)) {
-                      fbChunks.push(txt);
-                      if (fbChunks.length >= 4) break;
-                    }
-                  }
-                }
-                return JSON.stringify({
-                  href: href,
-                  canonical: canon,
-                  activeTitle: activeTitle,
-                  ogTitle: ogTitle,
-                  h1Title: h1Title,
-                  docTitle: document.title || null,
-                  author: author,
-                  thumbnail: bestThumb,
-                  frameData: frameData,
-                  duration: duration,
-                  videoHeight: videoHeight,
-                  hasVideoEl: hasVideoEl,
-                  videos: urls,
-                  fbHtml: fbChunks.join('\n')
-                });
-              } catch (e) {
-                return JSON.stringify({ href: location.href || null, canonical: null, videos: [], hasVideoEl: false, fbHtml: '' });
-              }
-            })();
-        """.trimIndent()
     }
 
     private data class DomSnapshot(
@@ -550,6 +350,24 @@ class BrowserActivity : ComponentActivity() {
                     runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, acceptThirdParty) }
                 }
             }
+        }
+    }
+
+    private fun saveShields(change: (AppSettings) -> AppSettings) {
+        syncShieldsVolatiles()
+        lifecycleScope.launch { appSettings.update(change) }
+    }
+
+    private fun setShieldsForSite(wantUp: Boolean) {
+        val site = currentSiteDomain()
+        if (wantUp) adBlockingEnabled = true
+        shieldsAllowlist = if (wantUp) shieldsAllowlist - site else shieldsAllowlist + site
+        val global = adBlockingEnabled
+        val allowed = shieldsAllowlist
+        saveShields { it.copy(browserAdBlock = global, browserShieldsAllowlist = allowed) }
+        webView?.let { wv ->
+            if (!wantUp) wv.evaluateJavascript(BraveShieldsJs.REMOVE_COSMETIC_JS, null)
+            wv.reload()
         }
     }
 
@@ -1170,7 +988,32 @@ class BrowserActivity : ComponentActivity() {
                 onDismissRequest = { showShieldsSheet = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
-                ShieldsSheet()
+                ShieldsSheet(
+                    site = currentSiteDomain(),
+                    siteUp = isShieldsUpForSite(),
+                    counts = ShieldCounts((blockedCount - popupBlockedCount).coerceAtLeast(0), popupBlockedCount, cosmeticHiddenCount),
+                    aggressive = shieldsAggressive,
+                    blockPopups = shieldsBlockPopups,
+                    hideAdBoxes = shieldsCosmeticFilter,
+                    blockedHosts = recentBlockedHosts,
+                    rules = getString(R.string.sh_rules, adBlocker.rulesVersion, adBlocker.networkRuleCount, adBlocker.cosmeticRuleCount),
+                    onSiteUp = ::setShieldsForSite,
+                    onAggressive = { v ->
+                        shieldsAggressive = v
+                        saveShields { it.copy(browserShieldsAggressive = v) }
+                        webView?.reload()
+                    },
+                    onBlockPopups = { v ->
+                        shieldsBlockPopups = v
+                        saveShields { it.copy(browserBlockPopups = v) }
+                        webView?.reload()
+                    },
+                    onHideAdBoxes = { v ->
+                        shieldsCosmeticFilter = v
+                        saveShields { it.copy(browserCosmeticFilter = v) }
+                        webView?.let { wv -> injectShieldsCosmetics(wv, pageUrl) }
+                    },
+                )
             }
         }
 
@@ -1237,7 +1080,7 @@ class BrowserActivity : ComponentActivity() {
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
                 CandidatePickerSheet(
-                    resolvedPageUrl = effectivePageUrl(),
+                    pageHost = currentHost(effectivePageUrl()),
                     pageTitle = pageTitle,
                     candidates = rankedCandidates.filter { it.kind != MediaCandidateEngine.Kind.AUDIO },
                     onPickPage = {
@@ -1250,281 +1093,6 @@ class BrowserActivity : ComponentActivity() {
                     },
                 )
             }
-        }
-    }
-
-    @androidx.compose.runtime.Composable
-    private fun QuickSitesSheet(onPick: (String) -> Unit) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
-            verticalArrangement = Arrangement.spacedBy(Space.m),
-        ) {
-            Text(getString(R.string.br_browse_any), style = MaterialTheme.typography.titleLarge)
-            Text(
-                getString(R.string.br_browse_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                QUICK_SITES.chunked(5).forEach { rowSites ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        rowSites.forEach { site ->
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable { onPick(site.url) }
-                                    .padding(vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Image(
-                                    painter = painterResource(site.logoRes),
-                                    contentDescription = site.name,
-                                    modifier = Modifier.size(44.dp).clip(CircleShape),
-                                )
-                                Text(
-                                    site.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(Space.xl))
-        }
-    }
-
-    @androidx.compose.runtime.Composable
-    private fun InBrowserDownloadSheet(
-        media: Media,
-        extraStreamCount: Int,
-        onSwitchSource: () -> Unit,
-        onDownloadVideo: (Quality?) -> Unit,
-        onDownloadAudio: (AudioOption) -> Unit,
-    ) {
-        var pickedVideo by remember(media) { mutableStateOf(media.qualities.firstOrNull()) }
-        var pickedAudio by remember(media) { mutableStateOf<AudioOption?>(if (!media.hasVideo) media.audioOptions.firstOrNull() else null) }
-
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 580.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = Space.screen, vertical = Space.s),
-            verticalArrangement = Arrangement.spacedBy(Space.m),
-        ) {
-            // Header: Thumbnail + Title + Source
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .width(96.dp)
-                        .aspectRatio(16f / 10f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                ) {
-                    Icon(
-                        if (media.hasVideo) Icons.Rounded.Movie else Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        modifier = Modifier.align(Alignment.Center).size(26.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    )
-                    val thumbModel: Any? = remember(media.thumbnail) {
-                        val t = media.thumbnail
-                        if (t != null && t.startsWith("data:image/", ignoreCase = true) && t.contains("base64,")) {
-                            runCatching { android.util.Base64.decode(t.substringAfter("base64,"), android.util.Base64.DEFAULT) }.getOrNull()
-                        } else t
-                    }
-                    if (thumbModel != null) {
-                        AsyncImage(
-                            model = thumbModel,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    Format.duration(media.durationSec)?.let { dur ->
-                        Pill(
-                            dur,
-                            Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                            color = Color.Black.copy(alpha = 0.74f),
-                            contentColor = Color.White,
-                        )
-                    }
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(media.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        Text(
-                            listOfNotNull(media.uploader, media.site).distinct().joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (extraStreamCount > 1) {
-                            TextButton(onClick = onSwitchSource) { Text(getString(R.string.br_other_streams, extraStreamCount)) }
-                        }
-                    }
-                }
-            }
-
-            // Music / Audio options
-            if (media.audioOptions.isNotEmpty()) {
-                Text(getString(R.string.kind_audio), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    media.audioOptions.forEach { opt ->
-                        val selected = pickedAudio == opt
-                        val sizeStr = Format.size(opt.sizeBytes)?.let { if (opt.sizeIsEstimate) "~$it" else it }
-                        SheetOptionRow(
-                            icon = Icons.Rounded.MusicNote,
-                            title = opt.label,
-                            subtitle = listOf(opt.container, opt.bitrateLabel).distinct().joinToString(" · "),
-                            size = sizeStr,
-                            selected = selected,
-                            onClick = { pickedAudio = opt; pickedVideo = null },
-                        )
-                    }
-                }
-            }
-
-            // Video quality options
-            if (media.qualities.isNotEmpty()) {
-                Text(getString(R.string.kind_video), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    media.qualities.forEachIndexed { idx, q ->
-                        val selected = pickedVideo == q && pickedAudio == null
-                        val sizeStr = Format.size(q.sizeBytes)?.let { if (q.sizeIsEstimate) "~$it" else it }
-                        val sub = listOfNotNull(
-                            q.container,
-                            q.videoCodec,
-                            if (q.needsMerge) getString(R.string.q_merges) else getString(R.string.q_with_audio),
-                        ).joinToString(" · ")
-                        SheetOptionRow(
-                            icon = Icons.Rounded.Movie,
-                            title = if (idx == 0) getString(R.string.q_high, q.label) else q.label,
-                            subtitle = sub,
-                            size = sizeStr,
-                            selected = selected,
-                            onClick = { pickedVideo = q; pickedAudio = null },
-                        )
-                    }
-                }
-            }
-
-            Button(
-                onClick = {
-                    val a = pickedAudio
-                    if (a != null) onDownloadAudio(a) else onDownloadVideo(pickedVideo)
-                },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = MaterialTheme.shapes.medium,
-            ) {
-                Icon(Icons.Rounded.Download, null, Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    when {
-                        pickedAudio != null -> getString(R.string.download_x, pickedAudio!!.label)
-                        pickedVideo != null -> getString(R.string.download_x, pickedVideo!!.label)
-                        else -> getString(R.string.download)
-                    }
-                )
-            }
-            Spacer(Modifier.height(Space.m))
-        }
-    }
-
-    @androidx.compose.runtime.Composable
-    private fun SheetOptionRow(
-        icon: androidx.compose.ui.graphics.vector.ImageVector,
-        title: String,
-        subtitle: String,
-        size: String?,
-        selected: Boolean,
-        onClick: () -> Unit,
-    ) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClick = onClick),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(icon, null, Modifier.size(20.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (subtitle.isNotBlank()) {
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                size?.let {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                RadioButton(selected = selected, onClick = null)
-            }
-        }
-    }
-
-    @androidx.compose.runtime.Composable
-    private fun CandidatePickerSheet(
-        resolvedPageUrl: String,
-        pageTitle: String?,
-        candidates: List<MediaCandidateEngine.Candidate>,
-        onPickPage: () -> Unit,
-        onPickCandidate: (MediaCandidateEngine.Candidate) -> Unit,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
-            verticalArrangement = Arrangement.spacedBy(Space.m),
-        ) {
-            Text(getString(R.string.br_choose_source), style = MaterialTheme.typography.titleLarge)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                item("page") {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth().clickable(onClick = onPickPage),
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            Icon(Icons.Rounded.Movie, null, tint = MaterialTheme.colorScheme.primary)
-                            Column(Modifier.weight(1f)) {
-                                Text(pageTitle?.takeIf { it.isNotBlank() } ?: getString(R.string.br_page_video), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(getString(R.string.br_analyze_page, currentHost(resolvedPageUrl)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-                if (candidates.isNotEmpty()) {
-                    item("div") { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
-                    itemsIndexed(candidates, key = { _, c -> c.canonicalKey }) { idx, cand ->
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth().clickable { onPickCandidate(cand) },
-                        ) {
-                            Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                                Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Column(Modifier.weight(1f)) {
-                                    Text(cand.displayLabel(this@BrowserActivity), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(cand.mimeType ?: getString(R.string.br_stream), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(Space.l))
         }
     }
 
@@ -1838,210 +1406,6 @@ class BrowserActivity : ComponentActivity() {
         val fresh = candidateEngine.ranked()
         rankedCandidates.clear()
         rankedCandidates.addAll(fresh)
-    }
-
-    @OptIn(ExperimentalLayoutApi::class)
-    @androidx.compose.runtime.Composable
-    private fun ShieldsSheet() {
-        val site = currentSiteDomain()
-        val siteUp = isShieldsUpForSite()
-        val adsBlocked = (blockedCount - popupBlockedCount).coerceAtLeast(0)
-
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 580.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = Space.screen, vertical = Space.s),
-            verticalArrangement = Arrangement.spacedBy(Space.m),
-        ) {
-            // Header: Site + Master Shields UP/DOWN toggle (Brave style)
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.m),
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (siteUp) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = if (siteUp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        getString(if (siteUp) R.string.sh_up else R.string.sh_down),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        site,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Switch(
-                    checked = siteUp,
-                    onCheckedChange = { wantUp ->
-                        if (wantUp) {
-                            adBlockingEnabled = true
-                            shieldsAllowlist = shieldsAllowlist - site
-                        } else {
-                            shieldsAllowlist = shieldsAllowlist + site
-                        }
-                        syncShieldsVolatiles()
-                        val updatedAllow = shieldsAllowlist
-                        val updatedGlobal = adBlockingEnabled
-                        lifecycleScope.launch {
-                            appSettings.update {
-                                it.copy(browserAdBlock = updatedGlobal, browserShieldsAllowlist = updatedAllow)
-                            }
-                        }
-                        webView?.let { wv ->
-                            if (!wantUp) wv.evaluateJavascript(BraveShieldsJs.REMOVE_COSMETIC_JS, null)
-                            wv.reload()
-                        }
-                    },
-                )
-            }
-
-            // Live 3-column blocked breakdown card
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                ShieldStatTile(Modifier.weight(1f), "$adsBlocked", getString(R.string.sh_ads))
-                ShieldStatTile(Modifier.weight(1f), "$popupBlockedCount", getString(R.string.sh_popups))
-                ShieldStatTile(Modifier.weight(1f), "$cosmeticHiddenCount", getString(R.string.sh_hidden))
-            }
-
-            // Blocking level: Standard vs Aggressive
-            if (siteUp) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(getString(R.string.sh_level), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        FilterChip(
-                            selected = !shieldsAggressive,
-                            onClick = {
-                                if (shieldsAggressive) {
-                                    shieldsAggressive = false
-                                    syncShieldsVolatiles()
-                                    lifecycleScope.launch { appSettings.update { it.copy(browserShieldsAggressive = false) } }
-                                    webView?.reload()
-                                }
-                            },
-                            label = { Text(getString(R.string.sh_standard)) },
-                        )
-                        FilterChip(
-                            selected = shieldsAggressive,
-                            onClick = {
-                                if (!shieldsAggressive) {
-                                    shieldsAggressive = true
-                                    syncShieldsVolatiles()
-                                    lifecycleScope.launch { appSettings.update { it.copy(browserShieldsAggressive = true) } }
-                                    webView?.reload()
-                                }
-                            },
-                            label = { Text(getString(R.string.sh_aggressive)) },
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Quick feature switches
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(getString(R.string.sh_block_popups), style = MaterialTheme.typography.titleSmall)
-                        Text(getString(R.string.sh_block_popups_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = shieldsBlockPopups,
-                        onCheckedChange = { v ->
-                            shieldsBlockPopups = v
-                            syncShieldsVolatiles()
-                            lifecycleScope.launch { appSettings.update { it.copy(browserBlockPopups = v) } }
-                            webView?.reload()
-                        },
-                    )
-                }
-
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(getString(R.string.sh_hide), style = MaterialTheme.typography.titleSmall)
-                        Text(getString(R.string.sh_hide_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = shieldsCosmeticFilter,
-                        onCheckedChange = { v ->
-                            shieldsCosmeticFilter = v
-                            syncShieldsVolatiles()
-                            lifecycleScope.launch { appSettings.update { it.copy(browserCosmeticFilter = v) } }
-                            webView?.let { wv -> injectShieldsCosmetics(wv, pageUrl) }
-                        },
-                    )
-                }
-
-                if (recentBlockedHosts.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        getString(R.string.sh_blocked_here, recentBlockedHosts.size),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        recentBlockedHosts.take(14).forEach { host ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            ) {
-                                Text(
-                                    host,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Text(
-                getString(R.string.sh_rules, adBlocker.rulesVersion, adBlocker.networkRuleCount, adBlocker.cosmeticRuleCount),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(Space.m))
-        }
-    }
-
-    @androidx.compose.runtime.Composable
-    private fun ShieldStatTile(modifier: Modifier, value: String, label: String) {
-        Surface(
-            modifier = modifier,
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Column(
-                Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            }
-        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
