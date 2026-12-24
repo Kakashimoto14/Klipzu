@@ -61,6 +61,20 @@ if $UI tap "Watermark Studio"; then
   adb shell input keyevent KEYCODE_BACK; sleep 2
 else echo "No Watermark Studio entry in Settings"; fail=1; fi
 
+# Screens that only Klipzu itself may open. The emulator lets root start them directly.
+adb root >/dev/null; sleep 3; adb wait-for-device
+open_screen() {
+  local name=$1 expect=$2; shift 2
+  adb shell am start -W "$@"
+  if $UI wait "$expect" 40; then echo "--- $name:"; $UI texts; $UI shot "$name"; else echo "$name didn't open"; $UI texts; $UI shot "$name"; fail=1; fi
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+}
+open_screen browser "Browse any site" -n $PKG/.ui.browser.BrowserActivity
+open_screen dj "Auto-Mix" -n $PKG/.dj.DjStudioActivity
+open_screen watch "Smoke video" -n $PKG/.watch.WatchActivity --es watch_item \
+  "'{\"id\":\"aqz-KE-bpKQ\",\"title\":\"Smoke video\",\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"thumbnail\":\"\"}'"
+adb shell am start -W -n $PKG/.ui.MainActivity
+
 echo "--- saved files:"
 adb shell ls -la /sdcard/Movies/Klipzu /sdcard/Music/Klipzu /sdcard/Pictures/Klipzu 2>&1
 

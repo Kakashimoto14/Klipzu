@@ -1,5 +1,7 @@
 package com.klipzu.app
 
+import com.klipzu.app.audio.MixerDsp
+import com.klipzu.app.audio.PeakLimiter
 import com.klipzu.app.dj.DjDsp
 import com.klipzu.app.dj.DjFxParams
 import com.klipzu.app.dj.DjMath
@@ -204,5 +206,23 @@ class DjWatchAndDesktopTest {
             tmpPng.delete()
             tmpHeic.delete()
         }
+    }
+
+    @Test
+    fun limiterKeepsLoudBassUnderTheLimitWithoutBendingIt() {
+        val sr = 48_000
+        val limiter = PeakLimiter(sr)
+        val gains = ArrayList<Float>()
+        for (i in 0 until sr) {
+            val x = (1.8 * sin(2.0 * PI * 50 * i / sr)).toFloat()
+            val g = limiter.next(abs(x))
+            assertTrue(abs(x * g) <= MixerDsp.LIMIT + 1e-4f)
+            if (i > sr / 2) gains += g
+        }
+        // A gain that stays put within each wave turns the sound down without adding new tones.
+        assertTrue("gain moved ${gains.max() - gains.min()}", gains.max() - gains.min() < 0.01f)
+        // Quiet sound comes back to full level.
+        repeat(sr) { limiter.next(0.1f) }
+        assertEquals(1f, limiter.next(0.1f), 0.01f)
     }
 }
