@@ -49,8 +49,14 @@ emulators and Chromebooks), open it and allow "Install unknown apps" for your br
 asked. There is no universal APK: each APK carries Python and ffmpeg for one CPU type, so one
 for all three would be about three times as big. `SHA256SUMS.txt` lists each APK's checksum.
 
-**Test builds:** every pull request's Android run has one unzipped artifact per APK (pick
-`klipzu-<version>-arm64-v8a.apk`) plus `SHA256SUMS.txt`, and a zipped bundle of all three.
+**Test builds:** every pull request's Android run has `klipzu-<version>-arm64-v8a.apk` as an
+artifact (kept 3 days), and a zipped bundle of all three APKs with `SHA256SUMS.txt` (kept 1 day).
+
+**Releasing:** bump `appVersionName` in `android/app/build.gradle.kts`, rewrite
+`android/release-notes.md`, and merge to main. The APKs are also copied to the public
+`Kakashimoto14/klipzu-releases` repository when the `KLIPZU_DOWNLOADS_TOKEN` secret is set (a
+fine-grained token with Contents: write on that repository only). To copy a release again, run the
+"Publish downloads" workflow.
 
 **Updates are automatic.** Klipzu checks the releases on launch and twice a day in the
 background, downloads the new APK and installs it (Android 12+ installs silently after the

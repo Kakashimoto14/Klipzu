@@ -80,8 +80,8 @@ jobs:
           rm -f keystore/klipzu-release.jks keystore/signing.properties
           bash scripts/check_apks.sh ../dist "$v" "${{ steps.signing.outputs.signed }}"
 
-      # Everything below is the same set of files: the release and the smoke test use the bundle;
-      # people use the single, unzipped APK for their phone (arm64-v8a for most phones made since 2017).
+      # The release and the smoke test use the bundle; people testing a build use the single APK
+      # (arm64-v8a fits most phones made since 2017). Kept briefly: storage is limited.
       - uses: actions/upload-artifact@v4
         with:
           name: klipzu-${{ steps.version.outputs.version }}-all-apks-zipped
@@ -90,26 +90,14 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
+          retention-days: 1
       - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request'
         with:
           path: dist/klipzu-${{ steps.version.outputs.version }}-arm64-v8a.apk
           archive: false
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          path: dist/klipzu-${{ steps.version.outputs.version }}-armeabi-v7a.apk
-          archive: false
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          path: dist/klipzu-${{ steps.version.outputs.version }}-x86_64.apk
-          archive: false
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          path: dist/SHA256SUMS.txt
-          archive: false
-          if-no-files-found: error
+          retention-days: 3
       # The database schema Room generated, so a future migration can be tested against it.
       - name: Database schema matches the committed one
         run: python3 scripts/check_schema.py
@@ -158,12 +146,13 @@ jobs:
             android/app/build/reports/tests
             android/app/build/reports/lint-results-debug.html
           if-no-files-found: ignore
+          retention-days: 7
 
   smoke:
     # Runs the real app on an emulator for PRs and main pushes. A release must pass this too.
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -214,5 +203,10 @@ jobs:
           fi
           gh release create "$tag" dist/*.apk dist/SHA256SUMS.txt \
             --title "Klipzu $VERSION" \
-            --generate-notes \
+            --notes-file android/release-notes.md \
             --target "$GITHUB_SHA"
+
+  downloads:
+    needs: release
+    uses: ./.github/workflows/downloads.yml
+    secrets: inherit

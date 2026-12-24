@@ -26,7 +26,8 @@ No analytics, crash reporting or ad SDKs are in the dependency list.
 - Cleartext HTTP is allowed app-wide (`network_security_config.xml`) because some media hosts
   and browser-mode sites still use it. Only system certificate authorities are trusted.
   This is a deliberate trade-off, documented in that file.
-- Updates come only from `api.github.com` releases of `Kakashimoto14/Klipzu`.
+- Updates come only from `api.github.com` releases of `Kakashimoto14/klipzu-releases` (downloads only)
+  and `Kakashimoto14/Klipzu`; the newest version wins and passes the checks below either way.
 
 ## Updater integrity (verified in CI for the pure checks)
 
