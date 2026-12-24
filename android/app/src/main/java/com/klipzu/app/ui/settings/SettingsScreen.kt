@@ -422,7 +422,7 @@ fun SettingsScreen(settings: Settings) {
         Info(stringResource(R.string.set_engine), stringResource(R.string.set_engine_desc, Engine.version(context) ?: "…"))
         Row(
             Modifier.fillMaxWidth().clickable {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.UPDATE_REPO}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://klipzu.onrender.com")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }.padding(horizontal = Space.screen, vertical = Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
