@@ -45,7 +45,6 @@ data class DjTrack(val uri: Uri, val title: String, val artist: String?, val isV
 @OptIn(UnstableApi::class)
 class Deck(val id: String, val accent: Color, context: Context, recorder: MixRecorder) {
     internal val processor = DjAudioProcessor()
-    internal val source = MixTimeline.Source()
     /** The player's volume, for the recording (the tap hears the sound before it). */
     @Volatile internal var gain = 0f
     val player: ExoPlayer
@@ -119,22 +118,19 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal val beatLength get() = 60_000f / if (bpm > 0f) bpm else 120f
 
     init {
-        val tap = PcmTap(
-            wanted = { recorder.recording },
-            onRestart = { recorder.restart(source) },
-            onPcm = { pcm, frames, channels, rate -> recorder.write(source, pcm, frames, channels, rate, gain) },
-        )
+        val feed = DeckFeed(recorder::run)
+        val tap = PcmTap { pcm, frames, channels, rate -> feed.onPcm(pcm, frames, channels, rate, gain) }
         // A short buffer, so knobs, loops and the crossfader are heard at once.
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context)
-                    .setAudioProcessorChain(DeckAudioChain(processor, tap))
+                DeckSink(DefaultAudioSink.Builder(context)
+                    .setAudioProcessorChain(DeckAudioChain(processor, tap, feed::onSpeed))
                     .setAudioTrackBufferSizeProvider(
                         DefaultAudioTrackBufferSizeProvider.Builder()
                             .setMinPcmBufferDurationUs(40_000).setMaxPcmBufferDurationUs(80_000).setPcmBufferMultiplicationFactor(1)
                             .build()
                     )
-                    .build()
+                    .build(), feed)
         }
         player = ExoPlayer.Builder(context, renderers)
             // Two players asking for audio focus would pause each other, so the screen asks for both.
@@ -641,7 +637,7 @@ class DjMixer(
         if (recording || savingRecording) return
         recording = true
         recordingSince = now()
-        recorder.start(decks.map { it.source } + padSource + micSource) { recording = false; savingRecording = false; done(it) }
+        recorder.start(listOf(padSource, micSource)) { recording = false; savingRecording = false; done(it) }
     }
 
     fun stopRecording() {

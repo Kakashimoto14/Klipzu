@@ -31,6 +31,8 @@ class MixTimeline(val rate: Int = 48_000) {
     class Source {
         internal var pos = 0L
         internal var fresh = true
+        /** Its place was measured ([place]), so it isn't guessed from the time its pieces arrive. */
+        internal var placed = false
         internal var gain = -1f
         /** Where the next output frame falls between input frames, for sounds with another sample rate. */
         internal var phase = 0.0
@@ -48,9 +50,17 @@ class MixTimeline(val rate: Int = 48_000) {
     /** The source stopped or jumped: its next piece starts at the current time again. */
     @Synchronized fun restart(source: Source) { source.fresh = true }
 
+    /** The next piece of the source starts at [at]. */
+    @Synchronized fun place(source: Source, at: Long) {
+        source.pos = at
+        source.fresh = false
+        source.placed = true
+        source.phase = 1.0
+    }
+
     @Synchronized fun write(source: Source, pcm: FloatArray, frames: Int, channels: Int, srcRate: Int, gain: Float, now: Long) {
         if (frames <= 0 || srcRate <= 0) return
-        if (source.fresh || source.pos < now) {
+        if (source.fresh || !source.placed && source.pos < now) {
             source.pos = now + lead
             source.fresh = false
             source.phase = 0.0
@@ -99,16 +109,130 @@ class MixTimeline(val rate: Int = 48_000) {
     }
 }
 
+/**
+ * Puts a deck in the recording where you hear it. A phone takes a different time to start sounding on every play
+ * and jump, so the sound is held back until the player has measured where it is. Runs on the player's thread.
+ */
+class DeckFeed(private val run: () -> MixRecorder.Run?) {
+    private class Piece(val pcm: FloatArray, val frames: Int, val channels: Int, val rate: Int, val gain: Float)
+
+    private val source = MixTimeline.Source()
+    private val held = ArrayList<Piece>()
+    private var last: MixRecorder.Run? = null
+    private var holding = true
+    private var speed = 1f
+    private var playing = false
+    /** Song time (µs) at the last jump, or -1 when it isn't known yet, and how much of the song came out since. */
+    private var start = -1L
+    private var out = 0.0
+    /** Recording frames given to the timeline or held, and where in the recording number 0 would be. */
+    private var frames = 0.0
+    private var zero = 0L
+    private var since = 0L
+    private var heldFrom = 0.0
+    private var lastReading = 0L
+    private val readings = ArrayList<Long>()
+
+    private fun hold(now: Long) {
+        holding = true
+        since = now
+        heldFrom = frames
+        held.clear()
+        readings.clear()
+    }
+
+    private fun current(): MixRecorder.Run? {
+        val r = run()
+        if (r !== last) { last = r; hold(r?.now() ?: 0) }
+        return r
+    }
+
+    /** Puts what was held back in the recording. */
+    private fun letGo(r: MixRecorder.Run, first: Long) {
+        zero = first - heldFrom.toLong()
+        r.timeline.place(source, first)
+        for (p in held) r.timeline.write(source, p.pcm, p.frames, p.channels, p.rate, p.gain, 0)
+        held.clear()
+        holding = false
+    }
+
+    /** Stops waiting for a measurement: about as long as a deck's own buffer. */
+    private fun guess(r: MixRecorder.Run) { if (holding && held.isNotEmpty()) letGo(r, since + r.timeline.rate / 10) }
+
+    fun onSpeed(to: Float) { speed = to }
+
+    /** The player threw away its sound: what comes next is from somewhere else in the song. */
+    fun onJump() {
+        start = -1
+        out = 0.0
+        val r = current() ?: return
+        if (playing) guess(r)
+        hold(r.now())
+    }
+
+    fun onSong(us: Long) { if (start < 0) start = us }
+
+    fun onPlay() {
+        if (playing) return
+        playing = true
+        val r = current() ?: return
+        // What was made ready while paused is heard from now on.
+        if (held.isEmpty()) hold(r.now()) else since = r.now()
+    }
+
+    fun onPause() {
+        if (!playing) return
+        current()?.let(::guess)
+        playing = false
+        readings.clear()
+    }
+
+    fun onPcm(pcm: FloatArray, n: Int, channels: Int, rate: Int, gain: Float) {
+        out += n * 1e6 / rate * speed
+        val r = current() ?: return
+        frames += n.toDouble() * r.timeline.rate / rate
+        if (!holding) { r.timeline.write(source, pcm, n, channels, rate, gain, 0); return }
+        if (held.isEmpty()) since = r.now()
+        held += Piece(pcm.copyOf(n * channels), n, channels, rate, gain)
+        if (playing && r.now() - since > r.timeline.rate) guess(r)
+    }
+
+    /** [us] of the song is heard now. */
+    fun onHeard(us: Long) {
+        val r = current() ?: return
+        val now = r.now()
+        val ms = r.timeline.rate / 1000
+        // The first readings after a start are the least exact.
+        if (!playing || start < 0 || us <= start || now - since < 200 * ms || now - lastReading in 0 until 40 * ms) return
+        lastReading = now
+        readings += (now + (start + out - us) / speed * r.timeline.rate / 1e6 - frames).toLong()
+        if (readings.size < 9) return
+        val at = readings.sorted()[readings.size / 2]
+        readings.clear()
+        if (holding) {
+            letGo(r, at + heldFrom.toLong())
+        } else if (abs(at - zero) > 20 * ms) {
+            // The phone fell behind and the sound broke off for a moment.
+            zero = at
+            r.timeline.place(source, at + frames.toLong())
+        }
+    }
+}
+
 /** Records the mix as it plays and saves it as an .m4a in Music/Klipzu. */
 class MixRecorder(context: Context) {
     private val app = context.applicationContext
 
-    private class Run(val timeline: MixTimeline, val startNs: Long) {
-        @Volatile var stop = false
-        fun now() = ((System.nanoTime() - startNs) * 1e-9 * timeline.rate).toLong()
+    class Run(internal val timeline: MixTimeline, private val clock: () -> Long) {
+        /** When the recording was stopped, or -1. */
+        @Volatile internal var end = -1L
+        /** Frames since the recording began. */
+        fun now() = clock()
     }
 
     @Volatile private var run: Run? = null
+    /** The recording that is being made, if any. */
+    fun run(): Run? = run
     private var job: Job? = null
     val recording get() = run != null
     /** How far the recording is. */
@@ -125,7 +249,9 @@ class MixRecorder(context: Context) {
     /** [done] gets the saved file, or null if it couldn't be saved. It's called on the main thread. */
     fun start(sources: List<MixTimeline.Source>, done: (MediaSaver.Saved?) -> Unit) {
         if (run != null) return
-        val r = Run(MixTimeline(), System.nanoTime())
+        val timeline = MixTimeline()
+        val began = System.nanoTime()
+        val r = Run(timeline) { ((System.nanoTime() - began) * 1e-9 * timeline.rate).toLong() }
         sources.forEach { r.timeline.restart(it); it.gain = -1f }
         run = r
         // Not tied to the screen: a recording is still saved when you close DJ Studio.
@@ -138,10 +264,12 @@ class MixRecorder(context: Context) {
                 val file = File(dir, name)
                 val writer = AacWriter(file, r.timeline.rate)
                 try {
-                    while (!r.stop) {
+                    while (r.end < 0) {
                         delay(100)
-                        writer.write(r.timeline.take(r.now()))
+                        // Not up to now: a deck that just started still has to be put in place.
+                        if (r.end < 0) writer.write(r.timeline.take(r.now() - r.timeline.rate * 3 / 2))
                     }
+                    writer.write(r.timeline.take(r.end))
                 } finally {
                     writer.finish()
                 }
@@ -153,7 +281,7 @@ class MixRecorder(context: Context) {
     }
 
     fun stop() {
-        run?.stop = true
+        run?.let { it.end = it.now() }
         run = null
     }
 

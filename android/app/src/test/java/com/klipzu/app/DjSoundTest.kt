@@ -5,11 +5,13 @@ import androidx.media3.common.audio.AudioProcessingPipeline
 import androidx.media3.common.audio.AudioProcessor
 import com.google.common.collect.ImmutableList
 import com.klipzu.app.dj.DeckAudioChain
+import com.klipzu.app.dj.DeckFeed
 import com.klipzu.app.dj.DjAudioProcessor
 import com.klipzu.app.dj.DjFxParams
 import com.klipzu.app.dj.DjDsp
 import com.klipzu.app.dj.DjLooper
 import com.klipzu.app.dj.DjMath
+import com.klipzu.app.dj.MixRecorder
 import com.klipzu.app.dj.MixTimeline
 import com.klipzu.app.dj.PcmTap
 import com.klipzu.app.dj.TrackAnalyzer
@@ -145,10 +147,57 @@ class DjSoundTest {
         assertTrue(out[53_000 * 2] > 10_000)
     }
 
-    /** The recording went out of time with every small speed correction. */
-    @Test fun aSpeedChangeDoesNotMoveASongInTheRecording() {
-        var restarts = 0; var frames = 0
-        val tap = PcmTap({ true }, { restarts++ }) { _, n, _, _ -> frames += n }
+    /**
+     * A recording of 1 s of silence, then a deck that sounds [latency] ms after its first piece. Its song is a
+     * click every 100 ms. The phone breaks off for 60 ms at [breakAt]. Returns where the clicks are, in ms.
+     */
+    private fun recordDeck(latency: Int, breakAt: Int = -1, speed: Float = 1f): List<Int> {
+        var now = 0L
+        val timeline = MixTimeline(48_000)
+        val run = MixRecorder.Run(timeline) { now }
+        val feed = DeckFeed { run }
+        val startUs = 1_000_000_000_000L
+        feed.onSpeed(speed)
+        feed.onJump()
+        feed.onPlay()
+        val out = ArrayList<Short>()
+        var made = 0 // ms of sound given to the phone
+        var late = latency
+        for (ms in 0 until 4_000 step 10) {
+            now = ms * 48L
+            if (ms == breakAt) late += 60
+            // The phone's buffer takes 80 ms.
+            while (ms >= 1_000 && made < ms - 1_000 + 80 - (late - latency)) {
+                feed.onPcm(FloatArray(480) { if (made % 100 == 0 && it < 24) 0.5f else 0f }, 480, 1, 48_000, 1f)
+                feed.onSong(startUs)
+                made += 10
+            }
+            if (ms >= 1_000 + late) feed.onHeard(startUs + ((ms - 1_000 - late) * 1_000 * speed).toLong())
+            out += timeline.take(now - 72_000).toList()
+        }
+        out += timeline.take(now).toList()
+        val on = (0 until out.size / 2).filter { out[it * 2] > 8_000 }
+        return on.filterIndexed { i, f -> i == 0 || f - on[i - 1] > 480 }.map { it / 48 }
+    }
+
+    @Test fun theRecordingHasADeckWhereYouHearIt() {
+        for (latency in listOf(30, 100, 260)) for (speed in listOf(1f, 1.25f)) {
+            val clicks = recordDeck(latency, speed = speed)
+            assertEquals("latency $latency", 1_000f + latency, clicks.first().toFloat(), 3f)
+            assertEquals(1_000f + latency + 100 * (clicks.size - 1), clicks.last().toFloat(), 3f)
+        }
+    }
+
+    @Test fun aBreakInTheSoundIsAlsoInTheRecording() {
+        val clicks = recordDeck(100, breakAt = 2_500)
+        assertEquals(1_100f, clicks.first().toFloat(), 3f)
+        assertEquals(60f, (clicks.last() % 100).toFloat(), 3f)
+    }
+
+    /** The player empties the sound path and fills it again on every speed change: no sound may get lost. */
+    @Test fun aSpeedChangeKeepsAllSoundInTheRecording() {
+        var frames = 0
+        val tap = PcmTap { _, n, _, _ -> frames += n }
         val chain = AudioProcessingPipeline(ImmutableList.copyOf(DeckAudioChain(DjAudioProcessor(), tap).audioProcessors))
         fun play() {
             chain.queueInput(ByteBuffer.allocateDirect(4_410 * 4).order(ByteOrder.nativeOrder()))
@@ -157,16 +206,11 @@ class DjSoundTest {
         chain.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
         chain.flush()
         play()
-        assertEquals(1, restarts)
-        // How the player changes the speed: it plays out what it has, then goes on.
         chain.queueEndOfStream()
         while (!chain.isEnded) chain.output.run { position(limit()) }
         chain.flush()
         play()
-        assertEquals(1, restarts)
         assertEquals(8_820, frames)
-        chain.flush() // a seek
-        assertEquals(2, restarts)
     }
 
     @Test fun bassOutRemovesTheBass() {

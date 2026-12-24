@@ -21,6 +21,8 @@ import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import com.klipzu.app.audio.Biquad
 import com.klipzu.app.audio.PeakLimiter
 import com.klipzu.app.R
@@ -494,8 +496,6 @@ class DjAudioProcessor : BaseAudioProcessor() {
 /** Passes the sound on unchanged and shows it to [onPcm], for recording the mix. Runs after the speed change. */
 @OptIn(UnstableApi::class)
 class PcmTap(
-    private val wanted: () -> Boolean,
-    private val onRestart: () -> Unit,
     private val onPcm: (pcm: FloatArray, frames: Int, channels: Int, rate: Int) -> Unit,
 ) : BaseAudioProcessor() {
     private var scratch = FloatArray(0)
@@ -504,37 +504,24 @@ class PcmTap(
         if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) inputAudioFormat
         else AudioProcessor.AudioFormat.NOT_SET
 
-    private var ended = false
-
-    override fun onQueueEndOfStream() { ended = true }
-
-    // A seek throws away what was still to come. A speed change plays everything out first, and the sound goes on
-    // without a gap: putting it at the current time again would shift the song in the recording.
-    override fun onFlush() {
-        if (!ended) onRestart()
-        ended = false
-    }
-
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size == 0) return
-        if (wanted()) {
-            val f = inputAudioFormat
-            val float = f.encoding == C.ENCODING_PCM_FLOAT
-            val samples = size / if (float) 4 else 2
-            if (scratch.size < samples) scratch = FloatArray(samples)
-            val at = inputBuffer.position()
-            inputBuffer.order(ByteOrder.nativeOrder())
-            for (i in 0 until samples) scratch[i] = if (float) inputBuffer.getFloat(at + i * 4) else inputBuffer.getShort(at + i * 2) / 32768f
-            onPcm(scratch, samples / f.channelCount, f.channelCount, f.sampleRate)
-        }
+        val f = inputAudioFormat
+        val float = f.encoding == C.ENCODING_PCM_FLOAT
+        val samples = size / if (float) 4 else 2
+        if (scratch.size < samples) scratch = FloatArray(samples)
+        val at = inputBuffer.position()
+        inputBuffer.order(ByteOrder.nativeOrder())
+        for (i in 0 until samples) scratch[i] = if (float) inputBuffer.getFloat(at + i * 4) else inputBuffer.getShort(at + i * 2) / 32768f
+        onPcm(scratch, samples / f.channelCount, f.channelCount, f.sampleRate)
         replaceOutputBuffer(size).put(inputBuffer).flip()
     }
 }
 
 /** A deck's sound path: loops and effects, then the speed (keeping the pitch), then the recorder. */
 @OptIn(UnstableApi::class)
-class DeckAudioChain(deck: DjAudioProcessor, tap: PcmTap) : AudioProcessorChain {
+class DeckAudioChain(deck: DjAudioProcessor, tap: PcmTap, private val onSpeed: (Float) -> Unit = {}) : AudioProcessorChain {
     private val sonic = SonicAudioProcessor()
     private val all = arrayOf<AudioProcessor>(deck, sonic, tap)
 
@@ -543,6 +530,7 @@ class DeckAudioChain(deck: DjAudioProcessor, tap: PcmTap) : AudioProcessorChain 
     override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters {
         sonic.setSpeed(playbackParameters.speed)
         sonic.setPitch(playbackParameters.pitch)
+        onSpeed(playbackParameters.speed)
         return playbackParameters
     }
 
@@ -551,6 +539,24 @@ class DeckAudioChain(deck: DjAudioProcessor, tap: PcmTap) : AudioProcessorChain 
     override fun getMediaDuration(playoutDuration: Long) = if (sonic.isActive) sonic.getMediaDuration(playoutDuration) else playoutDuration
 
     override fun getSkippedOutputFrameCount() = 0L
+}
+
+/** Tells the recording where the sound of a deck really is. */
+@OptIn(UnstableApi::class)
+class DeckSink(sink: AudioSink, private val feed: DeckFeed) : ForwardingAudioSink(sink) {
+    override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+        val done = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        feed.onSong(presentationTimeUs)
+        return done
+    }
+
+    override fun getCurrentPositionUs(sourceEnded: Boolean): Long =
+        super.getCurrentPositionUs(sourceEnded).also { if (it != AudioSink.CURRENT_POSITION_NOT_SET) feed.onHeard(it) }
+
+    override fun play() { super.play(); feed.onPlay() }
+    override fun pause() { super.pause(); feed.onPause() }
+    override fun flush() { super.flush(); feed.onJump() }
+    override fun reset() { super.reset(); feed.onJump() }
 }
 
 /**
