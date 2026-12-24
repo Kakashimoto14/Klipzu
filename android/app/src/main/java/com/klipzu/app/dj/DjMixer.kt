@@ -658,7 +658,6 @@ class DjMixer(
     /** Positions for the screen, as often as it draws. */
     fun refresh() = decks.forEach { d -> if (d.isPlaying) d.posMs = d.position() }
 
-    private var probe = 0
     fun tick() {
         for (d in decks) {
             d.posMs = d.position()
@@ -672,8 +671,6 @@ class DjMixer(
                 d.loopBase = back - done
             }
         }
-        // TEMPORARY: where each song is, to compare with the recording.
-        if (recording && ++probe % 10 == 0) Log.i("KlipzuDj", "probe ${recorder.nowMs()} A ${a.player.currentPosition} ${a.isPlaying} B ${b.player.currentPosition} ${b.isPlaying}")
         decks.forEach(::keepBeat)
         stepFade()
         autoDjStep()
