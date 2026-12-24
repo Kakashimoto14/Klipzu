@@ -1,6 +1,6 @@
 /* Klipzu service worker: makes the app installable and opens instantly.
    Only the app shell is cached. API calls and downloads always go to the network. */
-const VERSION = "klipzu-v3";
+const VERSION = "klipzu-v4";
 const SHELL = [
   "/",
   "/assets/styles.css",
@@ -28,17 +28,27 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname === "/healthz") return;
 
-  // Network first for everything, so a new version shows up right away.
-  // The cache is only a fallback for when the phone is offline.
-  event.respondWith(
-    fetch(req)
-      .then((res) => {
-        if (res.ok && SHELL.includes(url.pathname)) {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(url.pathname, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(url.pathname).then((hit) => hit || caches.match("/"))),
-  );
+  event.respondWith(answer(event, req, url.pathname));
 });
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Network first, so a new version shows up right away. The saved copy steps in when the phone is
+// offline, or when the server is asleep and takes too long to answer.
+async function answer(event, req, path) {
+  const saved = caches.match(path);
+  const network = fetch(req).then((res) => {
+    if (res.ok && SHELL.includes(path)) {
+      const copy = res.clone();
+      event.waitUntil(caches.open(VERSION).then((c) => c.put(path, copy)));
+    }
+    return res;
+  });
+  event.waitUntil(network.catch(() => {}));
+  try {
+    const first = await Promise.race([network, wait(3000)]);
+    return first || (await saved) || (await network);
+  } catch {
+    return (await saved) || (await caches.match("/")) || Response.error();
+  }
+}

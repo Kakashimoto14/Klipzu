@@ -151,7 +151,7 @@
 
   /* link field */
   .finder {
-    display: grid; gap: var(--s2);
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2);
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
     padding: var(--s4); box-shadow: var(--shadow);
   }
@@ -194,7 +194,7 @@
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
   .media {
-    display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--s4); padding: var(--s4); align-items: start;
+    display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--s4); padding: var(--s4); align-items: start;
   }
   .thumb {
     position: relative; aspect-ratio: 3 / 4; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2);
@@ -217,9 +217,9 @@
   }
   .by { color: var(--text-muted); font-size: var(--step--1); overflow-wrap: anywhere; }
 
-  .panel { display: grid; gap: var(--s3); }
+  .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
   .media.no-thumb { grid-template-columns: 1fr; }
-  .options { border-top: 1px solid var(--border); padding: var(--s4); display: grid; gap: var(--s4); }
+  .options { border-top: 1px solid var(--border); padding: var(--s4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 
   /* segmented control (radio group) */
   .seg {
@@ -239,7 +239,7 @@
 
   .row { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
   .select-wrap {
-    display: grid; gap: var(--s1); flex: 1 1 10rem;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); flex: 1 1 10rem;
     span { font-size: var(--step--1); color: var(--text-muted); font-weight: 600; }
     select {
       min-height: 48px; padding: 0 var(--s4); border-radius: var(--r-md);
@@ -284,9 +284,9 @@
   }
 
   /* skeleton */
-  .skeleton { display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--s4); padding: var(--s4); }
+  .skeleton { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--s4); padding: var(--s4); }
   .sk-media, .sk-line, .sk-btn {
-    background: linear-gradient(90deg, var(--surface-2) 0 40%, var(--ink-3, #333) 50%, var(--surface-2) 60% 100%);
+    background: linear-gradient(90deg, var(--surface-2) 0 40%, color-mix(in oklch, var(--surface-2) 90%, var(--text)) 50%, var(--surface-2) 60% 100%);
     background-size: 300% 100%; animation: shimmer 1.3s linear infinite; border-radius: var(--r-sm);
   }
   .sk-media { aspect-ratio: 3 / 4; }
@@ -327,5 +327,5 @@
 }
 
 @media (min-width: 40rem) {
-  .media, .skeleton { grid-template-columns: 9rem 1fr; }
+  .media, .skeleton { grid-template-columns: 9rem minmax(0, 1fr); }
 }
