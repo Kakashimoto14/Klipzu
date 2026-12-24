@@ -112,6 +112,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -942,8 +943,10 @@ class BrowserActivity : ComponentActivity() {
                     // A crashed page can't be used again: the next number makes a new one.
                     key(webViewNumber) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().clipToBounds(),
                             factory = { ctx -> buildWebView(ctx).also { webView = it } },
+                            // A WebView with no page yet paints black over the bars around it.
+                            update = { it.visibility = if (atStart) View.INVISIBLE else View.VISIBLE },
                         )
                     }
 
