@@ -97,7 +97,8 @@
     <string name="clipboard_title">May link sa clipboard mo</string>
     <string name="use">Gamitin</string>
     <string name="dismiss">Isara</string>
-    <string name="help_auth">Mag-sign in sa site sa Klipzu (Settings › Signed-in sites) kung napapanood ito ng account mo.</string>
+    <string name="help_auth">Subukan muna ang Browser mode: nabubuksan doon ang mga public post kahit walang account. Kailangan ng account na nakakakita sa post kung private ito.</string>
+    <string name="help_bot">Hindi mo kailangan ng account. Buksan ito sa Browser mode, hayaang mag-play nang ilang segundo, saka i-tap ang I-download. O subukan ulit mamaya o sa ibang network.</string>
     <string name="help_age">Kadalasang naaayos ito kapag nag-sign in sa account na nakumpirma na ang edad.</string>
     <string name="help_rate_limit">Maghintay ng ilang minuto bago subukan ulit, o lumipat ng network.</string>
     <string name="help_network">Suriin ang Wi-Fi o mobile data. Kung ang site lang na ito ang ayaw, subukan ang VPN.</string>
@@ -642,7 +643,7 @@
     <string name="on_caps">ON</string>
     <string name="off_caps">OFF</string>
     <string name="br_menu">Menu ng browser</string>
-    <string name="br_sites">Mga site</string>
+    <string name="br_start">Panimulang page</string>
     <string name="br_find">Hanapin sa page</string>
     <string name="br_desktop">Desktop site</string>
     <string name="br_dark">Madilim na mga page</string>
@@ -659,6 +660,12 @@
     <string name="br_streams">Mga nakitang video</string>
     <string name="br_browse_any">Mag-browse ng kahit anong site</string>
     <string name="br_browse_desc">Pumili ng site, o maghanap sa address bar sa itaas. Kapag nag-play ka ng video, iilaw ang Download button.</string>
+    <string name="br_bookmark_add">I-bookmark ang page na ito</string>
+    <string name="br_bookmark_remove">Alisin ang bookmark</string>
+    <string name="br_bookmark_added">Naidagdag ang bookmark</string>
+    <string name="br_bookmark_removed">Inalis ang bookmark</string>
+    <string name="br_bookmarks">Mga bookmark</string>
+    <string name="br_recent">Mga kabubukas lang</string>
     <string name="br_other_streams">Ibang video (%1$d)</string>
     <string name="q_merges">Dinadagdag ang tunog</string>
     <string name="q_with_audio">May tunog</string>
@@ -671,6 +678,8 @@
     <string name="br_fb_play">I-play sandali ang Facebook video, saka i-tap ang I-download.</string>
     <string name="br_none_yet">Wala pang nakitang video sa page na ito. I-play muna ito, saka i-tap ang I-download.</string>
     <string name="br_try_again">Hindi pa makuha ang video. I-play ito sandali, saka i-tap ulit ang I-download.</string>
+    <string name="br_not_media">Hindi video, kanta o larawan ang file na iyon, kaya hindi ito mase-save ng Klipzu.</string>
+    <string name="br_bot_check">Tinitingnan ng YouTube kung may bot sa koneksyon mo. Hayaang mag-play ang video nang ilang segundo at i-tap ulit ang I-download, o subukan ang ibang network. Hindi mo kailangan ng account.</string>
     <string name="br_hd_video">HD video</string>
     <string name="br_stream_failed">Hindi makuha iyon. I-play ang video, o pumili ng iba.</string>
     <string name="sh_up">Naka-on ang Shields</string>

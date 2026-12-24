@@ -52,11 +52,14 @@ class MediaCandidateEngine(
     private val items = LinkedHashMap<String, Candidate>()
     private var currentPageUrl: String = ""
 
+    // The page reports requests from its own threads while the screen reads the list, hence the locks.
+    @Synchronized
     fun onNavigate(pageUrl: String, clearPrevious: Boolean = true) {
         currentPageUrl = pageUrl
         if (clearPrevious) items.clear()
     }
 
+    @Synchronized
     fun clear() {
         items.clear()
     }
@@ -67,6 +70,7 @@ class MediaCandidateEngine(
      * to recover the full downloadable video/audio stream while still rejecting ads, thumbnails, and
      * partial fragments on other sites.
      */
+    @Synchronized
     fun observe(
         url: String,
         pageUrl: String = currentPageUrl,
@@ -143,6 +147,7 @@ class MediaCandidateEngine(
     }
 
     /** Returns non-expired candidates sorted by confidence descending. */
+    @Synchronized
     fun ranked(nowMs: Long = System.currentTimeMillis()): List<Candidate> {
         purgeExpired(nowMs)
         return items.values.sortedByDescending { it.confidence }
@@ -152,6 +157,7 @@ class MediaCandidateEngine(
     fun hasPlayableVideo(nowMs: Long = System.currentTimeMillis()): Boolean =
         ranked(nowMs).any { it.kind != Kind.AUDIO && it.confidence >= 50 }
 
+    @Synchronized
     fun purgeExpired(nowMs: Long = System.currentTimeMillis()) {
         val nowSec = nowMs / 1000L
         val it = items.entries.iterator()
@@ -198,6 +204,8 @@ class MediaCandidateEngine(
         // Note: Facebook `fbcdn.net` streams already had `bytestart`/`byteend` stripped above.
         if (!isFbUnwrapped && PARTIAL_SEGMENT_QUERY.containsMatchIn(query)) return true
         if (SKIP_PATH_OR_URL.containsMatchIn(url)) return true
+        // YouTube's own streaming protocol: fetched on its own, that address isn't a video file.
+        if (SABR_QUERY.containsMatchIn(query)) return true
 
         return false
     }
@@ -288,6 +296,7 @@ class MediaCandidateEngine(
         private val VIDEO_ENDPOINT_HINT = Regex("""/videoplayback(\?|$)|/video/tos/""", RegexOption.IGNORE_CASE)
         private val QUALITY_REGEX = Regex("""(?:^|[/_-])(2160|1440|1080|720|480|360|240)[pP](?:[/_.?&-]|$)""")
         private val PARTIAL_SEGMENT_QUERY = Regex("""(^|&)(bytestart|byteend|range|sq|seg|segment|chunk)=""", RegexOption.IGNORE_CASE)
+        private val SABR_QUERY = Regex("""(^|&)sabr=1(&|$)""")
         private val AUDIO_ONLY_HINT = Regex("""(?:audio[-_]?only|dash_audio)""", RegexOption.IGNORE_CASE)
         private val SKIP_PATH_OR_URL = Regex(
             """(seg-?\d+|segment[-_/]?\d+|/frag\d*|chunk[-_]?\d+|init\.mp4|\.m4s(\?|$)|\.ts(\?|$)|\.cmfv(\?|$)|\.cmfa(\?|$)|thumb|thumbnail|preview|sprite|storyboard|avatar|profile_pic|favicon|emoji|sticker|/ads?/|vast|vpaid|pixel|beacon|\.gif(\?|$)|\.svg(\?|$)|\.png(\?|$)|\.jpe?g(\?|$)|\.webp(\?|$))""",

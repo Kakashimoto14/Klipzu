@@ -95,7 +95,8 @@ engine_failed	The download engine couldn't start: %1$s	Hindi nagsimula ang downl
 clipboard_title	Link in your clipboard	May link sa clipboard mo
 use	Use	Gamitin
 dismiss	Dismiss	Isara
-help_auth	Sign in to the site in Klipzu (Settings › Signed-in sites) if your account can watch it.	Mag-sign in sa site sa Klipzu (Settings › Signed-in sites) kung napapanood ito ng account mo.
+help_auth	Try Browser mode first: public posts open there without an account. Private ones need an account that can see them.	Subukan muna ang Browser mode: nabubuksan doon ang mga public post kahit walang account. Kailangan ng account na nakakakita sa post kung private ito.
+help_bot	You don't need an account. Open it in Browser mode, let it play for a few seconds, then tap Download. Or try again later or on another network.	Hindi mo kailangan ng account. Buksan ito sa Browser mode, hayaang mag-play nang ilang segundo, saka i-tap ang I-download. O subukan ulit mamaya o sa ibang network.
 help_age	Signing in to an account that has confirmed its age usually fixes this.	Kadalasang naaayos ito kapag nag-sign in sa account na nakumpirma na ang edad.
 help_rate_limit	Wait a few minutes before trying again, or switch networks.	Maghintay ng ilang minuto bago subukan ulit, o lumipat ng network.
 help_network	Check Wi-Fi or mobile data. If only this site fails, try a VPN.	Suriin ang Wi-Fi o mobile data. Kung ang site lang na ito ang ayaw, subukan ang VPN.
@@ -640,7 +641,7 @@ refresh	Refresh	I-refresh
 on_caps	ON	ON
 off_caps	OFF	OFF
 br_menu	Browser menu	Menu ng browser
-br_sites	Browse sites	Mga site
+br_start	Start page	Panimulang page
 br_find	Find in page	Hanapin sa page
 br_desktop	Desktop site	Desktop site
 br_dark	Dark pages	Madilim na mga page
@@ -657,6 +658,12 @@ br_fab_check	Look for a video on this page	Maghanap ng video sa page na ito
 br_streams	Videos found	Mga nakitang video
 br_browse_any	Browse any site	Mag-browse ng kahit anong site
 br_browse_desc	Pick a site, or search in the address bar above. When you play a video, the Download button lights up.	Pumili ng site, o maghanap sa address bar sa itaas. Kapag nag-play ka ng video, iilaw ang Download button.
+br_bookmark_add	Bookmark this page	I-bookmark ang page na ito
+br_bookmark_remove	Remove bookmark	Alisin ang bookmark
+br_bookmark_added	Bookmark added	Naidagdag ang bookmark
+br_bookmark_removed	Bookmark removed	Inalis ang bookmark
+br_bookmarks	Bookmarks	Mga bookmark
+br_recent	Recently opened	Mga kabubukas lang
 br_other_streams	Other videos (%1$d)	Ibang video (%1$d)
 q_merges	Sound is added	Dinadagdag ang tunog
 q_with_audio	With sound	May tunog
@@ -669,6 +676,8 @@ br_fb_wait	Facebook is still loading. Play the video, then tap Download.	Naglo-l
 br_fb_play	Play the Facebook video for a second, then tap Download.	I-play sandali ang Facebook video, saka i-tap ang I-download.
 br_none_yet	No video found on this page yet. Start playing it, then tap Download.	Wala pang nakitang video sa page na ito. I-play muna ito, saka i-tap ang I-download.
 br_try_again	Couldn't get that video yet. Play it for a second, then tap Download again.	Hindi pa makuha ang video. I-play ito sandali, saka i-tap ulit ang I-download.
+br_not_media	That file isn't a video, song or photo, so Klipzu can't save it.	Hindi video, kanta o larawan ang file na iyon, kaya hindi ito mase-save ng Klipzu.
+br_bot_check	YouTube is checking for bots on your connection. Let the video play for a few seconds and tap Download again, or try another network. You don't need an account.	Tinitingnan ng YouTube kung may bot sa koneksyon mo. Hayaang mag-play ang video nang ilang segundo at i-tap ulit ang I-download, o subukan ang ibang network. Hindi mo kailangan ng account.
 br_hd_video	HD video	HD video
 br_stream_failed	Couldn't get that one. Play the video, or pick another.	Hindi makuha iyon. I-play ang video, o pumili ng iba.
 sh_up	Shields are on	Naka-on ang Shields

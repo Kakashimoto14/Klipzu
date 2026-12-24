@@ -1,8 +1,6 @@
 package com.klipzu.app.ui.browser
 
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,11 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -53,9 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -67,74 +65,8 @@ import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.Pill
 import com.klipzu.app.ui.theme.Space
 
-private data class QuickSite(
-    val name: String,
-    val url: String,
-    @param:DrawableRes val logoRes: Int,
-)
-
-private val QUICK_SITES = listOf(
-    QuickSite("Facebook", "https://m.facebook.com/", R.drawable.ic_logo_facebook),
-    QuickSite("YouTube", "https://m.youtube.com/", R.drawable.ic_logo_youtube),
-    QuickSite("TikTok", "https://www.tiktok.com/", R.drawable.ic_logo_tiktok),
-    QuickSite("Instagram", "https://www.instagram.com/", R.drawable.ic_logo_instagram),
-    QuickSite("X", "https://x.com/", R.drawable.ic_logo_x),
-    QuickSite("Bilibili", "https://m.bilibili.com/", R.drawable.ic_logo_bilibili),
-    QuickSite("Reddit", "https://www.reddit.com/", R.drawable.ic_logo_reddit),
-    QuickSite("Vimeo", "https://vimeo.com/", R.drawable.ic_logo_vimeo),
-    QuickSite("SoundCloud", "https://m.soundcloud.com/", R.drawable.ic_logo_soundcloud),
-    QuickSite("Google", "https://www.google.com/", R.drawable.ic_logo_google),
-)
-
 /** How much Shields stopped on the page that is open. */
 internal class ShieldCounts(val ads: Int, val popups: Int, val hidden: Int)
-
-@Composable
-internal fun QuickSitesSheet(onPick: (String) -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
-        verticalArrangement = Arrangement.spacedBy(Space.m),
-    ) {
-        Text(stringResource(R.string.br_browse_any), style = MaterialTheme.typography.titleLarge)
-        Text(
-            stringResource(R.string.br_browse_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
-            QUICK_SITES.chunked(5).forEach { rowSites ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    rowSites.forEach { site ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { onPick(site.url) }
-                                .padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Image(
-                                painter = painterResource(site.logoRes),
-                                contentDescription = site.name,
-                                modifier = Modifier.size(44.dp).clip(CircleShape),
-                            )
-                            Text(
-                                site.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(Space.xl))
-    }
-}
 
 @Composable
 internal fun InBrowserDownloadSheet(
@@ -143,6 +75,7 @@ internal fun InBrowserDownloadSheet(
     onSwitchSource: () -> Unit,
     onDownloadVideo: (Quality?) -> Unit,
     onDownloadAudio: (AudioOption) -> Unit,
+    onDownloadPhotos: () -> Unit,
 ) {
     var pickedVideo by remember(media) { mutableStateOf(media.qualities.firstOrNull()) }
     var pickedAudio by remember(media) { mutableStateOf<AudioOption?>(if (!media.hasVideo) media.audioOptions.firstOrNull() else null) }
@@ -254,7 +187,23 @@ internal fun InBrowserDownloadSheet(
             }
         }
 
-        Button(
+        if (media.photos.isNotEmpty()) {
+            OutlinedButton(
+                onClick = onDownloadPhotos,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Icon(Icons.Rounded.Photo, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (media.photos.size == 1) stringResource(R.string.save_photo_n, 1)
+                    else stringResource(R.string.save_all_photos, media.photos.size),
+                )
+            }
+        }
+
+        // A photo post with no sound has nothing else to pick.
+        if (media.qualities.isNotEmpty() || media.audioOptions.isNotEmpty() || media.photos.isEmpty()) Button(
             onClick = {
                 val a = pickedAudio
                 if (a != null) onDownloadAudio(a) else onDownloadVideo(pickedVideo)

@@ -12,6 +12,8 @@ independent security reviewer.
 | Settings | DataStore `settings.preferences_pb` | In Android backup |
 | Mixer settings and presets | `files/mixer.json` | Not in backup (backup rules list only the two files above) |
 | Signed-in site cookies | `no_backup/site-sessions`, AES-GCM with a key in the Android Keystore | Never in backup; decrypted to a temporary file for one engine run, then deleted |
+| Browser bookmarks and recently opened pages | `no_backup/browser-pages.json` | Never in backup or sent anywhere; "Clear" on the start page deletes the recent ones |
+| Browser guest visit to YouTube | The WebView's own cookies | Reused for one retry when YouTube asks for a bot check; never when an account is signed in there |
 | Diagnostics log | In memory and on demand | Links and cookies are redacted first (`Redact`, **verified in CI**) |
 | Watermark Studio working files | `cache/studio` | Deleted when the screen closes; nothing uploaded |
 

@@ -994,6 +994,7 @@ private fun ClipboardCard(link: String, onUse: () -> Unit, onDismiss: () -> Unit
 @Composable
 private fun helpFor(kind: ErrorKind?): String? = when (kind) {
     ErrorKind.AUTH, ErrorKind.PRIVATE -> stringResource(R.string.help_auth)
+    ErrorKind.BOT_CHECK -> stringResource(R.string.help_bot)
     ErrorKind.AGE -> stringResource(R.string.help_age)
     ErrorKind.RATE_LIMIT -> stringResource(R.string.help_rate_limit)
     ErrorKind.NETWORK, ErrorKind.OFFLINE -> stringResource(R.string.help_network)
@@ -1029,15 +1030,18 @@ private fun ErrorCard(message: String, kind: ErrorKind?, detail: String?, canTry
             if (showDetail && detail != null) {
                 Text(detail, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f))
             }
-            signInSite?.let { site ->
+            signInSite?.takeIf { helpFor(kind) == null }?.let { site ->
                 Text(stringResource(R.string.sign_in_hint, site, site), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
             }
             if (kind != ErrorKind.DRM) {
                 FlowRowEnd {
-                    signInSite?.let { site -> TextButton(onClick = { BrowserActivity.signIn(context, site) }) { Text(stringResource(R.string.sign_in)) } }
                     if (detail != null) TextButton(onClick = { showDetail = !showDetail }) { Text(stringResource(if (showDetail) R.string.hide_details else R.string.details)) }
-                    if (canTryBrowser) TextButton(onClick = onBrowser) { Text(stringResource(R.string.browser_mode)) }
+                    signInSite?.let { site -> TextButton(onClick = { BrowserActivity.signIn(context, site) }) { Text(stringResource(R.string.sign_in)) } }
                     TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                    if (canTryBrowser) {
+                        if (kind == ErrorKind.BOT_CHECK || kind == ErrorKind.AUTH) Button(onClick = onBrowser) { Text(stringResource(R.string.browser_mode)) }
+                        else TextButton(onClick = onBrowser) { Text(stringResource(R.string.browser_mode)) }
+                    }
                 }
             }
         }

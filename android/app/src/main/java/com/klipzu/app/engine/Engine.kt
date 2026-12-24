@@ -83,10 +83,55 @@ object Engine {
             request.addOption("--progress-delta", "0.5")
         }
         try {
-            return execInner(request, processId, onProgress)
+            val target = request.buildCommand().lastOrNull().orEmpty()
+            if (!BotCheck.isYouTube(target)) return execInner(request, processId, onProgress)
+            return execYouTube(request, processId, onProgress)
         } finally {
             // The signed-in site's cookies were decrypted to a temporary file for this run only.
             tempCookies.remove(request)?.delete()
+        }
+    }
+
+    @Volatile private var otherWayUntil = 0L
+
+    /** Runs a YouTube request, and once more in yt-dlp's other ways if YouTube asks "are you a bot?" (see [BotCheck]). */
+    private suspend fun execYouTube(request: YoutubeDLRequest, processId: String?, onProgress: ((Tick) -> Unit)?): Run {
+        if (System.currentTimeMillis() < otherWayUntil) {
+            askTheOtherWay(request)
+            return try {
+                execInner(request, processId, onProgress).also { if (Errors.isBotCheck(it.err)) otherWayUntil = 0L }
+            } catch (e: EngineException) {
+                if (Errors.isBotCheck(e.raw)) otherWayUntil = 0L
+                throw e
+            }
+        }
+        // With --ignore-no-formats-error the refusal is only a warning, so look there too.
+        val first = try {
+            execInner(request, processId, onProgress).takeUnless { Errors.isBotCheck(it.err) }
+        } catch (e: EngineException) {
+            if (!Errors.isBotCheck(e.raw)) throw e
+            null
+        }
+        if (first != null) return first
+        Log.i(TAG, "YouTube asked for a bot check; asking once more the other way")
+        askTheOtherWay(request)
+        return execInner(request, processId, onProgress).also {
+            if (!Errors.isBotCheck(it.err)) otherWayUntil = System.currentTimeMillis() + BotCheck.REMEMBER_MS
+        }
+    }
+
+    private fun askTheOtherWay(request: YoutubeDLRequest) {
+        request.addOption("--js-runtimes", "quickjs:${File(appContext.applicationInfo.nativeLibraryDir, "libqjs.so").absolutePath}")
+        request.addOption("--extractor-args", BotCheck.CLIENTS)
+        if (request.hasOption("--cookies")) return
+        val header = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.youtube.com/") }.getOrNull()
+        val guest = BotCheck.guestCookies(header, System.currentTimeMillis()) ?: return
+        val file = File(appContext.cacheDir, "cookies/guest-${System.nanoTime()}.txt")
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(com.klipzu.app.data.Netscape.render(guest))
+            tempCookies[request] = file
+            request.addOption("--cookies", file.absolutePath)
         }
     }
 
@@ -264,7 +309,15 @@ object Engine {
             lookups.remove(key)
         }
         val running = inFlight[key] ?: scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            analyzeFresh(url, allowHdr, preferH264, secureDns, null).also { lookups[key] = System.currentTimeMillis() to it }
+            try {
+                analyzeFresh(url, allowHdr, preferH264, secureDns, null).also {
+                    lookups[key] = System.currentTimeMillis() to it
+                    backoff.worked(url)
+                }
+            } catch (e: EngineException) {
+                backoff.failed(url, Errors.classify(e.raw))
+                throw e
+            }
         }.let { d ->
             val other = inFlight.putIfAbsent(key, d)
             if (other != null) { d.cancel(); other } else {
@@ -276,8 +329,12 @@ object Engine {
         return running.await()
     }
 
+    /** Links that just failed, so automatic lookups don't keep asking for them. */
+    val backoff = LookupBackoff()
+
     /** Starts looking a link up in the background (a link on the clipboard), so the tap is instant. */
     fun prefetch(url: String, allowHdr: Boolean, preferH264: Boolean, secureDns: Boolean) {
+        if (backoff.shouldWait(url)) return
         scope.launch { runCatching { analyze(url, allowHdr, preferH264, secureDns) } }
     }
 

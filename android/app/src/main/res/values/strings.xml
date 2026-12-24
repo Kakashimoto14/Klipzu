@@ -98,7 +98,8 @@
     <string name="clipboard_title">Link in your clipboard</string>
     <string name="use">Use</string>
     <string name="dismiss">Dismiss</string>
-    <string name="help_auth">Sign in to the site in Klipzu (Settings › Signed-in sites) if your account can watch it.</string>
+    <string name="help_auth">Try Browser mode first: public posts open there without an account. Private ones need an account that can see them.</string>
+    <string name="help_bot">You don\'t need an account. Open it in Browser mode, let it play for a few seconds, then tap Download. Or try again later or on another network.</string>
     <string name="help_age">Signing in to an account that has confirmed its age usually fixes this.</string>
     <string name="help_rate_limit">Wait a few minutes before trying again, or switch networks.</string>
     <string name="help_network">Check Wi-Fi or mobile data. If only this site fails, try a VPN.</string>
@@ -643,7 +644,7 @@
     <string name="on_caps">ON</string>
     <string name="off_caps">OFF</string>
     <string name="br_menu">Browser menu</string>
-    <string name="br_sites">Browse sites</string>
+    <string name="br_start">Start page</string>
     <string name="br_find">Find in page</string>
     <string name="br_desktop">Desktop site</string>
     <string name="br_dark">Dark pages</string>
@@ -660,6 +661,12 @@
     <string name="br_streams">Videos found</string>
     <string name="br_browse_any">Browse any site</string>
     <string name="br_browse_desc">Pick a site, or search in the address bar above. When you play a video, the Download button lights up.</string>
+    <string name="br_bookmark_add">Bookmark this page</string>
+    <string name="br_bookmark_remove">Remove bookmark</string>
+    <string name="br_bookmark_added">Bookmark added</string>
+    <string name="br_bookmark_removed">Bookmark removed</string>
+    <string name="br_bookmarks">Bookmarks</string>
+    <string name="br_recent">Recently opened</string>
     <string name="br_other_streams">Other videos (%1$d)</string>
     <string name="q_merges">Sound is added</string>
     <string name="q_with_audio">With sound</string>
@@ -672,6 +679,8 @@
     <string name="br_fb_play">Play the Facebook video for a second, then tap Download.</string>
     <string name="br_none_yet">No video found on this page yet. Start playing it, then tap Download.</string>
     <string name="br_try_again">Couldn\'t get that video yet. Play it for a second, then tap Download again.</string>
+    <string name="br_not_media">That file isn\'t a video, song or photo, so Klipzu can\'t save it.</string>
+    <string name="br_bot_check">YouTube is checking for bots on your connection. Let the video play for a few seconds and tap Download again, or try another network. You don\'t need an account.</string>
     <string name="br_hd_video">HD video</string>
     <string name="br_stream_failed">Couldn\'t get that one. Play the video, or pick another.</string>
     <string name="sh_up">Shields are on</string>

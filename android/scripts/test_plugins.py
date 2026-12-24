@@ -4,6 +4,7 @@
 2. The secure DNS patch falls back to DNS over HTTPS when a lookup fails, is sinkholed, or is forced.
 3. TikTok live photos: the clip is found in an image's data.
 4. The warm engine (assets/engine/klipzu_server.py) runs jobs like the yt-dlp command, and fast.
+5. YouTube's bot check: Klipzu sees it, and its second way (engine/BotCheck.kt) really asks as more players.
 """
 import importlib.util
 import json
@@ -121,9 +122,66 @@ def test_warm_engine():
         p.kill()
 
 
+def test_youtube_bot_check():
+    import contextlib
+    import io
+    import re
+    import yt_dlp
+    from yt_dlp.extractor.youtube import YoutubeIE
+
+    kotlin = os.path.join(HERE, '..', 'app', 'src', 'main', 'java', 'com', 'klipzu', 'app', 'engine', 'BotCheck.kt')
+    with open(kotlin) as f:
+        clients = re.search(r'CLIENTS = "([^"]+)"', f.read()).group(1)
+    # A stand-in for QuickJS: yt-dlp asks it for its version with --help.
+    qjs = os.path.join(tempfile.mkdtemp(), 'libqjs.so')
+    with open(qjs, 'w') as f:
+        f.write('#!/bin/sh\necho "QuickJS version 2025-04-26"\nexit 1\n')
+    os.chmod(qjs, 0o755)
+
+    asked = []
+
+    def refuse(self, client, video_id, *args, **kwargs):
+        asked.append(client)
+        return {'playabilityStatus': {'status': 'LOGIN_REQUIRED', 'reason': 'Sign in to confirm you\u2019re not a bot'},
+                'videoDetails': {'videoId': video_id}}
+
+    def run(*extra):
+        asked.clear()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                yt_dlp.main(['--ignore-config', '--no-cache-dir', '--dump-single-json', *extra, 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'])
+            except SystemExit as e:
+                return e.code, err.getvalue(), list(asked)
+
+    patched = {
+        '_extract_player_response': refuse,
+        '_download_webpage_with_retries': lambda *a, **k: '',
+        '_download_initial_webpage': lambda *a, **k: '',
+        '_download_initial_data': lambda *a, **k: {},
+        '_extract_player_url': lambda *a, **k: 'https://www.youtube.com/s/player/00000000/player_ias.vflset/en_US/base.js',
+    }
+    old = {k: getattr(YoutubeIE, k) for k in patched if hasattr(YoutubeIE, k)}
+    try:
+        for k in old:
+            setattr(YoutubeIE, k, patched[k])
+        code, err, first = run('--ignore-no-formats-error')
+        assert not code and 're not a bot' in err, (code, err)  # only a warning: Engine looks for it there
+        code, err, _ = run()
+        assert code and 're not a bot' in err, (code, err)
+        _, err, second = run('--ignore-no-formats-error', '--js-runtimes', f'quickjs:{qjs}', '--extractor-args', clients)
+        assert 'Skipping unsupported client' not in err, err
+        assert set(second) > set(first) and 'web_safari' in second, (first, second)
+    finally:
+        for k, v in old.items():
+            setattr(YoutubeIE, k, v)
+    print(f'YouTube: asked as {first}, then as {second}')
+
+
 if __name__ == '__main__':
     test_layout_loads()
     test_dns_fallbacks()
     test_live_photo_motion()
     test_warm_engine()
+    test_youtube_bot_check()
     print('plugins OK')

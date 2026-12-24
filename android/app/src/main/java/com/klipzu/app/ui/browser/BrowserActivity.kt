@@ -59,7 +59,6 @@ import android.content.res.Configuration
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
@@ -69,6 +68,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
@@ -78,6 +78,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -103,7 +105,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,7 +118,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -135,6 +141,8 @@ import com.klipzu.app.data.Settings
 import com.klipzu.app.data.SiteCookies
 import com.klipzu.app.download.Downloads
 import com.klipzu.app.engine.Engine
+import com.klipzu.app.engine.EngineException
+import com.klipzu.app.engine.Errors
 import com.klipzu.app.engine.FacebookExtractor
 import com.klipzu.app.engine.FacebookUrl
 import com.klipzu.app.engine.Media
@@ -185,7 +193,8 @@ class BrowserActivity : ComponentActivity() {
         private const val EXTRA_SIGN_IN = "sign_in"
         private const val TAG = "KlipzuBrowser"
 
-        fun open(context: Context, url: String = "https://www.google.com/") {
+        /** Opens [url], or the start page without one. */
+        fun open(context: Context, url: String? = null) {
             context.startActivity(Intent(context, BrowserActivity::class.java).putExtra(EXTRA_URL, url))
         }
 
@@ -251,7 +260,8 @@ class BrowserActivity : ComponentActivity() {
     private val recentBlockedHosts = mutableStateListOf<String>()
     private var bannerNotice by mutableStateOf<String?>(null)
 
-    private var showQuickSites by mutableStateOf(false)
+    /** The start page covers the web page (which stays where it was, paused). */
+    private var atStart by mutableStateOf(false)
     private var showShieldsSheet by mutableStateOf(false)
     private var showCandidateSheet by mutableStateOf(false)
     private var showBrowserMenu by mutableStateOf(false)
@@ -286,7 +296,9 @@ class BrowserActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val initialUrl = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() } ?: "https://www.google.com/"
+        val initialUrl = intent.getStringExtra(EXTRA_URL).orEmpty()
+        atStart = initialUrl.isBlank()
+        BrowserPages.load(applicationContext)
         pageUrl = initialUrl
         currentPageUrlVolatile = initialUrl
         addressText = displayUrl(initialUrl)
@@ -437,7 +449,7 @@ class BrowserActivity : ComponentActivity() {
         wv.evaluateJavascript(js, null)
     }
 
-    private fun displayUrl(url: String): String = currentHost(url).ifBlank { url }
+    private fun displayUrl(url: String): String = if (url.isBlank()) "" else currentHost(url).ifBlank { url }
     private fun isHttps(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
 
     private fun navigateTo(rawInput: String) {
@@ -446,14 +458,40 @@ class BrowserActivity : ComponentActivity() {
         val stripped = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
         val target = if (desktopMode) BrowserMediaHelper.rewriteUrlForDesktopMode(stripped, desktop = true) else stripped
         bannerNotice = null
+        if (atStart) leaveStart()
         pageUrl = target
         syncShieldsVolatiles(target)
         addressText = displayUrl(target)
         webView?.loadUrl(target, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
+    private fun goToStart() {
+        if (findBarOpen) closeFindBar()
+        bannerNotice = null
+        atStart = true
+        addressText = ""
+        // A video would keep playing behind the start page.
+        webView?.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){m.pause()})", null)
+        webView?.onPause()
+    }
+
+    private fun leaveStart() {
+        atStart = false
+        webView?.onResume()
+        addressText = displayUrl(pageUrl)
+    }
+
+    private fun toggleBookmark() {
+        val url = effectivePageUrl()
+        val adding = !BrowserPages.pages.value.isBookmarked(url)
+        BrowserPages.toggleBookmark(url, BrowserMediaHelper.cleanTitleCandidate(pageTitle).orEmpty())
+        Toast.makeText(this, getString(if (adding) R.string.br_bookmark_added else R.string.br_bookmark_removed), Toast.LENGTH_SHORT).show()
+    }
+
     private fun applyDesktopUserAgent(wv: WebView, enabled: Boolean) {
-        val desktopUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        // The phone's real Chrome version: sites turn away browsers that look years old.
+        val chrome = BrowserMediaHelper.chromeMajor(mobileUserAgent) ?: 131
+        val desktopUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome.0.0.0 Safari/537.36"
         wv.settings.userAgentString = if (enabled) desktopUa else (mobileUserAgent ?: wv.settings.userAgentString)
         userAgent = wv.settings.userAgentString
         if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
@@ -489,7 +527,7 @@ class BrowserActivity : ComponentActivity() {
             val target = BrowserMediaHelper.rewriteUrlForDesktopMode(current, desktop = next)
             pageUrl = target
             syncShieldsVolatiles(target)
-            if (!addressFocused) addressText = displayUrl(target)
+            if (!addressFocused && !atStart) addressText = displayUrl(target)
             // Always loadUrl (not reload) so rewritten m.* -> www.* and updated Sec-CH-UA-Mobile headers take effect cleanly!
             val headers = BraveShieldsJs.PRIVACY_HEADERS + ("Cache-Control" to "no-cache")
             wv.loadUrl(target, headers)
@@ -595,8 +633,21 @@ class BrowserActivity : ComponentActivity() {
     private fun Screen() {
         val focusManager = LocalFocusManager.current
         val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-        BackHandler(enabled = fullscreenView == null && (findBarOpen || canGoBack)) {
-            if (findBarOpen) closeFindBar() else webView?.goBack()
+        val pages by BrowserPages.pages.collectAsState()
+        // Keeps the cursor and selection of the address bar; the text itself lives in addressText.
+        var address by remember { mutableStateOf(TextFieldValue(addressText)) }
+        var focusedAt by remember { mutableLongStateOf(0L) }
+        if (address.text != addressText) {
+            address = TextFieldValue(addressText, if (addressFocused) TextRange(0, addressText.length) else TextRange.Zero)
+        }
+        val canLeaveStart = atStart && pageUrl.isNotBlank()
+        BackHandler(enabled = fullscreenView == null && (addressFocused || findBarOpen || canLeaveStart || (!atStart && canGoBack))) {
+            when {
+                addressFocused -> focusManager.clearFocus()
+                findBarOpen -> closeFindBar()
+                atStart -> leaveStart()
+                else -> webView?.goBack()
+            }
         }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -609,14 +660,14 @@ class BrowserActivity : ComponentActivity() {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            IconButton(onClick = { finish() }, modifier = Modifier.size(36.dp)) {
+                            IconButton(onClick = { finish() }, modifier = Modifier.size(44.dp)) {
                                 Icon(Icons.Rounded.Close, getString(R.string.br_close), Modifier.size(20.dp))
                             }
                             if (isLandscape && signInSite == null) {
-                                IconButton(onClick = { webView?.goBack() }, enabled = canGoBack, modifier = Modifier.size(34.dp)) {
+                                IconButton(onClick = { webView?.goBack() }, enabled = canGoBack && !atStart, modifier = Modifier.size(34.dp)) {
                                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, getString(R.string.back), Modifier.size(18.dp))
                                 }
-                                IconButton(onClick = { webView?.goForward() }, enabled = canGoForward, modifier = Modifier.size(34.dp)) {
+                                IconButton(onClick = { webView?.goForward() }, enabled = canGoForward && !atStart, modifier = Modifier.size(34.dp)) {
                                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, getString(R.string.br_forward), Modifier.size(18.dp))
                                 }
                             }
@@ -647,19 +698,31 @@ class BrowserActivity : ComponentActivity() {
                                             tint = if (addressFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         BasicTextField(
-                                            value = addressText,
-                                            onValueChange = { addressText = it },
+                                            value = address,
+                                            onValueChange = { v ->
+                                                // The tap that opens the bar also places the cursor, which would undo "select all".
+                                                val sameTap = v.text == address.text && android.os.SystemClock.uptimeMillis() - focusedAt < 300
+                                                if (!sameTap) { address = v; addressText = v.text }
+                                            },
                                             singleLine = true,
                                             textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                                             keyboardActions = KeyboardActions(onGo = {
+                                                val typed = addressText
                                                 focusManager.clearFocus()
-                                                navigateTo(addressText)
+                                                if (typed.isNotBlank()) navigateTo(typed)
                                             }),
                                             modifier = Modifier.weight(1f).onFocusChanged { state ->
-                                                addressFocused = state.isFocused
-                                                addressText = if (state.isFocused) pageUrl else displayUrl(pageUrl)
+                                                if (state.isFocused != addressFocused) {
+                                                    addressFocused = state.isFocused
+                                                    val shown = if (atStart) "" else pageUrl
+                                                    addressText = if (state.isFocused) shown else displayUrl(shown)
+                                                    if (state.isFocused) {
+                                                        focusedAt = android.os.SystemClock.uptimeMillis()
+                                                        address = TextFieldValue(shown, TextRange(0, shown.length))
+                                                    }
+                                                }
                                             },
                                             decorationBox = { inner ->
                                                 if (addressText.isEmpty()) {
@@ -669,13 +732,13 @@ class BrowserActivity : ComponentActivity() {
                                             },
                                         )
                                         if (addressFocused && addressText.isNotEmpty()) {
-                                            IconButton(onClick = { addressText = "" }, modifier = Modifier.size(26.dp)) {
+                                            IconButton(onClick = { addressText = "" }, modifier = Modifier.size(36.dp)) {
                                                 Icon(Icons.Rounded.Close, getString(R.string.clear), modifier = Modifier.size(16.dp))
                                             }
-                                        } else if (!addressFocused) {
+                                        } else if (!addressFocused && !atStart) {
                                             IconButton(
                                                 onClick = { if (pageLoading) webView?.stopLoading() else webView?.reload() },
-                                                modifier = Modifier.size(28.dp),
+                                                modifier = Modifier.size(36.dp),
                                             ) {
                                                 Icon(
                                                     if (pageLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
@@ -694,7 +757,7 @@ class BrowserActivity : ComponentActivity() {
                                 Surface(
                                     shape = CircleShape,
                                     color = if (shieldsUp) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.height(34.dp).clip(CircleShape).clickable { showShieldsSheet = true },
+                                    modifier = Modifier.height(40.dp).clip(CircleShape).clickable { showShieldsSheet = true },
                                 ) {
                                     Row(
                                         Modifier.padding(horizontal = 8.dp),
@@ -717,7 +780,7 @@ class BrowserActivity : ComponentActivity() {
 
                                 // Top-right Triple-Dot Menu (⋮)
                                 Box {
-                                    IconButton(onClick = { showBrowserMenu = true }, modifier = Modifier.size(36.dp)) {
+                                    IconButton(onClick = { showBrowserMenu = true }, modifier = Modifier.size(44.dp)) {
                                         Icon(Icons.Rounded.MoreVert, getString(R.string.br_menu), Modifier.size(20.dp))
                                     }
                                     DropdownMenu(
@@ -725,13 +788,14 @@ class BrowserActivity : ComponentActivity() {
                                         onDismissRequest = { showBrowserMenu = false },
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text(getString(R.string.br_sites)) },
-                                            leadingIcon = { Icon(Icons.Rounded.Apps, null) },
-                                            onClick = { showBrowserMenu = false; showQuickSites = true },
+                                            text = { Text(getString(R.string.br_start)) },
+                                            leadingIcon = { Icon(Icons.Rounded.Home, null) },
+                                            onClick = { showBrowserMenu = false; goToStart() },
                                         )
                                         DropdownMenuItem(
                                             text = { Text(getString(R.string.br_find)) },
                                             leadingIcon = { Icon(Icons.Rounded.FindInPage, null) },
+                                            enabled = !atStart,
                                             onClick = { showBrowserMenu = false; findBarOpen = true },
                                         )
                                         DropdownMenuItem(
@@ -761,11 +825,13 @@ class BrowserActivity : ComponentActivity() {
                                         DropdownMenuItem(
                                             text = { Text(getString(R.string.copy_link)) },
                                             leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                                            enabled = !atStart,
                                             onClick = { showBrowserMenu = false; copyCurrentLink() },
                                         )
                                         DropdownMenuItem(
                                             text = { Text(getString(R.string.br_share_page)) },
                                             leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                                            enabled = !atStart,
                                             onClick = { showBrowserMenu = false; shareCurrentPage() },
                                         )
                                         HorizontalDivider()
@@ -881,7 +947,26 @@ class BrowserActivity : ComponentActivity() {
                         )
                     }
 
-                    if (signInSite == null) {
+                    if (atStart) {
+                        BrowserStart(
+                            pages = pages,
+                            perRow = if (isLandscape) 10 else 5,
+                            onOpen = { url -> navigateTo(url) },
+                            onRemoveBookmark = { p -> BrowserPages.toggleBookmark(p.url, p.title) },
+                            onClearRecent = { BrowserPages.clearRecent() },
+                        )
+                    }
+                    val typing = addressFocused && addressText.isNotBlank() && addressText != pageUrl
+                    if (typing) {
+                        AddressSuggestions(
+                            typed = addressText,
+                            matches = pages.matching(addressText),
+                            onGo = { val typed = addressText; focusManager.clearFocus(); navigateTo(typed) },
+                            onOpen = { url -> focusManager.clearFocus(); navigateTo(url) },
+                        )
+                    }
+
+                    if (signInSite == null && !atStart && !typing) {
                         val ready = isVideoReadyOnPage()
                         val videoCount = rankedCandidates.count { it.kind != MediaCandidateEngine.Kind.AUDIO }.coerceAtLeast(if (ready) 1 else 0)
                         val fabContainer by animateColorAsState(
@@ -956,16 +1041,25 @@ class BrowserActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = { webView?.goBack() }, enabled = canGoBack) {
+                            IconButton(onClick = { webView?.goBack() }, enabled = canGoBack && !atStart) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, getString(R.string.back), Modifier.size(20.dp))
                             }
-                            IconButton(onClick = { webView?.goForward() }, enabled = canGoForward) {
+                            IconButton(onClick = { webView?.goForward() }, enabled = canGoForward && !atStart) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, getString(R.string.br_forward), Modifier.size(20.dp))
                             }
-                            IconButton(onClick = { showQuickSites = true }) {
-                                Icon(Icons.Rounded.Apps, getString(R.string.br_sites), Modifier.size(20.dp))
+                            IconButton(onClick = { goToStart() }, enabled = !atStart) {
+                                Icon(Icons.Rounded.Home, getString(R.string.br_start), Modifier.size(20.dp))
                             }
-                            IconButton(onClick = { showCandidateSheet = true }) {
+                            val saved = !atStart && pages.isBookmarked(effectivePageUrl())
+                            IconButton(onClick = { toggleBookmark() }, enabled = !atStart) {
+                                Icon(
+                                    if (saved) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    getString(if (saved) R.string.br_bookmark_remove else R.string.br_bookmark_add),
+                                    Modifier.size(20.dp),
+                                    tint = if (saved) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current,
+                                )
+                            }
+                            IconButton(onClick = { showCandidateSheet = true }, enabled = !atStart) {
                                 BadgedBox(
                                     badge = {
                                         if (rankedCandidates.isNotEmpty()) {
@@ -1017,21 +1111,6 @@ class BrowserActivity : ComponentActivity() {
             }
         }
 
-        // Quick Sites Picker Sheet
-        if (showQuickSites) {
-            ModalBottomSheet(
-                onDismissRequest = { showQuickSites = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            ) {
-                QuickSitesSheet(
-                    onPick = { url ->
-                        showQuickSites = false
-                        navigateTo(url)
-                    },
-                )
-            }
-        }
-
         // Snaptube-Style In-Browser Format & Quality Download Sheet
         downloadSheetMedia?.let { media ->
             ModalBottomSheet(
@@ -1054,6 +1133,15 @@ class BrowserActivity : ComponentActivity() {
                         Toast.makeText(
                             this@BrowserActivity,
                             if (res.duplicate) getString(R.string.toast_already) else getString(R.string.toast_downloading_x, quality?.label ?: getString(R.string.kind_video)),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    onDownloadPhotos = {
+                        downloadSheetMedia = null
+                        val res = Downloads.enqueue(applicationContext, media, Media.Kind.PHOTOS, null)
+                        Toast.makeText(
+                            this@BrowserActivity,
+                            if (res.duplicate) getString(R.string.toast_already) else getString(R.string.toast_saving_photos, media.photos.size),
                             Toast.LENGTH_SHORT,
                         ).show()
                     },
@@ -1128,7 +1216,7 @@ class BrowserActivity : ComponentActivity() {
             if (liveHref != null && liveHref != pageUrl) {
                 pageUrl = liveHref
                 syncShieldsVolatiles(liveHref)
-                if (!addressFocused) addressText = displayUrl(liveHref)
+                if (!addressFocused && !atStart) addressText = displayUrl(liveHref)
             }
 
             refreshCandidateList()
@@ -1219,12 +1307,16 @@ class BrowserActivity : ComponentActivity() {
             // Normalize mobile YouTube host to www.youtube.com so InnerTube/yt-dlp resolves full streams cleanly,
             // and if mobile WebView cookies fail (consent/stale session), retry once with a clean public lookup.
             val analyzeUrl = resolvedUrl.replaceFirst(Regex("(?i)^https?://m\\.youtube\\.com/"), "https://www.youtube.com/")
-            val pageMedia = (runCatching {
-                Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, extras)
-            }.getOrNull()?.takeIf { it.hasVideo || it.hasAudio || it.photos.isNotEmpty() }
-                ?: runCatching {
-                    Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, null)
-                }.getOrNull()?.takeIf { it.hasVideo || it.hasAudio || it.photos.isNotEmpty() })
+            fun Media.usable() = hasVideo || hasAudio || photos.isNotEmpty()
+            val asVisitor = runCatching { Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, extras) }
+            asVisitor.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            // YouTube's bot check is about the connection: asking a third and fourth time only makes it worse.
+            if (Errors.isBotCheck((asVisitor.exceptionOrNull() as? EngineException)?.raw)) {
+                bannerNotice = getString(R.string.br_bot_check)
+                return@withLock
+            }
+            val pageMedia = asVisitor.getOrNull()?.takeIf { it.usable() }
+                ?: runCatching { Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, null) }.getOrNull()?.takeIf { it.usable() }
 
             if (pageMedia != null) {
                 downloadSheetMedia = pageMedia.copy(
@@ -1373,7 +1465,7 @@ class BrowserActivity : ComponentActivity() {
                 if (href != null && href != pageUrl) {
                     pageUrl = href
                     syncShieldsVolatiles(href)
-                    if (!addressFocused) addressText = displayUrl(href)
+                    if (!addressFocused && !atStart) addressText = displayUrl(href)
                 }
                 val smartT = BrowserMediaHelper.cleanTitleCandidate(activeTitle)
                     ?: BrowserMediaHelper.cleanTitleCandidate(ogTitle)
@@ -1607,7 +1699,7 @@ class BrowserActivity : ComponentActivity() {
                     val nextBase = nextUrl.substringBefore('#')
                     pageUrl = nextUrl
                     syncShieldsVolatiles(nextUrl)
-                    if (!addressFocused) addressText = displayUrl(nextUrl)
+                    if (!addressFocused && !atStart) addressText = displayUrl(nextUrl)
                     if (prevBase != nextBase) {
                         canonicalPageUrl = null
                         pageThumbnail = BrowserMediaHelper.youTubeThumbnailFor(nextUrl)
@@ -1642,7 +1734,7 @@ class BrowserActivity : ComponentActivity() {
                 val navigatedAway = prevHost != nextHost || prevPath != nextPath
                 pageUrl = nextUrl
                 syncShieldsVolatiles(nextUrl)
-                if (!addressFocused) addressText = displayUrl(nextUrl)
+                if (!addressFocused && !atStart) addressText = displayUrl(nextUrl)
                 if (navigatedAway) {
                     canonicalPageUrl = null
                     pageThumbnail = null
@@ -1666,7 +1758,7 @@ class BrowserActivity : ComponentActivity() {
                 if (settledUrl != null) {
                     pageUrl = settledUrl
                     syncShieldsVolatiles(settledUrl)
-                    if (!addressFocused) addressText = displayUrl(settledUrl)
+                    if (!addressFocused && !atStart) addressText = displayUrl(settledUrl)
                     if (settledUrl !in visited) visited += settledUrl
                 }
                 pageLoading = false
@@ -1677,9 +1769,25 @@ class BrowserActivity : ComponentActivity() {
                     injectShieldsCosmetics(wv, pageUrl)
                     probeDom(wv)
                 }
+                if (settledUrl != null) BrowserPages.visited(settledUrl, BrowserMediaHelper.cleanTitleCandidate(view?.title).orEmpty())
             }
         }
-        loadUrl(pageUrl, BraveShieldsJs.PRIVACY_HEADERS)
+        setDownloadListener { url, _, _, mimeType, length -> onFileLink(url, mimeType, length) }
+        if (pageUrl.isNotBlank()) loadUrl(pageUrl, BraveShieldsJs.PRIVACY_HEADERS)
+    }
+
+    /** A link to a file instead of a page. The WebView does nothing with those by itself. */
+    private fun onFileLink(url: String, mimeType: String?, length: Long) {
+        pageLoading = false
+        val found = candidateEngine.observe(
+            url = url, pageUrl = pageUrl, mimeType = mimeType, estimatedSizeBytes = length.takeIf { it > 0 }, titleHint = pageTitle,
+        )
+        if (found == null) {
+            bannerNotice = getString(R.string.br_not_media)
+            return
+        }
+        refreshCandidateList()
+        lifecycleScope.launch { extractSingleStream(found) }
     }
 
     /** A site's own full-screen button: its video covers everything, bars included, until Back. */
@@ -1724,9 +1832,10 @@ class BrowserActivity : ComponentActivity() {
         val again = lastCrashAt > 0 && now - lastCrashAt < 30_000
         lastCrashAt = now
         if (again && signInSite == null) {
-            pageUrl = "https://www.google.com/"
+            pageUrl = ""
+            atStart = true
             syncShieldsVolatiles()
-            addressText = displayUrl(pageUrl)
+            addressText = ""
         }
         canGoBack = false
         canGoForward = false

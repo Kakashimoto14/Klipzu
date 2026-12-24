@@ -2,7 +2,7 @@ package com.klipzu.app.engine
 
 /** What went wrong, so the app can say what to do next. */
 enum class ErrorKind {
-    INVALID_URL, UNSUPPORTED, UNAVAILABLE, PRIVATE, AUTH, AGE, DRM, GEO, LIVE, RATE_LIMIT, SERVER, NETWORK, OFFLINE,
+    INVALID_URL, UNSUPPORTED, UNAVAILABLE, PRIVATE, AUTH, BOT_CHECK, AGE, DRM, GEO, LIVE, RATE_LIMIT, SERVER, NETWORK, OFFLINE,
     BLOCKED, EXTRACTOR, NO_FORMAT, NO_MEDIA, EXPIRED_URL, UNSUPPORTED_CODEC, INVALID_MEDIA, VERIFICATION_FAILED,
     STORAGE, STORAGE_PERMISSION, NO_SPACE, FFMPEG, CANCELLED, UNKNOWN,
 }
@@ -23,8 +23,10 @@ object Errors {
             has("permission denied|eacces|operation not permitted|storage permission") -> ErrorKind.STORAGE_PERMISSION
             has("read-only file system|couldn.t save|erofs") -> ErrorKind.STORAGE
             has("\\bdrm\\b|widevine|playready|fairplay") -> ErrorKind.DRM
-            has("confirm you.?re not a bot|sign in to confirm|login required|log in|sign in to view|cookies|account|must be logged in|authentication required") -> ErrorKind.AUTH
+            isBotCheck(line) -> ErrorKind.BOT_CHECK
+            // "Sign in to confirm your age" is about age, not just any sign-in.
             has("age.?restrict|confirm your age|inappropriate for some users") -> ErrorKind.AGE
+            has("sign in to confirm|login required|log in|sign in to view|cookies|account|must be logged in|authentication required") -> ErrorKind.AUTH
             has("private") -> ErrorKind.PRIVATE
             has("geo|not available in your country") -> ErrorKind.GEO
             has("live event will begin|is_live|live stream") -> ErrorKind.LIVE
@@ -95,8 +97,12 @@ object Errors {
         RegexOption.IGNORE_CASE,
     ).containsMatchIn(raw.orEmpty())
 
+    /** YouTube doubts the connection ("confirm you're not a bot"). No account is needed for the video itself. */
+    fun isBotCheck(raw: String?): Boolean =
+        Regex("confirm you.{1,8}re not a bot", RegexOption.IGNORE_CASE).containsMatchIn(raw.orEmpty())
+
     /** True when signing in to the site would likely help (members-only, private, age-restricted, VIP quality). */
-    fun signInMayHelp(raw: String?): Boolean = !isNetwork(raw) && Regex(
+    fun signInMayHelp(raw: String?): Boolean = !isNetwork(raw) && !isBotCheck(raw) && Regex(
         "login|log in|sign in|logged.?in|cookies|members?.only|premium|\\bvip\\b|大会员|subscriber|private|" +
             "age.?restrict|confirm your age|HTTP Error 401|account",
         RegexOption.IGNORE_CASE,
@@ -122,12 +128,12 @@ object Errors {
     private val rules = listOf(
         Regex("attempting impersonation|impersonate target|curl_cffi", RegexOption.IGNORE_CASE) to
             "This site requires browser verification. Open it in Browser Mode, play the video, and tap the Download icon.",
-        Regex("confirm you.?re not a bot|sign in to confirm", RegexOption.IGNORE_CASE) to
-            "YouTube wants a sign-in check for this video. Try again in a bit, or use a different network.",
-        Regex("private|login required|log in|sign in to view|members.only|must be logged in", RegexOption.IGNORE_CASE) to
-            "This post is private or needs a login.",
+        Regex("confirm you.{1,8}re not a bot", RegexOption.IGNORE_CASE) to
+            "YouTube is checking for bots on your connection and didn't hand over this video.",
         Regex("age.?restrict|confirm your age|inappropriate for some users", RegexOption.IGNORE_CASE) to
             "This video is age-restricted.",
+        Regex("private|login required|log in|sign in to view|members.only|must be logged in", RegexOption.IGNORE_CASE) to
+            "This post is private or needs a login.",
         Regex("\\bdrm\\b|widevine|playready|fairplay", RegexOption.IGNORE_CASE) to
             "This video is DRM-protected, so it can't be downloaded.",
         Regex("enametoolong|file name too long|errno 36", RegexOption.IGNORE_CASE) to
