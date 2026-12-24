@@ -129,6 +129,13 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      # Robolectric fetches its Android image from Maven Central by itself, outside Gradle's cache,
+      # so every run depended on that one large download working.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/app/build.gradle.kts') }}
+          restore-keys: robolectric-
       - name: Unit tests
         env:
           STUDIO_ARGS_DIR: ${{ github.workspace }}/android/app/build/studio-args
