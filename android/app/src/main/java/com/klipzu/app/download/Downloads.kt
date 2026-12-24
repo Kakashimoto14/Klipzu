@@ -373,9 +373,9 @@ object Downloads {
                 else -> {
                     val onTick: (com.klipzu.app.engine.Tick) -> Unit = { tick ->
                         val (stageLabel, stageCode) = when (tick.stage) {
-                            com.klipzu.app.engine.Progress.Stage.MERGING -> "Merging" to "MERGING"
-                            com.klipzu.app.engine.Progress.Stage.CONVERTING -> "Converting" to "CONVERTING"
-                            com.klipzu.app.engine.Progress.Stage.VERIFYING -> "Verifying" to "VERIFYING"
+                            com.klipzu.app.engine.Progress.Stage.MERGING -> context.getString(R.string.stage_merging) to "MERGING"
+                            com.klipzu.app.engine.Progress.Stage.CONVERTING -> context.getString(R.string.stage_converting) to "CONVERTING"
+                            com.klipzu.app.engine.Progress.Stage.VERIFYING -> context.getString(R.string.stage_verifying) to "VERIFYING"
                             com.klipzu.app.engine.Progress.Stage.POST_PROCESSING -> context.getString(R.string.stage_finishing) to "POST_PROCESSING"
                             com.klipzu.app.engine.Progress.Stage.DOWNLOADING ->
                                 if ((tick.percent ?: 0f) >= 100f) context.getString(R.string.stage_finishing) to "POST_PROCESSING"

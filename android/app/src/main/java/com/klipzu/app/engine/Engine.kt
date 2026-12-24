@@ -94,7 +94,10 @@ object Engine {
     private val tempCookies = java.util.concurrent.ConcurrentHashMap<YoutubeDLRequest, File>()
 
     private suspend fun execInner(request: YoutubeDLRequest, processId: String?, onProgress: ((Tick) -> Unit)?): Run {
-        val warm = WarmEngine.run(request.buildCommand(), processId, onProgress?.let { cb -> { line: String -> Progress.parse(line)?.let(cb) } })
+        val warm = WarmEngine.run(request.buildCommand(), processId, onProgress?.let { cb ->
+            val parts = PartProgress()
+            ({ line: String -> parts.read(line)?.let(cb) })
+        })
         if (warm != null) {
             if (warm.code != 0) {
                 val raw = warm.err.ifBlank { warm.out }.ifBlank { "yt-dlp stopped (code ${warm.code})" }
@@ -103,7 +106,10 @@ object Engine {
             return Run(warm.out, warm.err)
         }
         return try {
-            val r = YoutubeDL.execute(request, processId, onProgress?.let { cb -> { p: Float, eta: Long, line: String -> cb(Progress.parse(line) ?: Tick(p, eta)) } })
+            val r = YoutubeDL.execute(request, processId, onProgress?.let { cb ->
+                val parts = PartProgress()
+                ({ _: Float, _: Long, line: String -> parts.read(line)?.let(cb) })
+            })
             Run(r.out, r.err)
         } catch (_: YoutubeDL.CanceledException) {
             throw CancelledException()
@@ -848,6 +854,51 @@ object Progress {
         YTDLP_NO_ETA.find(line)?.let { return Tick(it.groupValues[1].toFloat(), -1L, stage = Stage.DOWNLOADING) }
         return null
     }
+}
+
+/**
+ * One steady percentage for a download made of parts. yt-dlp reports the picture and the sound as
+ * separate files that each go from 0 to 100, so the bar would fill up, then start over.
+ */
+class PartProgress {
+    private companion object {
+        val PARTS = Regex("""^\[info] .*Downloading \d+ format\(s\): (\S+)""")
+        val FILE = Regex("""^\[download] (?:Destination: (.+)|(.+) has already been downloaded)$""")
+        val PART_FILE = Regex("""\.f[\w-]+\.\w+$""")
+        val EXTRA_FILE = Regex("""\.(vtt|srt|ass|ssa|ttml|srv[123]|json3?|lrc|jpe?g|png|webp)$""", RegexOption.IGNORE_CASE)
+    }
+
+    private var parts = 1
+    private var part = 0
+    private var file: String? = null
+    private var extra = false
+
+    /** What [line] says about the whole download, or null when it says nothing. */
+    fun read(line: String): Tick? {
+        val text = line.trim()
+        PARTS.find(text)?.let { parts = it.groupValues[1].split(',').first().count { c -> c == '+' } + 1; return null }
+        FILE.find(text)?.let { m ->
+            val name = m.groupValues[1].ifEmpty { m.groupValues[2] }
+            extra = EXTRA_FILE.containsMatchIn(name)
+            if (!extra && name != file) {
+                if (file != null && PART_FILE.containsMatchIn(name)) part++
+                file = name
+            }
+            return null
+        }
+        val tick = Progress.parse(line) ?: return null
+        if (tick.stage != Progress.Stage.DOWNLOADING) return tick
+        if (extra) return null // subtitles and covers are tiny and come before the video
+        return tick.copy(percent = tick.percent?.let { overall(it, part, parts) })
+    }
+}
+
+/** The first part (the picture) is nearly all of the file; the others share the last tenth. */
+internal fun overall(percent: Float, part: Int, parts: Int): Float {
+    if (parts <= 1) return percent
+    if (part == 0) return percent * 0.9f
+    val share = 10f / (parts - 1)
+    return (90f + share * (part - 1) + share * percent / 100f).coerceAtMost(100f)
 }
 
 object Formats {

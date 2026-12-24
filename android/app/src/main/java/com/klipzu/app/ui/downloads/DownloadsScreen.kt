@@ -150,7 +150,7 @@ fun DownloadsScreen() {
 
         LazyColumn(contentPadding = PaddingValues(horizontal = Space.screen, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             if (inProgress.isNotEmpty()) {
-                item("qh") { SectionHeader(stringResource(R.string.in_progress, inProgress.size), Modifier.padding(start = 0.dp)) }
+                item("qh") { SectionHeader(stringResource(R.string.in_progress, inProgress.size), side = 0.dp) }
                 items(inProgress, key = { it.id }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
@@ -159,7 +159,7 @@ fun DownloadsScreen() {
                 }
             }
             if (processing.isNotEmpty()) {
-                item("ph") { SectionHeader(stringResource(R.string.dl_processing_n, processing.size), Modifier.padding(start = 0.dp)) }
+                item("ph") { SectionHeader(stringResource(R.string.dl_processing_n, processing.size), side = 0.dp) }
                 items(processing, key = { it.id }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
@@ -191,7 +191,7 @@ fun DownloadsScreen() {
                 }
             }
             if (shownFailed.isNotEmpty()) {
-                item("failh") { SectionHeader("${stringResource(R.string.filter_failed)} (${shownFailed.size})", Modifier.padding(start = 0.dp)) }
+                item("failh") { SectionHeader("${stringResource(R.string.filter_failed)} (${shownFailed.size})", side = 0.dp) }
                 items(shownFailed, key = { it.id }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
@@ -201,7 +201,7 @@ fun DownloadsScreen() {
             }
             if (shownCompleted.isNotEmpty()) {
                 if (pending.isNotEmpty() || shownFailed.isNotEmpty()) {
-                    item("doneh") { SectionHeader("${stringResource(R.string.finished)} (${shownCompleted.size})", Modifier.padding(start = 0.dp)) }
+                    item("doneh") { SectionHeader("${stringResource(R.string.finished)} (${shownCompleted.size})", side = 0.dp) }
                 }
                 if (isLandscape) {
                     val pairs = shownCompleted.chunked(2)

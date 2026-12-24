@@ -7,6 +7,7 @@ import com.klipzu.app.engine.OwnSiteCookies.Companion.mediaHeaders
 import com.klipzu.app.engine.OwnSiteCookies.Companion.ownSiteCookies
 import com.klipzu.app.engine.Progress
 import com.klipzu.app.engine.Tick
+import com.klipzu.app.engine.overall
 import com.klipzu.app.media.Ffmpeg
 import com.klipzu.app.media.MediaVerifier
 import kotlinx.coroutines.Dispatchers
@@ -56,14 +57,19 @@ object DirectDownloader {
             Media.Kind.VIDEO -> {
                 val vUrl = videoUrl ?: throw EngineException("No direct video stream URL available.")
                 val vFile = File(outDir, "klipzu_v.mp4")
+                val parts = if (!audioUrl.isNullOrBlank() && audioUrl != vUrl) 2 else 1
                 fetchStream(vUrl, headers, vFile) { done, total, speed ->
-                    val pct = if (total > 0) (done * 100f / total).coerceIn(0f, 99f) else null
+                    val pct = if (total > 0) overall(done * 100f / total, 0, parts).coerceIn(0f, 99f) else null
                     val eta = if (speed > 0 && total > done) (total - done) / speed else -1L
                     onProgress(Tick(pct, eta, done, total, speed, Progress.Stage.DOWNLOADING))
                 }
-                val finalFile = if (!audioUrl.isNullOrBlank() && audioUrl != vUrl) {
+                val finalFile = if (!audioUrl.isNullOrBlank() && parts > 1) {
                     val aFile = File(outDir, "klipzu_a.m4a")
-                    fetchStream(audioUrl, headers, aFile) { _, _, _ -> }
+                    fetchStream(audioUrl, headers, aFile) { done, total, speed ->
+                        val pct = if (total > 0) overall(done * 100f / total, 1, parts).coerceIn(0f, 99f) else null
+                        val eta = if (speed > 0 && total > done) (total - done) / speed else -1L
+                        onProgress(Tick(pct, eta, done, total, speed, Progress.Stage.DOWNLOADING))
+                    }
                     onProgress(Tick(100f, -1L, stage = Progress.Stage.MERGING))
                     val merged = File(outDir, "klipzu_dl.mp4")
                     try {

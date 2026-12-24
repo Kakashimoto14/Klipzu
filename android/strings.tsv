@@ -87,8 +87,6 @@ home_title	Save it clean.	I-save nang malinis.
 home_subtitle	No watermark, original quality. Videos, music, photos, playlists and live photos from 1,800+ sites.	Walang watermark, orihinal na kalidad. Mga video, musika, larawan, playlist at live photo mula sa 1,800+ site.
 batch_left	Getting %1$d more link(s) ready. You can keep using the app.	Inihahanda pa ang %1$d link. Puwede mong ituloy ang paggamit ng app.
 back	Back	Bumalik
-link_placeholder	Paste a video, post or playlist link	Mag-paste ng link ng video, post o playlist
-paste	Paste	I-paste
 clear	Clear	I-clear
 looking_up	Looking it up…	Hinahanap…
 get_download	Get download	Kunin ang download
@@ -116,7 +114,6 @@ profile	Profile	Profile
 live	Live	Live
 by	by %1$s	ni %1$s
 quality	Quality	Kalidad
-best_is	Best for this post: %1$s, no watermark.	Pinakamaganda para sa post na ito: %1$s, walang watermark.
 best_no_watermark	Best quality, no watermark.	Pinakamagandang kalidad, walang watermark.
 download_audio	Download audio	I-download ang audio
 download_video	Download video	I-download ang video
@@ -159,14 +156,6 @@ collection_confirm_go	Download all	I-download lahat
 batch_title	%1$d links	%1$d link
 batch_body	Download them all with your default profile.	I-download lahat gamit ang default profile mo.
 download_all	Download all	I-download lahat
-works_with	Works with	Gumagana sa
-more_sites	+1,800 more	+1,800 pa
-tip_share_title	Share from any app	Mag-share mula sa kahit anong app
-tip_share_body	In TikTok, YouTube or your browser, tap Share and pick Klipzu.	Sa TikTok, YouTube o browser mo, i-tap ang Share at piliin ang Klipzu.
-tip_playlist_title	Whole playlists and channels	Buong playlist at channel
-tip_playlist_body	Paste a playlist or channel link, tick what you want, and Klipzu queues it.	Mag-paste ng link ng playlist o channel, piliin ang gusto mo, at ipipila ito ng Klipzu.
-tip_local_title	Runs on your phone	Tumatakbo sa telepono mo
-tip_local_body	Downloads use your own connection and stay on your phone. No ads, no tracking.	Ginagamit ng download ang sarili mong koneksyon at nananatili sa telepono mo. Walang ads, walang tracking.
 cancel	Cancel	Kanselahin
 open_with	Open with…	Buksan gamit ang…
 no_app_opens	No app can open this file.	Walang app na makakabukas sa file na ito.
@@ -214,10 +203,6 @@ player_err_codec	This phone can't play this video's format. Try "Open with" anot
 player_err_format	This file isn't a video Klipzu can read, or it's damaged.	Hindi ito video na nababasa ng Klipzu, o sira ang file.
 player_err_generic	Couldn't play this (%1$s).	Hindi ito ma-play (%1$s).
 player_err_title	Can't play	Hindi ma-play
-player_brightness	Brightness %1$d%%	Liwanag %1$d%%
-player_volume	Volume %1$d%%	Lakas %1$d%%
-player_back_10	-10 s	-10 s
-player_forward_10	+10 s	+10 s
 player_chapters	Chapters	Mga kabanata
 player_chapter_n	Chapter %1$d	Kabanata %1$d
 player_load_subs	Load subtitle file	Mag-load ng subtitle file
@@ -265,7 +250,6 @@ lib_from_klipzu	From Klipzu	Mula sa Klipzu
 lib_as_grid	Show as grid	Ipakita bilang grid
 lib_as_list	Show as list	Ipakita bilang listahan
 lib_videos	Videos	Mga video
-lib_music	Music	Musika
 lib_photos	Photos	Mga larawan
 lib_favorites	Favorites	Mga paborito
 lib_collections	Collections	Mga koleksyon
@@ -323,7 +307,6 @@ music_nothing_playing_body	Pick a song to start.	Pumili ng kanta para magsimula.
 music_repeat_off	Repeat off	Walang ulit
 music_repeat_all	Repeat all	Ulitin lahat
 music_repeat_one	Repeat one	Ulitin ang isa
-music_speed	Speed %1$s	Bilis %1$s
 music_unknown_title	Unknown title	Walang pamagat
 set_updates	Updates	Mga update
 set_update_available	Klipzu %1$s is available.	May bagong Klipzu %1$s.
@@ -793,3 +776,6 @@ mixer	Mixer	Mixer
 music_shuffle_on	Shuffle on	Naka-on ang shuffle
 music_shuffle_off	Shuffle off	Naka-off ang shuffle
 dl_processing_n	Processing (%1$d)	Pinoproseso (%1$d)
+stage_merging	Joining picture and sound	Pinagsasama ang larawan at tunog
+stage_converting	Converting	Kino-convert
+stage_verifying	Checking the file	Tinitingnan ang file

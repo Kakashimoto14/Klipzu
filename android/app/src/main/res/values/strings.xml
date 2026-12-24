@@ -90,8 +90,6 @@
     <string name="home_subtitle">No watermark, original quality. Videos, music, photos, playlists and live photos from 1,800+ sites.</string>
     <string name="batch_left">Getting %1$d more link(s) ready. You can keep using the app.</string>
     <string name="back">Back</string>
-    <string name="link_placeholder">Paste a video, post or playlist link</string>
-    <string name="paste">Paste</string>
     <string name="clear">Clear</string>
     <string name="looking_up">Looking it up…</string>
     <string name="get_download">Get download</string>
@@ -119,7 +117,6 @@
     <string name="live">Live</string>
     <string name="by">by %1$s</string>
     <string name="quality">Quality</string>
-    <string name="best_is">Best for this post: %1$s, no watermark.</string>
     <string name="best_no_watermark">Best quality, no watermark.</string>
     <string name="download_audio">Download audio</string>
     <string name="download_video">Download video</string>
@@ -162,14 +159,6 @@
     <string name="batch_title">%1$d links</string>
     <string name="batch_body">Download them all with your default profile.</string>
     <string name="download_all">Download all</string>
-    <string name="works_with">Works with</string>
-    <string name="more_sites">+1,800 more</string>
-    <string name="tip_share_title">Share from any app</string>
-    <string name="tip_share_body">In TikTok, YouTube or your browser, tap Share and pick Klipzu.</string>
-    <string name="tip_playlist_title">Whole playlists and channels</string>
-    <string name="tip_playlist_body">Paste a playlist or channel link, tick what you want, and Klipzu queues it.</string>
-    <string name="tip_local_title">Runs on your phone</string>
-    <string name="tip_local_body">Downloads use your own connection and stay on your phone. No ads, no tracking.</string>
     <string name="cancel">Cancel</string>
     <string name="open_with">Open with…</string>
     <string name="no_app_opens">No app can open this file.</string>
@@ -217,10 +206,6 @@
     <string name="player_err_format">This file isn\'t a video Klipzu can read, or it\'s damaged.</string>
     <string name="player_err_generic">Couldn\'t play this (%1$s).</string>
     <string name="player_err_title">Can\'t play</string>
-    <string name="player_brightness">Brightness %1$d%%</string>
-    <string name="player_volume">Volume %1$d%%</string>
-    <string name="player_back_10">-10 s</string>
-    <string name="player_forward_10">+10 s</string>
     <string name="player_chapters">Chapters</string>
     <string name="player_chapter_n">Chapter %1$d</string>
     <string name="player_load_subs">Load subtitle file</string>
@@ -268,7 +253,6 @@
     <string name="lib_as_grid">Show as grid</string>
     <string name="lib_as_list">Show as list</string>
     <string name="lib_videos">Videos</string>
-    <string name="lib_music">Music</string>
     <string name="lib_photos">Photos</string>
     <string name="lib_favorites">Favorites</string>
     <string name="lib_collections">Collections</string>
@@ -326,7 +310,6 @@
     <string name="music_repeat_off">Repeat off</string>
     <string name="music_repeat_all">Repeat all</string>
     <string name="music_repeat_one">Repeat one</string>
-    <string name="music_speed">Speed %1$s</string>
     <string name="music_unknown_title">Unknown title</string>
     <string name="set_updates">Updates</string>
     <string name="set_update_available">Klipzu %1$s is available.</string>
@@ -796,4 +779,7 @@
     <string name="music_shuffle_on">Shuffle on</string>
     <string name="music_shuffle_off">Shuffle off</string>
     <string name="dl_processing_n">Processing (%1$d)</string>
+    <string name="stage_merging">Joining picture and sound</string>
+    <string name="stage_converting">Converting</string>
+    <string name="stage_verifying">Checking the file</string>
 </resources>

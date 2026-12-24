@@ -4,6 +4,7 @@ import com.klipzu.app.data.AppSettings
 import com.klipzu.app.data.Redact
 import com.klipzu.app.engine.ErrorKind
 import com.klipzu.app.engine.Errors
+import com.klipzu.app.engine.PartProgress
 import com.klipzu.app.engine.Progress
 import com.klipzu.app.ui.Platforms
 import org.junit.Assert.assertEquals
@@ -98,5 +99,35 @@ class EngineTextTest {
         assertTrue(Platforms.isDrmService("https://www.crunchyroll.com/watch/x"))
         assertFalse(Platforms.isDrmService("https://www.tiktok.com/@a/video/1"))
         assertTrue(Platforms.looksLikeCollection("https://www.youtube.com/playlist?list=PL123"))
+    }
+
+    private fun dl(percent: String) = "[download]  $percent% of 10.00MiB at 1.00MiB/s ETA 00:05 KLIPZU ${(percent.toFloat() * 1000).toLong()} 100000 NA 1048576"
+
+    @Test fun progressCountsPictureAndSoundAsOneDownload() {
+        val p = PartProgress()
+        val seen = listOf(
+            "[info] abc: Downloading 1 format(s): 137+140",
+            "[download] Destination: /x/klipzu_dl.en.vtt", dl("100.0"),
+            "[download] Destination: /x/klipzu_dl.f137.mp4", dl("50.0"), dl("100.0"),
+            "[download] Destination: /x/klipzu_dl.f140.m4a", dl("0.0"), dl("50.0"), dl("100.0"),
+            "[Merger] Merging formats into \"klipzu_dl.mp4\"",
+        ).mapNotNull(p::read)
+        assertEquals(listOf(45f, 90f, 90f, 95f, 100f, 100f), seen.map { it.percent })
+        assertEquals(Progress.Stage.MERGING, seen.last().stage)
+    }
+
+    @Test fun progressContinuesAfterThePictureWasAlreadyThere() {
+        val p = PartProgress()
+        p.read("[info] abc: Downloading 1 format(s): 137+140")
+        p.read("[download] /x/klipzu_dl.f137.mp4 has already been downloaded")
+        p.read("[download] Destination: /x/klipzu_dl.f140.m4a")
+        assertEquals(95f, p.read(dl("50.0"))!!.percent!!, 0.01f)
+    }
+
+    @Test fun progressOfASingleFileIsLeftAlone() {
+        val p = PartProgress()
+        p.read("[info] abc: Downloading 1 format(s): 22")
+        p.read("[download] Destination: /x/klipzu_dl.mp4")
+        assertEquals(50f, p.read(dl("50.0"))!!.percent!!, 0.01f)
     }
 }
