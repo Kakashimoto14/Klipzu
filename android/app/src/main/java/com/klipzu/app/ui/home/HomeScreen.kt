@@ -236,8 +236,8 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Icon(Icons.Rounded.Search, "Search videos", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text("Search", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Icon(Icons.Rounded.Search, stringResource(R.string.home_search), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(stringResource(R.string.search), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }
                     Surface(
@@ -252,7 +252,7 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(Icons.Rounded.Public, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("Browse", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                            Text(stringResource(R.string.browse), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -355,12 +355,12 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (s.searchLoading) "Searching \"${s.searchQuery}\"…" else "Ad-free videos",
+                            if (s.searchLoading) stringResource(R.string.home_searching, s.searchQuery) else stringResource(R.string.home_results),
                             style = MaterialTheme.typography.titleSmall,
                         )
                         if (!s.searchLoading && s.searchResults.isNotEmpty()) {
                             Text(
-                                "${s.searchResults.size} videos · Tap any video to watch ad-free in Klipzu",
+                                stringResource(R.string.home_results_n, s.searchResults.size),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -369,15 +369,15 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                         }
                     }
                     IconButton(onClick = { vm.setSearchBarExpanded(true) }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Search, "Edit search", Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Search, stringResource(R.string.home_edit_search), Modifier.size(18.dp))
                     }
                     IconButton(onClick = vm::clearSearch, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Close, "Close search", Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, stringResource(R.string.br_find_close), Modifier.size(18.dp))
                     }
                 }
             }
             if (s.searchLoading) {
-                item("searchLoading") { LoadingCard("Finding ad-free videos…") }
+                item("searchLoading") { LoadingCard(stringResource(R.string.home_finding)) }
             }
             s.searchError?.let { err ->
                 item("searchErr") {
@@ -385,7 +385,7 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                         Row(Modifier.padding(Space.l), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                             Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
                             Text(err, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { vm.searchVideos(s.searchQuery) }) { Text("Retry") }
+                            TextButton(onClick = { vm.searchVideos(s.searchQuery) }) { Text(stringResource(R.string.retry)) }
                         }
                     }
                 }
@@ -426,9 +426,9 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
                         if (s.searchLoadingMore) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Loading more videos…")
+                            Text(stringResource(R.string.home_loading_more))
                         } else {
-                            Text("Load more videos")
+                            Text(stringResource(R.string.home_load_more))
                         }
                     }
                 }
@@ -509,7 +509,7 @@ private fun SearchOverlayScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back))
                 }
                 Surface(
                     modifier = Modifier.weight(1f).height(44.dp),
@@ -534,21 +534,21 @@ private fun SearchOverlayScreen(
                             modifier = Modifier.weight(1f).focusRequester(requester),
                             decorationBox = { inner ->
                                 if (input.isEmpty()) {
-                                    Text("Search videos ad-free…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(stringResource(R.string.home_search_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 inner()
                             },
                         )
                         if (input.isNotEmpty()) {
                             IconButton(onClick = onClear, modifier = Modifier.size(30.dp)) {
-                                Icon(Icons.Rounded.Close, "Clear", Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Close, stringResource(R.string.clear), Modifier.size(18.dp))
                             }
                         }
                     }
                 }
                 if (trimmed.isNotEmpty()) {
                     IconButton(onClick = { onSubmit(input) }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Search", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(R.string.search), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -594,7 +594,7 @@ private fun SearchOverlayScreen(
             if (trimmed.isEmpty() && filteredRecent.isEmpty()) {
                 item("trending_hints") {
                     Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                        Text("Popular topics", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.home_topics), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         ExploreTopicsRow(activeQuery = "", recent = emptyList(), onPick = onSubmit)
                     }
                 }
@@ -636,11 +636,11 @@ private fun SuggestionRow(
         )
         if (onRemove != null) {
             IconButton(onClick = onRemove, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.Close, "Remove", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Rounded.Close, stringResource(R.string.remove), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         IconButton(onClick = onFill, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.NorthWest, "Insert into search", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Rounded.NorthWest, stringResource(R.string.home_insert), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -710,7 +710,7 @@ private fun SearchVideoCard(
                     modifier = Modifier.fillMaxSize(),
                 )
                 Pill(
-                    "AD-FREE",
+                    stringResource(R.string.ad_free),
                     Modifier.align(Alignment.TopStart).padding(8.dp),
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -729,9 +729,9 @@ private fun SearchVideoCard(
                 Text(video.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val viewsText = video.viewCount?.let { v ->
                     when {
-                        v >= 1_000_000L -> "${String.format(java.util.Locale.US, "%.1f", v / 1_000_000.0)}M views"
-                        v >= 1_000L -> "${v / 1_000L}K views"
-                        else -> "$v views"
+                        v >= 1_000_000L -> stringResource(R.string.n_views, "${String.format(java.util.Locale.US, "%.1f", v / 1_000_000.0)}M")
+                        v >= 1_000L -> stringResource(R.string.n_views, "${v / 1_000L}K")
+                        else -> stringResource(R.string.n_views, "$v")
                     }
                 }
                 val meta = listOfNotNull(video.channel, viewsText).joinToString(" · ")
@@ -750,7 +750,7 @@ private fun SearchVideoCard(
                     ) {
                         Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Watch", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.watch), style = MaterialTheme.typography.labelLarge)
                     }
                     FilledTonalButton(
                         onClick = onDownload,
@@ -759,7 +759,7 @@ private fun SearchVideoCard(
                     ) {
                         Icon(Icons.Rounded.Download, null, Modifier.size(17.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Save / MP3", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.save_or_mp3), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -823,7 +823,7 @@ private fun LinkBox(
                         decorationBox = { inner ->
                             if (input.isEmpty()) {
                                 Text(
-                                    "Search videos ad-free or paste link",
+                                    stringResource(R.string.home_box_hint),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -861,7 +861,7 @@ private fun LinkBox(
                                 Icon(Icons.Rounded.Search, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(sug, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 IconButton(onClick = { onFillSuggestion(sug) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Rounded.NorthWest, "Fill", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.Rounded.NorthWest, stringResource(R.string.home_insert), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             if (idx < suggestions.take(6).lastIndex) {
@@ -892,7 +892,7 @@ private fun LinkBox(
                     isSearchQuery -> {
                         Icon(Icons.Rounded.Search, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Search videos")
+                        Text(stringResource(R.string.home_search))
                     }
                     else -> {
                         Text(stringResource(R.string.get_download))
@@ -919,9 +919,9 @@ private fun QuickSitesGrid(isLandscape: Boolean, onOpenSite: (String) -> Unit) {
         KlipzuCard {
             Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Browse any site", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.br_browse_any), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                     Pill(
-                        "Shields",
+                        stringResource(R.string.shields),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         icon = Icons.Rounded.Shield,
@@ -959,7 +959,7 @@ private fun QuickSitesGrid(isLandscape: Boolean, onOpenSite: (String) -> Unit) {
             }
         }
         Text(
-            "Search videos ad-free, paste any link, or tap Browse to surf with built-in Shields.",
+            stringResource(R.string.home_intro),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -1002,10 +1002,10 @@ private fun helpFor(kind: ErrorKind?): String? = when (kind) {
     ErrorKind.UNSUPPORTED -> stringResource(R.string.help_unsupported)
     ErrorKind.DRM -> stringResource(R.string.help_drm)
     ErrorKind.GEO -> stringResource(R.string.help_geo)
-    ErrorKind.EXPIRED_URL -> "This video link expired. Tap Retry to fetch a fresh link, or open it in Browser Mode."
-    ErrorKind.INVALID_MEDIA, ErrorKind.VERIFICATION_FAILED -> "The download didn't produce a valid playable file. Tap Retry or try another quality or Browser Mode."
-    ErrorKind.UNSUPPORTED_CODEC -> "Try selecting H.264 or the Compatible video profile."
-    ErrorKind.STORAGE_PERMISSION -> "Choose a writable folder in Settings > Files and folders, or reset to the default folder."
+    ErrorKind.EXPIRED_URL -> stringResource(R.string.help_expired)
+    ErrorKind.INVALID_MEDIA, ErrorKind.VERIFICATION_FAILED -> stringResource(R.string.help_invalid)
+    ErrorKind.UNSUPPORTED_CODEC -> stringResource(R.string.help_codec)
+    ErrorKind.STORAGE_PERMISSION -> stringResource(R.string.help_folder)
     else -> null
 }
 
@@ -1123,7 +1123,7 @@ private fun GroupedOptionRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                 if (recommended) {
-                    Pill("Best", color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Pill(stringResource(R.string.best), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
             }
             if (subtitle.isNotBlank()) {
@@ -1204,7 +1204,7 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                                     val subtitle = listOfNotNull(
                                         q.container,
                                         q.videoCodec,
-                                        if (q.needsMerge) "Merges audio" else "Audio included",
+                                        if (q.needsMerge) stringResource(R.string.q_merges) else stringResource(R.string.q_with_audio),
                                     ).joinToString(" · ")
                                     val sizeStr = Format.size(q.sizeBytes)?.let { if (q.sizeIsEstimate) "~$it" else it }
                                     GroupedOptionRow(
@@ -1241,7 +1241,7 @@ private fun MediaCard(media: Media, s: HomeState, vm: HomeViewModel, onDownloadS
                     ) {
                         Icon(Icons.Rounded.Tune, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            "More options · ${profileName(s.profile)}",
+                            stringResource(R.string.home_more_options, profileName(s.profile)),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),

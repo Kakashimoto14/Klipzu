@@ -200,7 +200,7 @@ class MusicService : MediaSessionService() {
         val shuffleBtn = CommandButton.Builder(
             if (player.shuffleModeEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
         )
-            .setDisplayName(if (player.shuffleModeEnabled) "Shuffle on" else "Shuffle off")
+            .setDisplayName(getString(if (player.shuffleModeEnabled) R.string.music_shuffle_on else R.string.music_shuffle_off))
             .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
             .build()
 
@@ -210,17 +210,21 @@ class MusicService : MediaSessionService() {
             else -> CommandButton.ICON_REPEAT_OFF
         }
         val repeatBtn = CommandButton.Builder(repeatIcon)
-            .setDisplayName("Repeat")
+            .setDisplayName(getString(when (player.repeatMode) {
+                Player.REPEAT_MODE_ONE -> R.string.music_repeat_one
+                Player.REPEAT_MODE_ALL -> R.string.music_repeat_all
+                else -> R.string.music_repeat_off
+            }))
             .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
             .build()
 
         val rewBtn = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
-            .setDisplayName("-10s")
+            .setDisplayName(getString(R.string.back_10))
             .setSessionCommand(SessionCommand(ACTION_REWIND_10, Bundle.EMPTY))
             .build()
 
         val fwdBtn = CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
-            .setDisplayName("+10s")
+            .setDisplayName(getString(R.string.forward_10))
             .setSessionCommand(SessionCommand(ACTION_FORWARD_10, Bundle.EMPTY))
             .build()
 
@@ -301,7 +305,8 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         session?.run {
-            save(player)
+            // Written right away: anything started on the scope is cancelled below.
+            write(snapshot(player))
             player.release()
             release()
         }
@@ -310,13 +315,20 @@ class MusicService : MediaSessionService() {
         super.onDestroy()
     }
 
-    private fun save(player: Player) {
+    private fun snapshot(player: Player): SavedQueue {
         val tracks = (0 until player.mediaItemCount).map { i ->
             val m = player.getMediaItemAt(i)
             Track(m.mediaId, m.mediaMetadata.title?.toString(), m.mediaMetadata.artist?.toString(), m.mediaMetadata.albumTitle?.toString(), 0)
         }
-        val q = SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode, player.playbackParameters.speed)
-        scope.launch(Dispatchers.IO) { runCatching { queueFile.writeText(History.json.encodeToString(q)) } }
+        return SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode, player.playbackParameters.speed)
+    }
+
+    @Synchronized
+    private fun write(q: SavedQueue) { runCatching { queueFile.writeText(History.json.encodeToString(q)) } }
+
+    private fun save(player: Player) {
+        val q = snapshot(player)
+        scope.launch(Dispatchers.IO) { write(q) }
     }
 
     private fun restore(player: ExoPlayer) {

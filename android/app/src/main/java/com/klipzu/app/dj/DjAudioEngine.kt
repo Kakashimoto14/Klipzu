@@ -20,6 +20,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.klipzu.app.audio.Biquad
 import com.klipzu.app.audio.PeakLimiter
+import com.klipzu.app.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -865,18 +866,18 @@ class PartyMicRouter(private val context: Context, private val scope: CoroutineS
     private fun friendlyName(info: AudioDeviceInfo, isInput: Boolean): String {
         val raw = info.productName?.toString()?.trim()?.takeIf { it.isNotBlank() && !it.equals(Build.MODEL, true) }
         return when (info.type) {
-            AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Phone built-in mic"
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Phone speaker"
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> raw?.let { "$it (Bluetooth Mic)" } ?: "Bluetooth EarPods / Headset"
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> raw?.let { "$it (Bluetooth Speaker)" } ?: "Bluetooth Speaker / EarPods"
-            AudioDeviceInfo.TYPE_WIRED_HEADSET -> raw ?: if (isInput) "Wired Headset Mic" else "Wired Headset"
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> raw ?: "Wired Headphones"
-            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> raw ?: if (isInput) "USB Microphone" else "USB Audio Output"
+            AudioDeviceInfo.TYPE_BUILTIN_MIC -> context.getString(R.string.dj_phone_mic)
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> context.getString(R.string.dj_phone_speaker)
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> raw?.let { context.getString(R.string.dj_bt_mic_x, it) } ?: context.getString(R.string.dj_bt_headset)
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> raw?.let { context.getString(R.string.dj_bt_speaker_x, it) } ?: context.getString(R.string.dj_bt_speaker)
+            AudioDeviceInfo.TYPE_WIRED_HEADSET -> raw ?: if (isInput) context.getString(R.string.dj_wired_mic) else context.getString(R.string.dj_wired_headset)
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> raw ?: context.getString(R.string.dj_wired_headphones)
+            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> raw ?: if (isInput) context.getString(R.string.dj_usb_mic) else context.getString(R.string.dj_usb_out)
             else -> {
                 if (Build.VERSION.SDK_INT >= 31 && info.type == AudioDeviceInfo.TYPE_BLE_HEADSET) {
-                    raw?.let { "$it (LE Audio)" } ?: "Bluetooth LE EarPods"
+                    raw?.let { context.getString(R.string.dj_le_x, it) } ?: context.getString(R.string.dj_le)
                 } else {
-                    raw ?: if (isInput) "External Mic" else "External Speaker"
+                    raw ?: if (isInput) context.getString(R.string.dj_ext_mic) else context.getString(R.string.dj_ext_speaker)
                 }
             }
         }

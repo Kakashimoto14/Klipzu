@@ -574,3 +574,222 @@ set_studio_desc	Change your own watermark on your photos and videos	Baguhin ang 
 set_mixer_desc	Equalizer, bass and treble for Klipzu Music	Equalizer, bass at treble para sa Klipzu Music
 lib_no_preview	This phone couldn't make a preview picture for this file, usually because of its format. The file itself was saved normally; tap it to play, or use Open with.	Hindi makagawa ang teleponong ito ng preview na larawan para sa file na ito, kadalasan dahil sa format nito. Normal na na-save ang file; i-tap ito para i-play, o gamitin ang Buksan gamit ang.
 mix_turn_on	Turn the mixer on, or pick a preset, to change how Klipzu Music sounds. Your files stay as they are.	I-on ang mixer, o pumili ng preset, para baguhin ang tunog ng Klipzu Music. Hindi nagbabago ang mga file mo.
+toast_link_copied	Link copied	Nakopya ang link
+watch_quality	Playback quality	Kalidad ng playback
+playback_speed	Playback speed	Bilis ng playback
+speed_normal	1× (Normal)	1× (Normal)
+speed_2x	2× speed	2× bilis
+watch_err_stream	The stream stopped (%1$s). Tap Retry to load it again.	Huminto ang stream (%1$s). I-tap ang Subukan ulit para i-load ulit.
+watch_err_load	Couldn't load this video right now. Tap Retry.	Hindi ma-load ang video ngayon. I-tap ang Subukan ulit.
+watch_waiting_info	Waiting for video info…	Hinihintay ang impormasyon ng video…
+toast_already	Already in Downloads	Nasa Downloads na
+watch_saving_mp3	Saving MP3 to Downloads…	Sine-save ang MP3 sa Downloads…
+toast_downloading_x	Downloading %1$s…	Dina-download ang %1$s…
+share_video	Share video	I-share ang video
+watch_audio_only	Audio only	Tunog lang
+watch_loading	Loading ad-free stream…	Nilo-load ang stream na walang ad…
+watch_pip	Picture-in-picture	Picture-in-picture
+watch_toggle_panel	Show or hide tools and Up next	Ipakita o itago ang mga tool at Susunod
+watch_fit_zoom	Fit or zoom	Pagkasyahin o i-zoom
+fullscreen	Full screen	Buong screen
+ad_free	AD-FREE	WALANG AD
+n_views	%1$s views	%1$s view
+download	Download	I-download
+watch_save_mp3	Save MP3	I-save ang MP3
+speed	Speed	Bilis
+loop	Loop	Ulitin
+loop_on	Loop on	Naka-on ang ulit
+loop_off	Loop off	Naka-off ang ulit
+description	Description	Paglalarawan
+up_next	Up next	Susunod
+auto_play	Auto-play	Auto-play
+watch_save_title	Save to Klipzu Downloads	I-save sa Downloads ng Klipzu
+audio_mp3	Audio / MP3	Audio / MP3
+download_x	Download %1$s	I-download ang %1$s
+auto	Auto	Auto
+dj_mic_failed	Couldn't start the microphone. Another app or a call may be using it.	Hindi ma-start ang mikropono. Baka ginagamit ito ng ibang app o tawag.
+dj_mic_permission	Party Mic needs permission to use the microphone.	Kailangan ng Party Mic ng permiso sa mikropono.
+dj_local_track	Track from your phone	Track mula sa telepono mo
+dj_phone_speaker	Phone speaker	Speaker ng telepono
+dj_output	Output: %1$s	Output: %1$s
+dj_stage_fullscreen	Party stage, full screen	Party stage, buong screen
+dj_title	DJ Party Studio	DJ Party Studio
+dj_load_deck	Load deck %1$s	Mag-load sa deck %1$s
+dj_browse_files	Browse files	Pumili ng file
+dj_videos	Videos (Party Stage)	Mga video (Party Stage)
+dj_no_videos	No videos found yet. Tap Browse files to pick any audio or video on your phone.	Wala pang nakitang video. I-tap ang Pumili ng file para pumili ng audio o video sa telepono mo.
+dj_no_audio	No audio tracks found yet. Tap Browse files to pick any audio or video on your phone.	Wala pang nakitang audio. I-tap ang Pumili ng file para pumili ng audio o video sa telepono mo.
+dj_tap_load	Tap Load to pick a track	I-tap ang Load para pumili ng track
+dj_tab_fx	FX & EQ	FX at EQ
+dj_tab_pads	Party Pads	Party Pads
+dj_tab_mic	Mic & devices	Mic at devices
+exit_fullscreen	Exit full screen	Lumabas sa buong screen
+dj_mixing	Mixing…	Nagmi-mix…
+dj_auto_mix	Auto-Mix	Auto-Mix
+dj_load	Load	Load
+dj_sfx	Sound effects	Mga sound effect
+dj_mic_stop	Stop mic	Ihinto ang mic
+dj_mic_start	Start live mic	Simulan ang live mic
+dj_mic_off	Mic is off	Naka-off ang mic
+dj_mic_voice	You are talking, so the music is lower	Nagsasalita ka, kaya mas mahina ang musika
+dj_mic_listening	Listening…	Nakikinig…
+dj_mic_gain	Mic volume	Lakas ng mic
+dj_mic_echo	Mic echo	Echo ng mic
+dj_duck	Lower the music while you talk	Hinaan ang musika habang nagsasalita ka
+dj_duck_desc	Both decks come back up when you stop.	Babalik ang lakas ng dalawang deck kapag tumigil ka.
+dj_choose_mic	Choose a microphone	Pumili ng mikropono
+dj_refresh_devices	Refresh audio devices	I-refresh ang mga audio device
+selected	Selected	Napili
+dj_outputs	Connected speakers	Mga nakakonektang speaker
+br_desktop_on	Desktop site on	Naka-on ang desktop site
+br_desktop_off	Mobile site on	Naka-on ang mobile site
+br_dark_on	Dark pages on	Naka-on ang madilim na mga page
+br_dark_off	Dark pages off	Naka-off ang madilim na mga page
+br_share_page	Share page	I-share ang page
+br_cache_cleared	Cache cleared. Loading again.	Na-clear ang cache. Nilo-load ulit.
+br_cookies_cleared	Cookies and cache cleared	Na-clear ang cookies at cache
+br_close	Close browser	Isara ang browser
+br_forward	Forward	Pasulong
+br_sign_in	Sign in · %1$s	Mag-sign in · %1$s
+br_address_hint	Search or enter a website	Maghanap o mag-type ng website
+stop	Stop	Ihinto
+refresh	Refresh	I-refresh
+on_caps	ON	ON
+off_caps	OFF	OFF
+br_menu	Browser menu	Menu ng browser
+br_sites	Browse sites	Mga site
+br_find	Find in page	Hanapin sa page
+br_desktop	Desktop site	Desktop site
+br_dark	Dark pages	Madilim na mga page
+br_shields_n	Klipzu Shields (%1$d blocked)	Klipzu Shields (%1$d na-block)
+br_streams_n	Videos found (%1$d)	Mga nakitang video (%1$d)
+br_clear_cache	Clear cache and reload	I-clear ang cache at i-load ulit
+br_clear_cookies	Clear cookies and cache	I-clear ang cookies at cache
+br_find_hint	Find in page…	Hanapin sa page…
+br_find_prev	Previous match	Nakaraang tugma
+br_find_next	Next match	Susunod na tugma
+br_find_close	Close search	Isara ang paghahanap
+br_fab_ready	Download the video on this page	I-download ang video sa page na ito
+br_fab_check	Look for a video on this page	Maghanap ng video sa page na ito
+br_streams	Videos found	Mga nakitang video
+br_browse_any	Browse any site	Mag-browse ng kahit anong site
+br_browse_desc	Pick a site, or search in the address bar above. When you play a video, the Download button lights up.	Pumili ng site, o maghanap sa address bar sa itaas. Kapag nag-play ka ng video, iilaw ang Download button.
+br_other_streams	Other videos (%1$d)	Ibang video (%1$d)
+q_merges	Sound is added	Dinadagdag ang tunog
+q_with_audio	With sound	May tunog
+q_high	%1$s · High quality	%1$s · Mataas na kalidad
+br_choose_source	Choose a video	Pumili ng video
+br_page_video	Video on this page	Video sa page na ito
+br_analyze_page	Look up this page · %1$s	Tingnan ang page na ito · %1$s
+br_stream	Video found	Nakitang video
+br_fb_wait	Facebook is still loading. Play the video, then tap Download.	Naglo-load pa ang Facebook. I-play ang video, saka i-tap ang I-download.
+br_fb_play	Play the Facebook video for a second, then tap Download.	I-play sandali ang Facebook video, saka i-tap ang I-download.
+br_none_yet	No video found on this page yet. Start playing it, then tap Download.	Wala pang nakitang video sa page na ito. I-play muna ito, saka i-tap ang I-download.
+br_try_again	Couldn't get that video yet. Play it for a second, then tap Download again.	Hindi pa makuha ang video. I-play ito sandali, saka i-tap ulit ang I-download.
+br_hd_video	HD video	HD video
+br_stream_failed	Couldn't get that one. Play the video, or pick another.	Hindi makuha iyon. I-play ang video, o pumili ng iba.
+sh_up	Shields are on	Naka-on ang Shields
+sh_down	Shields are off	Naka-off ang Shields
+sh_ads	Ads & trackers	Ad at tracker
+sh_popups	Pop-ups	Pop-up
+sh_hidden	Hidden	Itinago
+sh_level	How much to block	Gaano karami ang iba-block
+sh_standard	Standard	Standard
+sh_aggressive	Aggressive	Aggressive
+sh_block_popups	Block pop-ups and redirects	I-block ang mga pop-up at redirect
+sh_block_popups_desc	Stops ad tabs that open by themselves	Pinipigilan ang mga ad tab na kusang bumubukas
+sh_hide	Hide ad boxes and banners	Itago ang mga ad box at banner
+sh_hide_desc	Removes empty ad frames and covers	Inaalis ang mga bakanteng ad frame at takip
+sh_blocked_here	Blocked on this page (%1$d)	Na-block sa page na ito (%1$d)
+sh_rules	Klipzu Shields v%1$d · %2$d blocking and %3$d hiding rules	Klipzu Shields v%1$d · %2$d panuntunan sa pag-block at %3$d sa pagtago
+sh_redirect	Shields blocked a redirect to %1$s.	Na-block ng Shields ang redirect papunta sa %1$s.
+sh_ad_site	an ad site	isang ad site
+br_crash_again	That page keeps crashing, so Klipzu closed it.	Paulit-ulit na nagka-crash ang page na iyon, kaya isinara ito ng Klipzu.
+br_crashed	The page crashed. Klipzu opened it again.	Nag-crash ang page. Binuksan ulit ito ng Klipzu.
+br_signed_in	Signed in to %1$s. Links from it now use your account.	Naka-sign in na sa %1$s. Gagamitin na ng mga link mula rito ang account mo.
+br_sign_in_failed	Klipzu didn't get a sign-in from %1$s. Try again.	Hindi nakuha ng Klipzu ang sign-in mula sa %1$s. Subukan ulit.
+home_search_hint	Search videos ad-free…	Maghanap ng video nang walang ad…
+home_box_hint	Search videos or paste a link	Maghanap ng video o mag-paste ng link
+home_intro	Search videos without ads, paste any link, or tap Browse to open a site.	Maghanap ng video nang walang ad, mag-paste ng link, o i-tap ang Mag-browse para magbukas ng site.
+home_search	Search videos	Maghanap ng video
+browse	Browse	Mag-browse
+home_searching	Searching “%1$s”…	Hinahanap ang “%1$s”…
+home_results	Ad-free videos	Mga video na walang ad
+home_results_n	%1$d videos · Tap one to watch it in Klipzu	%1$d video · Mag-tap ng isa para panoorin sa Klipzu
+home_edit_search	Edit search	I-edit ang hinahanap
+home_finding	Finding videos…	Naghahanap ng mga video…
+home_loading_more	Loading more videos…	Naglo-load ng iba pang video…
+home_load_more	Load more videos	Mag-load ng iba pang video
+home_topics	Popular topics	Mga sikat na paksa
+remove	Remove	Alisin
+home_insert	Put in the search box	Ilagay sa search box
+watch	Watch	Panoorin
+save_or_mp3	Save / MP3	I-save / MP3
+help_expired	This video link expired. Tap Retry to get a new one, or open it in Browser mode.	Nag-expire na ang link ng video. I-tap ang Subukan ulit para kumuha ng bago, o buksan ito sa Browser mode.
+help_invalid	The downloaded file can't be played. Tap Retry, or try another quality or Browser mode.	Hindi ma-play ang na-download na file. I-tap ang Subukan ulit, o subukan ang ibang kalidad o ang Browser mode.
+help_codec	Pick H.264 or the Compatible video profile.	Piliin ang H.264 o ang Compatible video profile.
+help_folder	Choose another folder in Settings > Files and folders, or go back to the default one.	Pumili ng ibang folder sa Settings > Files at folders, o bumalik sa default.
+best	Best	Pinakamaganda
+home_more_options	More options · %1$s	Iba pang opsyon · %1$s
+fit	Fit	Pagkasyahin
+zoom	Zoom	I-zoom
+fill	Fill	Punuin
+player_subs_loaded	Subtitles loaded	Na-load ang subtitles
+player_unlock	Tap to unlock	I-tap para i-unlock
+player_lock	Lock the controls	I-lock ang mga kontrol
+back_10	Back 10 seconds	Balik ng 10 segundo
+forward_10	Forward 10 seconds	Abante ng 10 segundo
+all	All	Lahat
+set_browser	Browser and ad blocking	Browser at pag-block ng ad
+shields	Shields	Shields
+set_shields	Klipzu Shields (blocks ads and trackers)	Klipzu Shields (nagba-block ng ad at tracker)
+set_shields_desc	Blocks ads, pop-ups and trackers in the browser. Videos keep working.	Bina-block ang mga ad, pop-up at tracker sa browser. Gumagana pa rin ang mga video.
+set_sh_aggressive	Aggressive blocking	Mas mahigpit na pag-block
+set_sh_aggressive_desc	Blocks more, but some sites may stop working.	Mas marami ang bina-block, pero may ilang site na maaaring hindi gumana.
+set_strip	Clean up links	Linisin ang mga link
+set_strip_desc	Removes tracking codes (fbclid, gclid, utm) from links as you browse.	Inaalis ang mga tracking code (fbclid, gclid, utm) sa mga link habang nagba-browse ka.
+set_rules	Blocking rules (v%1$d)	Mga panuntunan sa pag-block (v%1$d)
+set_rules_desc	%1$d blocking and %2$d hiding rules. Tap to go back to the built-in ones.	%1$d panuntunan sa pag-block at %2$d sa pagtago. I-tap para bumalik sa built-in.
+set_rules_reset	Back to the %1$d built-in rules.	Bumalik na sa %1$d built-in na panuntunan.
+set_sh_sites	Sites with Shields off (%1$d)	Mga site na naka-off ang Shields (%1$d)
+set_sh_sites_desc	%1$s. Tap to turn Shields back on for all of them.	%1$s. I-tap para i-on ulit ang Shields sa lahat ng ito.
+set_sh_sites_done	Shields are on for all sites again.	Naka-on na ulit ang Shields sa lahat ng site.
+media	Media	Media
+unknown	Unknown	Hindi alam
+rotate	Rotate	I-rotate
+studio	Studio	Studio
+wallpaper	Wallpaper	Wallpaper
+media_info	Media info	Impormasyon ng media
+info_name	Name	Pangalan
+info_format	Format	Format
+info_size	Size	Laki
+info_resolution	Resolution	Resolusyon
+info_address	Address	Address
+info_live	Has a moving part inside	May gumagalaw na bahagi sa loob
+full_player	Full player	Buong player
+viewer_wallpaper	Set as wallpaper	Gawing wallpaper
+wallpaper_failed	This phone has no wallpaper picker Klipzu can open.	Walang wallpaper picker ang teleponong ito na mabubuksan ng Klipzu.
+dj_phone_mic	Phone microphone	Mikropono ng telepono
+dj_bt_mic_x	%1$s (Bluetooth mic)	%1$s (Bluetooth mic)
+dj_bt_headset	Bluetooth headset	Bluetooth headset
+dj_bt_speaker_x	%1$s (Bluetooth)	%1$s (Bluetooth)
+dj_bt_speaker	Bluetooth speaker or earphones	Bluetooth speaker o earphones
+dj_wired_mic	Wired headset mic	Mic ng wired headset
+dj_wired_headset	Wired headset	Wired headset
+dj_wired_headphones	Wired headphones	Wired headphones
+dj_usb_mic	USB microphone	USB na mikropono
+dj_usb_out	USB speaker	USB speaker
+dj_le_x	%1$s (LE Audio)	%1$s (LE Audio)
+dj_le	Bluetooth LE earphones	Bluetooth LE earphones
+dj_ext_mic	External microphone	External na mikropono
+dj_ext_speaker	External speaker	External speaker
+br_kind_hls	HLS stream	HLS stream
+br_kind_dash	DASH stream	DASH stream
+music_local	Audio on this phone	Audio sa teleponong ito
+music_sleep	Sleep	Sleep
+off	Off	Naka-off
+n_min	%1$d min	%1$d min
+mixer	Mixer	Mixer
+music_shuffle_on	Shuffle on	Naka-on ang shuffle
+music_shuffle_off	Shuffle off	Naka-off ang shuffle
+dl_processing_n	Processing (%1$d)	Pinoproseso (%1$d)

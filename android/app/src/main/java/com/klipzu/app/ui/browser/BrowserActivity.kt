@@ -676,7 +676,7 @@ class BrowserActivity : ComponentActivity() {
             val headers = BraveShieldsJs.PRIVACY_HEADERS + ("Cache-Control" to "no-cache")
             wv.loadUrl(target, headers)
         }
-        Toast.makeText(this, if (next) "Desktop site enabled" else "Mobile site enabled", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (next) getString(R.string.br_desktop_on) else getString(R.string.br_desktop_off), Toast.LENGTH_SHORT).show()
     }
 
     private fun applyDarkWeb(wv: WebView) {
@@ -700,14 +700,14 @@ class BrowserActivity : ComponentActivity() {
     private fun toggleForceDarkWeb() {
         forceDarkWeb = !forceDarkWeb
         webView?.let { applyDarkWeb(it) }
-        Toast.makeText(this, if (forceDarkWeb) "Dark web pages ON" else "Dark web pages OFF", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (forceDarkWeb) getString(R.string.br_dark_on) else getString(R.string.br_dark_off), Toast.LENGTH_SHORT).show()
     }
 
     private fun copyCurrentLink() {
         val url = effectivePageUrl()
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("URL", url))
-        Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.toast_link_copied), Toast.LENGTH_SHORT).show()
     }
 
     private fun shareCurrentPage() {
@@ -717,7 +717,7 @@ class BrowserActivity : ComponentActivity() {
             putExtra(Intent.EXTRA_SUBJECT, pageTitle ?: "Link")
             putExtra(Intent.EXTRA_TEXT, url)
         }
-        startActivity(Intent.createChooser(intent, "Share page"))
+        startActivity(Intent.createChooser(intent, getString(R.string.br_share_page)))
     }
 
     private fun clearCacheAndReload() {
@@ -725,7 +725,7 @@ class BrowserActivity : ComponentActivity() {
             wv.clearCache(true)
             wv.reload()
         }
-        Toast.makeText(this, "Cache cleared — reloading", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.br_cache_cleared), Toast.LENGTH_SHORT).show()
     }
 
     private fun clearCookiesAndReload() {
@@ -738,7 +738,7 @@ class BrowserActivity : ComponentActivity() {
             wv.clearCache(true)
             wv.reload()
         }
-        Toast.makeText(this, "Site cookies & cache cleared", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.br_cookies_cleared), Toast.LENGTH_SHORT).show()
     }
 
     private fun updateFindQuery(q: String) {
@@ -792,23 +792,23 @@ class BrowserActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             IconButton(onClick = { finish() }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Rounded.Close, "Close browser", Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Close, getString(R.string.br_close), Modifier.size(20.dp))
                             }
                             if (isLandscape && signInSite == null) {
                                 IconButton(onClick = { webView?.goBack() }, enabled = canGoBack, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, getString(R.string.back), Modifier.size(18.dp))
                                 }
                                 IconButton(onClick = { webView?.goForward() }, enabled = canGoForward, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, getString(R.string.br_forward), Modifier.size(18.dp))
                                 }
                             }
 
                             if (signInSite != null) {
                                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                                    Text("Sign in · $signInSite", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                    Text(getString(R.string.br_sign_in, signInSite.orEmpty()), style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                     Text(currentHost(pageUrl), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                 }
-                                Button(onClick = { finishSignIn(signInSite!!) }) { Text("Done") }
+                                Button(onClick = { finishSignIn(signInSite!!) }) { Text(getString(R.string.done)) }
                             } else {
                                 // Search / URL omnibox pill with inline reload/clear
                                 Surface(
@@ -845,14 +845,14 @@ class BrowserActivity : ComponentActivity() {
                                             },
                                             decorationBox = { inner ->
                                                 if (addressText.isEmpty()) {
-                                                    Text("Search or enter website", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                                    Text(getString(R.string.br_address_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                                 }
                                                 inner()
                                             },
                                         )
                                         if (addressFocused && addressText.isNotEmpty()) {
                                             IconButton(onClick = { addressText = "" }, modifier = Modifier.size(26.dp)) {
-                                                Icon(Icons.Rounded.Close, "Clear", modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Rounded.Close, getString(R.string.clear), modifier = Modifier.size(16.dp))
                                             }
                                         } else if (!addressFocused) {
                                             IconButton(
@@ -861,7 +861,7 @@ class BrowserActivity : ComponentActivity() {
                                             ) {
                                                 Icon(
                                                     if (pageLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                                                    if (pageLoading) "Stop" else "Refresh",
+                                                    getString(if (pageLoading) R.string.stop else R.string.refresh),
                                                     modifier = Modifier.size(16.dp),
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -890,7 +890,7 @@ class BrowserActivity : ComponentActivity() {
                                             tint = if (shieldsUp) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         Text(
-                                            if (shieldsUp) (if (totalShielded > 0) "$totalShielded" else "ON") else "OFF",
+                                            if (shieldsUp) (if (totalShielded > 0) "$totalShielded" else getString(R.string.on_caps)) else getString(R.string.off_caps),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (shieldsUp) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -900,64 +900,64 @@ class BrowserActivity : ComponentActivity() {
                                 // Top-right Triple-Dot Menu (⋮)
                                 Box {
                                     IconButton(onClick = { showBrowserMenu = true }, modifier = Modifier.size(36.dp)) {
-                                        Icon(Icons.Rounded.MoreVert, "Browser menu", Modifier.size(20.dp))
+                                        Icon(Icons.Rounded.MoreVert, getString(R.string.br_menu), Modifier.size(20.dp))
                                     }
                                     DropdownMenu(
                                         expanded = showBrowserMenu,
                                         onDismissRequest = { showBrowserMenu = false },
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("Browse sites") },
+                                            text = { Text(getString(R.string.br_sites)) },
                                             leadingIcon = { Icon(Icons.Rounded.Apps, null) },
                                             onClick = { showBrowserMenu = false; showQuickSites = true },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Find in page") },
+                                            text = { Text(getString(R.string.br_find)) },
                                             leadingIcon = { Icon(Icons.Rounded.FindInPage, null) },
                                             onClick = { showBrowserMenu = false; findBarOpen = true },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Desktop site") },
+                                            text = { Text(getString(R.string.br_desktop)) },
                                             leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) },
                                             trailingIcon = { if (desktopMode) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) },
                                             onClick = { showBrowserMenu = false; toggleDesktopMode() },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Dark web pages") },
+                                            text = { Text(getString(R.string.br_dark)) },
                                             leadingIcon = { Icon(Icons.Rounded.DarkMode, null) },
                                             trailingIcon = { if (forceDarkWeb) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) },
                                             onClick = { showBrowserMenu = false; toggleForceDarkWeb() },
                                         )
                                         HorizontalDivider()
                                         DropdownMenuItem(
-                                            text = { Text("Klipzu Shields ($totalShielded blocked)") },
+                                            text = { Text(getString(R.string.br_shields_n, totalShielded)) },
                                             leadingIcon = { Icon(Icons.Rounded.Shield, null) },
                                             onClick = { showBrowserMenu = false; showShieldsSheet = true },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Detected streams (${rankedCandidates.size})") },
+                                            text = { Text(getString(R.string.br_streams_n, rankedCandidates.size)) },
                                             leadingIcon = { Icon(Icons.Rounded.VideoLibrary, null) },
                                             onClick = { showBrowserMenu = false; showCandidateSheet = true },
                                         )
                                         HorizontalDivider()
                                         DropdownMenuItem(
-                                            text = { Text("Copy link") },
+                                            text = { Text(getString(R.string.copy_link)) },
                                             leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                                             onClick = { showBrowserMenu = false; copyCurrentLink() },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Share page") },
+                                            text = { Text(getString(R.string.br_share_page)) },
                                             leadingIcon = { Icon(Icons.Rounded.Share, null) },
                                             onClick = { showBrowserMenu = false; shareCurrentPage() },
                                         )
                                         HorizontalDivider()
                                         DropdownMenuItem(
-                                            text = { Text("Clear cache & reload") },
+                                            text = { Text(getString(R.string.br_clear_cache)) },
                                             leadingIcon = { Icon(Icons.Rounded.CleaningServices, null) },
                                             onClick = { showBrowserMenu = false; clearCacheAndReload() },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Clear cookies & cache") },
+                                            text = { Text(getString(R.string.br_clear_cookies)) },
                                             leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) },
                                             onClick = { showBrowserMenu = false; clearCookiesAndReload() },
                                         )
@@ -993,7 +993,7 @@ class BrowserActivity : ComponentActivity() {
                                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                             modifier = Modifier.weight(1f),
                                             decorationBox = { inner ->
-                                                if (findQuery.isEmpty()) Text("Find in page…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                if (findQuery.isEmpty()) Text(getString(R.string.br_find_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 inner()
                                             },
                                         )
@@ -1007,13 +1007,13 @@ class BrowserActivity : ComponentActivity() {
                                     }
                                 }
                                 IconButton(onClick = { webView?.findNext(false) }, enabled = findMatchCount > 0, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.KeyboardArrowUp, "Previous match", Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.KeyboardArrowUp, getString(R.string.br_find_prev), Modifier.size(18.dp))
                                 }
                                 IconButton(onClick = { webView?.findNext(true) }, enabled = findMatchCount > 0, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.KeyboardArrowDown, "Next match", Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.KeyboardArrowDown, getString(R.string.br_find_next), Modifier.size(18.dp))
                                 }
                                 IconButton(onClick = { closeFindBar() }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.Close, "Close find", Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Close, getString(R.string.br_find_close), Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1044,7 +1044,7 @@ class BrowserActivity : ComponentActivity() {
                                             modifier = Modifier.weight(1f),
                                         )
                                         IconButton(onClick = { bannerNotice = null }, modifier = Modifier.size(24.dp)) {
-                                            Icon(Icons.Rounded.Close, "Dismiss", modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Close, getString(R.string.dismiss), modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
@@ -1119,7 +1119,7 @@ class BrowserActivity : ComponentActivity() {
                                     } else {
                                         Icon(
                                             Icons.Rounded.Download,
-                                            contentDescription = if (ready) "Download detected video" else "Check page for video",
+                                            contentDescription = getString(if (ready) R.string.br_fab_ready else R.string.br_fab_check),
                                             modifier = Modifier.size(26.dp),
                                         )
                                     }
@@ -1139,13 +1139,13 @@ class BrowserActivity : ComponentActivity() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             IconButton(onClick = { webView?.goBack() }, enabled = canGoBack) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.size(20.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, getString(R.string.back), Modifier.size(20.dp))
                             }
                             IconButton(onClick = { webView?.goForward() }, enabled = canGoForward) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", Modifier.size(20.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, getString(R.string.br_forward), Modifier.size(20.dp))
                             }
                             IconButton(onClick = { showQuickSites = true }) {
-                                Icon(Icons.Rounded.Apps, "Sites", Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Apps, getString(R.string.br_sites), Modifier.size(20.dp))
                             }
                             IconButton(onClick = { showCandidateSheet = true }) {
                                 BadgedBox(
@@ -1155,7 +1155,7 @@ class BrowserActivity : ComponentActivity() {
                                         }
                                     },
                                 ) {
-                                    Icon(Icons.Rounded.VideoLibrary, "Detected streams", Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.VideoLibrary, getString(R.string.br_streams), Modifier.size(20.dp))
                                 }
                             }
                         }
@@ -1210,7 +1210,7 @@ class BrowserActivity : ComponentActivity() {
                         )
                         Toast.makeText(
                             this@BrowserActivity,
-                            if (res.duplicate) "Already in your downloads." else "Downloading ${quality?.label ?: "video"}…",
+                            if (res.duplicate) getString(R.string.toast_already) else getString(R.string.toast_downloading_x, quality?.label ?: getString(R.string.kind_video)),
                             Toast.LENGTH_SHORT,
                         ).show()
                     },
@@ -1222,7 +1222,7 @@ class BrowserActivity : ComponentActivity() {
                         )
                         Toast.makeText(
                             this@BrowserActivity,
-                            if (res.duplicate) "Already in your downloads." else "Downloading ${audioOpt.label}…",
+                            if (res.duplicate) getString(R.string.toast_already) else getString(R.string.toast_downloading_x, audioOpt.label),
                             Toast.LENGTH_SHORT,
                         ).show()
                     },
@@ -1259,9 +1259,9 @@ class BrowserActivity : ComponentActivity() {
             Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
-            Text("Browse any site", style = MaterialTheme.typography.titleLarge)
+            Text(getString(R.string.br_browse_any), style = MaterialTheme.typography.titleLarge)
             Text(
-                "Pick a platform or search anything in the address bar above. When you play a video, the green Download button lights up.",
+                getString(R.string.br_browse_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1369,7 +1369,7 @@ class BrowserActivity : ComponentActivity() {
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (extraStreamCount > 1) {
-                            TextButton(onClick = onSwitchSource) { Text("Other streams ($extraStreamCount)") }
+                            TextButton(onClick = onSwitchSource) { Text(getString(R.string.br_other_streams, extraStreamCount)) }
                         }
                     }
                 }
@@ -1377,7 +1377,7 @@ class BrowserActivity : ComponentActivity() {
 
             // Music / Audio options
             if (media.audioOptions.isNotEmpty()) {
-                Text("Audio", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(getString(R.string.kind_audio), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     media.audioOptions.forEach { opt ->
                         val selected = pickedAudio == opt
@@ -1396,7 +1396,7 @@ class BrowserActivity : ComponentActivity() {
 
             // Video quality options
             if (media.qualities.isNotEmpty()) {
-                Text("Video", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(getString(R.string.kind_video), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     media.qualities.forEachIndexed { idx, q ->
                         val selected = pickedVideo == q && pickedAudio == null
@@ -1404,11 +1404,11 @@ class BrowserActivity : ComponentActivity() {
                         val sub = listOfNotNull(
                             q.container,
                             q.videoCodec,
-                            if (q.needsMerge) "Merges audio" else "With audio",
+                            if (q.needsMerge) getString(R.string.q_merges) else getString(R.string.q_with_audio),
                         ).joinToString(" · ")
                         SheetOptionRow(
                             icon = Icons.Rounded.Movie,
-                            title = if (idx == 0) "${q.label} · High quality" else q.label,
+                            title = if (idx == 0) getString(R.string.q_high, q.label) else q.label,
                             subtitle = sub,
                             size = sizeStr,
                             selected = selected,
@@ -1430,9 +1430,9 @@ class BrowserActivity : ComponentActivity() {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
-                        pickedAudio != null -> "Download ${pickedAudio!!.label}"
-                        pickedVideo != null -> "Download ${pickedVideo!!.label}"
-                        else -> "Download"
+                        pickedAudio != null -> getString(R.string.download_x, pickedAudio!!.label)
+                        pickedVideo != null -> getString(R.string.download_x, pickedVideo!!.label)
+                        else -> getString(R.string.download)
                     }
                 )
             }
@@ -1487,7 +1487,7 @@ class BrowserActivity : ComponentActivity() {
             Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
-            Text("Choose video source", style = MaterialTheme.typography.titleLarge)
+            Text(getString(R.string.br_choose_source), style = MaterialTheme.typography.titleLarge)
             LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 item("page") {
                     Surface(
@@ -1498,8 +1498,8 @@ class BrowserActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                             Icon(Icons.Rounded.Movie, null, tint = MaterialTheme.colorScheme.primary)
                             Column(Modifier.weight(1f)) {
-                                Text(pageTitle?.takeIf { it.isNotBlank() } ?: "Current page video", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("Analyze page · ${currentHost(resolvedPageUrl)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(pageTitle?.takeIf { it.isNotBlank() } ?: getString(R.string.br_page_video), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(getString(R.string.br_analyze_page, currentHost(resolvedPageUrl)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.primary)
                         }
@@ -1516,8 +1516,8 @@ class BrowserActivity : ComponentActivity() {
                             Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                                 Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Column(Modifier.weight(1f)) {
-                                    Text(cand.displayLabel(idx), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(cand.mimeType ?: "Detected stream", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(cand.displayLabel(this@BrowserActivity), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(cand.mimeType ?: getString(R.string.br_stream), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -1580,7 +1580,7 @@ class BrowserActivity : ComponentActivity() {
             // 1. FACEBOOK FAST PATH (completely avoids yt-dlp's curl_cffi impersonation crash!):
             if (fbNorm.isFacebook) {
                 if (fbNorm.needsRedirectResolution && rankedCandidates.isEmpty() && domSnap?.fbHtml.isNullOrBlank()) {
-                    bannerNotice = "Waiting for Facebook to finish loading the Reel. Play the video, then tap Download."
+                    bannerNotice = getString(R.string.br_fb_wait)
                     return@withLock
                 }
 
@@ -1634,7 +1634,7 @@ class BrowserActivity : ComponentActivity() {
                     return@withLock
                 }
 
-                bannerNotice = "Play the Facebook video for a second so Klipzu captures the stream, then tap Download."
+                bannerNotice = getString(R.string.br_fb_play)
                 return@withLock
             }
 
@@ -1674,10 +1674,10 @@ class BrowserActivity : ComponentActivity() {
                 return@withLock
             }
 
-            bannerNotice = "No playable video detected on this page yet. Start playing the video, then tap Download."
+            bannerNotice = getString(R.string.br_none_yet)
         } catch (t: Throwable) {
             Log.i(TAG, "in-browser extraction failed for ${Redact.link(pageUrl)}: ${t.message}")
-            bannerNotice = "Couldn't grab that video yet. Play it for a second and tap Download again."
+            bannerNotice = getString(R.string.br_try_again)
         } finally {
             extracting = false
         }
@@ -1716,7 +1716,7 @@ class BrowserActivity : ComponentActivity() {
         // For progressive direct MP4/WebM streams, probe real HEAD/Range Content-Length + build full quality & audio options!
         if (cand.kind == MediaCandidateEngine.Kind.PROGRESSIVE_VIDEO) {
             val probedSize = cand.estimatedSizeBytes ?: BrowserMediaHelper.probeContentLength(cand.url, headers)
-            val resLabel = cand.qualityHint ?: BrowserMediaHelper.resolutionLabel(domSnap?.videoHeight) ?: "HD Video"
+            val resLabel = cand.qualityHint ?: BrowserMediaHelper.resolutionLabel(domSnap?.videoHeight) ?: getString(R.string.br_hd_video)
             val h = resLabel.removeSuffix("p").toIntOrNull() ?: domSnap?.videoHeight?.takeIf { it >= 144 } ?: 720
             val estVideoBytes = probedSize ?: durSec?.takeIf { it > 0.5 }?.let { d ->
                 val kbps = when {
@@ -1777,7 +1777,7 @@ class BrowserActivity : ComponentActivity() {
                 durationSec = media.durationSec ?: durSec,
             )
         } else {
-            bannerNotice = "Couldn't extract that stream. Try playing the video or picking another stream."
+            bannerNotice = getString(R.string.br_stream_failed)
         }
     }
 
@@ -1877,7 +1877,7 @@ class BrowserActivity : ComponentActivity() {
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (siteUp) "Shields are UP" else "Shields are DOWN",
+                        getString(if (siteUp) R.string.sh_up else R.string.sh_down),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -1915,15 +1915,15 @@ class BrowserActivity : ComponentActivity() {
 
             // Live 3-column blocked breakdown card
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                ShieldStatTile(Modifier.weight(1f), "$adsBlocked", "Ads & trackers")
-                ShieldStatTile(Modifier.weight(1f), "$popupBlockedCount", "Popups")
-                ShieldStatTile(Modifier.weight(1f), "$cosmeticHiddenCount", "Hidden")
+                ShieldStatTile(Modifier.weight(1f), "$adsBlocked", getString(R.string.sh_ads))
+                ShieldStatTile(Modifier.weight(1f), "$popupBlockedCount", getString(R.string.sh_popups))
+                ShieldStatTile(Modifier.weight(1f), "$cosmeticHiddenCount", getString(R.string.sh_hidden))
             }
 
             // Blocking level: Standard vs Aggressive
             if (siteUp) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Trackers & ads blocking", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(getString(R.string.sh_level), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                         FilterChip(
                             selected = !shieldsAggressive,
@@ -1935,7 +1935,7 @@ class BrowserActivity : ComponentActivity() {
                                     webView?.reload()
                                 }
                             },
-                            label = { Text("Standard") },
+                            label = { Text(getString(R.string.sh_standard)) },
                         )
                         FilterChip(
                             selected = shieldsAggressive,
@@ -1947,7 +1947,7 @@ class BrowserActivity : ComponentActivity() {
                                     webView?.reload()
                                 }
                             },
-                            label = { Text("Aggressive (Brave)") },
+                            label = { Text(getString(R.string.sh_aggressive)) },
                         )
                     }
                 }
@@ -1957,8 +1957,8 @@ class BrowserActivity : ComponentActivity() {
                 // Quick feature switches
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Block popups & redirects", style = MaterialTheme.typography.titleSmall)
-                        Text("Stops popunders and clickjacking ad tabs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(getString(R.string.sh_block_popups), style = MaterialTheme.typography.titleSmall)
+                        Text(getString(R.string.sh_block_popups_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = shieldsBlockPopups,
@@ -1973,8 +1973,8 @@ class BrowserActivity : ComponentActivity() {
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Hide ad boxes & banners", style = MaterialTheme.typography.titleSmall)
-                        Text("Cosmetic CSS + live overlay cleanup", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(getString(R.string.sh_hide), style = MaterialTheme.typography.titleSmall)
+                        Text(getString(R.string.sh_hide_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = shieldsCosmeticFilter,
@@ -1990,7 +1990,7 @@ class BrowserActivity : ComponentActivity() {
                 if (recentBlockedHosts.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text(
-                        "Blocked on this page (${recentBlockedHosts.size})",
+                        getString(R.string.sh_blocked_here, recentBlockedHosts.size),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2018,7 +2018,7 @@ class BrowserActivity : ComponentActivity() {
             }
 
             Text(
-                "Klipzu Shields v${adBlocker.rulesVersion} · ${adBlocker.networkRuleCount} network + ${adBlocker.cosmeticRuleCount} cosmetic rules",
+                getString(R.string.sh_rules, adBlocker.rulesVersion, adBlocker.networkRuleCount, adBlocker.cosmeticRuleCount),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2177,7 +2177,7 @@ class BrowserActivity : ComponentActivity() {
                 if (navDecision.blocked) {
                     recordBlockedDecision(navDecision)
                     runOnUiThread {
-                        bannerNotice = "Shields blocked a redirect to ${navDecision.host ?: "an ad site"}."
+                        bannerNotice = getString(R.string.sh_redirect, navDecision.host ?: getString(R.string.sh_ad_site))
                     }
                     return true
                 }
@@ -2369,7 +2369,7 @@ class BrowserActivity : ComponentActivity() {
         extracting = false
         candidateEngine.onNavigate(pageUrl, clearPrevious = true)
         rankedCandidates.clear()
-        bannerNotice = if (again) "That page keeps crashing, so Klipzu closed it." else "The page crashed. Klipzu opened it again."
+        bannerNotice = if (again) getString(R.string.br_crash_again) else getString(R.string.br_crashed)
         webViewNumber++
     }
 
@@ -2378,7 +2378,7 @@ class BrowserActivity : ComponentActivity() {
         Engine.forgetAll()
         Toast.makeText(
             this,
-            if (n > 0) "Signed in to $site. Links from it now use your account." else "Klipzu didn't get a sign-in from $site. Try again.",
+            if (n > 0) getString(R.string.br_signed_in, site) else getString(R.string.br_sign_in_failed, site),
             Toast.LENGTH_LONG,
         ).show()
         if (n > 0) finish()

@@ -106,10 +106,10 @@ fun SettingsScreen(settings: Settings) {
     var selectedCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("all") }
     var categoryMenuOpen by remember { mutableStateOf(false) }
     val categories = listOf(
-        "all" to "All",
+        "all" to stringResource(R.string.all),
         "queue" to stringResource(R.string.set_queue),
         "quality" to stringResource(R.string.set_quality),
-        "browser" to "Browser & Ad blocking",
+        "browser" to stringResource(R.string.set_browser),
         "sharing" to stringResource(R.string.set_sharing),
         "files" to stringResource(R.string.set_files),
         "network" to stringResource(R.string.set_network),
@@ -125,7 +125,7 @@ fun SettingsScreen(settings: Settings) {
     LaunchedEffect(selectedCategory) { settingsScroll.scrollTo(0) }
 
     val quickCategories = listOf(
-        "browser" to "Shields",
+        "browser" to stringResource(R.string.shields),
         "quality" to stringResource(R.string.set_quality),
         "files" to stringResource(R.string.set_files),
         "look" to stringResource(R.string.set_look),
@@ -264,49 +264,49 @@ fun SettingsScreen(settings: Settings) {
 
         if (show("browser")) {
         // Browser & Ad blocking (Klipzu Shields)
-        Section("Browser & Ad blocking")
+        Section(stringResource(R.string.set_browser))
         Toggle(
-            "Klipzu Shields (ad & tracker blocking)",
-            "Blocks ad networks, pre-roll VAST ads, popunders, and trackers while keeping Facebook, YouTube, and video CDNs working.",
+            stringResource(R.string.set_shields),
+            stringResource(R.string.set_shields_desc),
             s.browserAdBlock,
         ) { v -> set { it.copy(browserAdBlock = v) } }
         if (s.browserAdBlock) {
             Toggle(
-                "Aggressive blocking",
-                "Blocks third-party ad subdomains, first-party telemetry, and stricter ad patterns (like Brave Shields Aggressive).",
+                stringResource(R.string.set_sh_aggressive),
+                stringResource(R.string.set_sh_aggressive_desc),
                 s.browserShieldsAggressive,
             ) { v -> set { it.copy(browserShieldsAggressive = v) } }
             Toggle(
-                "Block popups & ad redirects",
-                "Stops popunders, scam tabs, and clickjacking redirects when tapping Play on streaming sites.",
+                stringResource(R.string.sh_block_popups),
+                stringResource(R.string.sh_block_popups_desc),
                 s.browserBlockPopups,
             ) { v -> set { it.copy(browserBlockPopups = v) } }
             Toggle(
-                "Hide ad boxes & banners",
-                "Injects cosmetic CSS rules and clears empty ad frames, sticky banners, and invisible overlays.",
+                stringResource(R.string.sh_hide),
+                stringResource(R.string.sh_hide_desc),
                 s.browserCosmeticFilter,
             ) { v -> set { it.copy(browserCosmeticFilter = v) } }
             Toggle(
-                "Strip tracking parameters",
-                "Removes fbclid, gclid, and utm_* trackers from links when browsing.",
+                stringResource(R.string.set_strip),
+                stringResource(R.string.set_strip_desc),
                 s.browserStripTrackers,
             ) { v -> set { it.copy(browserStripTrackers = v) } }
         }
         val shields = remember { com.klipzu.app.ui.browser.AdBlockEngine.get(context) }
         Info(
-            "Filter rules (Shields v${shields.rulesVersion})",
-            "${shields.networkRuleCount} network + ${shields.cosmeticRuleCount} cosmetic rules. Tap to reset to bundled defaults.",
+            stringResource(R.string.set_rules, shields.rulesVersion),
+            stringResource(R.string.set_rules_desc, shields.networkRuleCount, shields.cosmeticRuleCount),
         ) {
             val fresh = com.klipzu.app.ui.browser.AdBlockEngine.resetToBundled(context)
-            Toast.makeText(context, "Reset to ${fresh.ruleCount} built-in Shields rules.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.set_rules_reset, fresh.ruleCount), Toast.LENGTH_SHORT).show()
         }
         if (s.browserShieldsAllowlist.isNotEmpty()) {
             Info(
-                "Sites with Shields down (${s.browserShieldsAllowlist.size})",
-                s.browserShieldsAllowlist.sorted().joinToString(", ") + ". Tap to turn Shields back on for all sites.",
+                stringResource(R.string.set_sh_sites, s.browserShieldsAllowlist.size),
+                stringResource(R.string.set_sh_sites_desc, s.browserShieldsAllowlist.sorted().joinToString(", ")),
             ) {
                 set { it.copy(browserShieldsAllowlist = emptySet()) }
-                Toast.makeText(context, "Klipzu Shields turned back on for all sites.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.set_sh_sites_done), Toast.LENGTH_SHORT).show()
             }
         }
         }

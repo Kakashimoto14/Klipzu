@@ -159,7 +159,7 @@ fun DownloadsScreen() {
                 }
             }
             if (processing.isNotEmpty()) {
-                item("ph") { SectionHeader("Processing (${processing.size})", Modifier.padding(start = 0.dp)) }
+                item("ph") { SectionHeader(stringResource(R.string.dl_processing_n, processing.size), Modifier.padding(start = 0.dp)) }
                 items(processing, key = { it.id }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },

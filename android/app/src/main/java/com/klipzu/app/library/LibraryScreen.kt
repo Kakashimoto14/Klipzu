@@ -225,7 +225,7 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                 if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
                 if (tab != LibTab.AUDIO) IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
                 if (tab == LibTab.AUDIO) {
-                    IconButton(onClick = { com.klipzu.app.dj.DjStudioActivity.start(context) }) { Icon(Icons.Rounded.MusicNote, "DJ Party Studio") }
+                    IconButton(onClick = { com.klipzu.app.dj.DjStudioActivity.start(context) }) { Icon(Icons.Rounded.MusicNote, stringResource(R.string.dj_title)) }
                     IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
                 }
                 if (tab != LibTab.AUDIO) SortMenu(sort) { sort = it }

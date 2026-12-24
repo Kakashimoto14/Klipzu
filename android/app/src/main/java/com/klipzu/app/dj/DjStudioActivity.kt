@@ -18,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -126,6 +127,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.klipzu.app.R
 import com.klipzu.app.library.LocalMedia
 import com.klipzu.app.library.MediaRepo
 import com.klipzu.app.music.MusicPlayer
@@ -151,11 +153,12 @@ import kotlin.math.sin
  * - Low-latency Live Party Mic with Bluetooth/EarPods/Wired/USB input selector + Echo + Auto-Ducking.
  * - Full responsive 2-pane Landscape Pro Controller layout + Portrait vertical layout + Fullscreen Party TV.
  */
+@OptIn(UnstableApi::class)
 class DjStudioActivity : ComponentActivity() {
 
     private class DeckState(val id: String, val accent: Color) {
         var uri by mutableStateOf<Uri?>(null)
-        var title by mutableStateOf("Tap Load track")
+        var title by mutableStateOf<String?>(null)
         var isVideo by mutableStateOf(false)
         var isPlaying by mutableStateOf(false)
         var posMs by mutableLongStateOf(0L)
@@ -170,10 +173,10 @@ class DjStudioActivity : ComponentActivity() {
         val tapHistory = mutableListOf<Long>()
     }
 
-    private enum class ConsoleTab(val label: String) {
-        FX("FX & EQ"),
-        SFX("Party Pads"),
-        MIC("Mic & Devices"),
+    private enum class ConsoleTab(@StringRes val label: Int) {
+        FX(R.string.dj_tab_fx),
+        SFX(R.string.dj_tab_pads),
+        MIC(R.string.dj_tab_mic),
     }
 
     private lateinit var playerA: ExoPlayer
@@ -519,10 +522,10 @@ class DjStudioActivity : ComponentActivity() {
             if (granted[Manifest.permission.RECORD_AUDIO] == true) {
                 micRouter.refreshDevices()
                 if (!startMic()) {
-                    Toast.makeText(this, "Could not start mic on this device", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.dj_mic_failed), Toast.LENGTH_SHORT).show()
                 }
             } else {
-                Toast.makeText(this, "Microphone permission is needed for Party Mic", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.dj_mic_permission), Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -532,7 +535,7 @@ class DjStudioActivity : ComponentActivity() {
             if (uri != null && targetDeck != null) {
                 runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 val mime = contentResolver.getType(uri) ?: "audio/*"
-                val name = uri.lastPathSegment?.substringAfterLast('/') ?: "Local track"
+                val name = uri.lastPathSegment?.substringAfterLast('/') ?: getString(R.string.dj_local_track)
                 loadDeck(targetDeck, uri, name, mime.startsWith("video/", ignoreCase = true))
             }
         }
@@ -557,7 +560,7 @@ class DjStudioActivity : ComponentActivity() {
             } else {
                 micRouter.refreshDevices()
                 if (!startMic()) {
-                    Toast.makeText(this, "Could not start live mic", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.dj_mic_failed), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -583,18 +586,18 @@ class DjStudioActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     IconButton(onClick = { finish() }, modifier = Modifier.size(if (isLandscape) 36.dp else 44.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, getString(R.string.back), tint = Color.White)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "DJ Party Studio",
+                            getString(R.string.dj_title),
                             style = if (isLandscape) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                         )
-                        val activeOut = outputs.firstOrNull()?.name ?: "Phone speaker"
+                        val activeOut = outputs.firstOrNull()?.name ?: getString(R.string.dj_phone_speaker)
                         Text(
-                            "Zero-Latency DSP · Out: $activeOut",
+                            getString(R.string.dj_output, activeOut),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFF9AA7B4),
                             maxLines = 1,
@@ -603,7 +606,7 @@ class DjStudioActivity : ComponentActivity() {
                     }
                     if (hasAnyVideo) {
                         IconButton(onClick = { fullscreenStage = true }, modifier = Modifier.size(if (isLandscape) 36.dp else 44.dp)) {
-                            Icon(Icons.Rounded.Fullscreen, "Party stage fullscreen", tint = Color(0xFF00E5FF))
+                            Icon(Icons.Rounded.Fullscreen, getString(R.string.dj_stage_fullscreen), tint = Color(0xFF00E5FF))
                         }
                     }
                     Surface(
@@ -735,18 +738,18 @@ class DjStudioActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Load Deck ${targetDeck.id}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        Text(getString(R.string.dj_load_deck, targetDeck.id), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         FilledTonalButton(
                             onClick = { docPicker.launch(arrayOf("audio/*", "video/*")) },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         ) {
                             Icon(Icons.Rounded.FolderOpen, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Browse files")
+                            Text(getString(R.string.dj_browse_files))
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        listOf(false to "Audio", true to "Videos (Party Stage)").forEach { (isVid, lbl) ->
+                        listOf(false to getString(R.string.kind_audio), true to getString(R.string.dj_videos)).forEach { (isVid, lbl) ->
                             Surface(
                                 shape = CircleShape,
                                 color = if (filterVideo == isVid) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -758,7 +761,7 @@ class DjStudioActivity : ComponentActivity() {
                     }
                     if (filtered.isEmpty()) {
                         Text(
-                            "No ${if (filterVideo) "videos" else "audio tracks"} found yet. Tap Browse files to pick any audio or video on your phone.",
+                            getString(if (filterVideo) R.string.dj_no_videos else R.string.dj_no_audio),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = Space.l),
@@ -824,7 +827,7 @@ class DjStudioActivity : ComponentActivity() {
                     onClick = { fullscreenStage = false },
                     modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)),
                 ) {
-                    Icon(Icons.Rounded.FullscreenExit, "Exit fullscreen", tint = Color.White)
+                    Icon(Icons.Rounded.FullscreenExit, getString(R.string.exit_fullscreen), tint = Color.White)
                 }
             }
             Surface(
@@ -895,7 +898,7 @@ class DjStudioActivity : ComponentActivity() {
                         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(14.dp), tint = if (autoMixing) Color.Black else Color.White)
                             Text(
-                                if (autoMixing) "Mixing…" else "Auto-Mix",
+                                if (autoMixing) getString(R.string.dj_mixing) else getString(R.string.dj_auto_mix),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (autoMixing) Color.Black else Color.White,
                                 fontWeight = FontWeight.SemiBold,
@@ -940,7 +943,7 @@ class DjStudioActivity : ComponentActivity() {
                 ) {
                     Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            tab.label,
+                            getString(tab.label),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = if (active) Color.Black else Color(0xFFD0DAE5),
@@ -1037,7 +1040,7 @@ class DjStudioActivity : ComponentActivity() {
                         )
                     }
                     if (deck.isVideo) {
-                        Icon(Icons.Rounded.Videocam, "Video", Modifier.size(14.dp), tint = deck.accent)
+                        Icon(Icons.Rounded.Videocam, getString(R.string.kind_video), Modifier.size(14.dp), tint = deck.accent)
                     }
                     Spacer(Modifier.weight(1f))
                     Surface(
@@ -1047,12 +1050,12 @@ class DjStudioActivity : ComponentActivity() {
                     ) {
                         Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(13.dp), tint = Color.White)
-                            Text("Load", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text(getString(R.string.dj_load), style = MaterialTheme.typography.labelSmall, color = Color.White)
                         }
                     }
                 }
 
-                Text(deck.title, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(deck.title ?: getString(R.string.dj_tap_load), style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
                 val jogSize = if (compact) 54.dp else 80.dp
                 Box(
@@ -1113,7 +1116,7 @@ class DjStudioActivity : ComponentActivity() {
                         },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(if (deck.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play", tint = if (deck.isPlaying) Color.Black else Color.White, modifier = Modifier.size(18.dp))
+                            Icon(if (deck.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, getString(R.string.music_play), tint = if (deck.isPlaying) Color.Black else Color.White, modifier = Modifier.size(18.dp))
                         }
                     }
                     Surface(
@@ -1309,7 +1312,7 @@ class DjStudioActivity : ComponentActivity() {
         )
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Instant SFX", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9AA7B4))
+                Text(getString(R.string.dj_sfx), style = MaterialTheme.typography.labelMedium, color = Color(0xFF9AA7B4))
                 Slider(value = sfxVolume, onValueChange = { sfxVolume = it }, modifier = Modifier.weight(1f).height(24.dp))
                 Text("${(sfxVolume * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = Color.White)
             }
@@ -1373,11 +1376,11 @@ class DjStudioActivity : ComponentActivity() {
                 ) {
                     Icon(if (micActive) Icons.Rounded.Mic else Icons.Rounded.MicOff, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (micActive) "Stop Mic" else "Start Live Mic")
+                    Text(if (micActive) getString(R.string.dj_mic_stop) else getString(R.string.dj_mic_start))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        if (!micActive) "Mic muted" else if (speaking) "Voice active (ducking music)" else "Listening…",
+                        if (!micActive) getString(R.string.dj_mic_off) else if (speaking) getString(R.string.dj_mic_voice) else getString(R.string.dj_mic_listening),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (speaking) Color(0xFFB2FF59) else Color(0xFF9AA7B4),
                     )
@@ -1391,19 +1394,19 @@ class DjStudioActivity : ComponentActivity() {
             }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Mic Gain", style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.width(72.dp))
+                Text(getString(R.string.dj_mic_gain), style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.width(72.dp))
                 Slider(value = micGain, onValueChange = { micGain = it; micRouter.micGain = it }, valueRange = 0.2f..2.8f, modifier = Modifier.weight(1f).height(26.dp))
                 Text("${(micGain * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = Color(0xFF00E5FF), modifier = Modifier.width(40.dp))
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Mic Echo", style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.width(72.dp))
+                Text(getString(R.string.dj_mic_echo), style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.width(72.dp))
                 Slider(value = micEcho, onValueChange = { micEcho = it; micRouter.micEcho = it }, valueRange = 0f..0.65f, modifier = Modifier.weight(1f).height(26.dp))
                 Text("${(micEcho * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB2FF59), modifier = Modifier.width(40.dp))
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Auto-Duck Music on Voice", style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                    Text("Lowers decks cleanly while you talk on mic", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA7B4))
+                    Text(getString(R.string.dj_duck), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                    Text(getString(R.string.dj_duck_desc), style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA7B4))
                 }
                 Switch(checked = autoDuck, onCheckedChange = { autoDuck = it })
             }
@@ -1411,9 +1414,9 @@ class DjStudioActivity : ComponentActivity() {
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Choose Microphone Input", style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.weight(1f))
+                Text(getString(R.string.dj_choose_mic), style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.weight(1f))
                 IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Refresh, "Refresh audio devices", Modifier.size(18.dp), tint = Color(0xFF00E5FF))
+                    Icon(Icons.Rounded.Refresh, getString(R.string.dj_refresh_devices), Modifier.size(18.dp), tint = Color(0xFF00E5FF))
                 }
             }
             inputs.forEach { ep ->
@@ -1436,13 +1439,13 @@ class DjStudioActivity : ComponentActivity() {
                             Text(ep.name, style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(ep.typeLabel, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA7B4))
                         }
-                        if (picked) Icon(Icons.Rounded.CheckCircle, "Selected", tint = Color(0xFF00E5FF), modifier = Modifier.size(20.dp))
+                        if (picked) Icon(Icons.Rounded.CheckCircle, getString(R.string.selected), tint = Color(0xFF00E5FF), modifier = Modifier.size(20.dp))
                     }
                 }
             }
 
             if (outputs.isNotEmpty()) {
-                Text("Connected Speakers / Output", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9AA7B4))
+                Text(getString(R.string.dj_outputs), style = MaterialTheme.typography.labelMedium, color = Color(0xFF9AA7B4))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     outputs.forEach { out ->
                         Surface(shape = CircleShape, color = Color(0xFF1C2430)) {
