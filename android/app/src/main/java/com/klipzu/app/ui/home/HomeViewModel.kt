@@ -397,14 +397,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 val raw = (t as? EngineException)?.raw
+                val note = (t as? EngineException)?.note
                 val kind = Errors.classify(raw)
                 val browserHelps = Errors.browserMayHelp(raw)
                 Engine.backoff.failed(link, kind)
-                Diagnostics.log("lookup", "${Redact.link(link)} — ${Errors.detail(raw) ?: t.message}")
+                Diagnostics.log("lookup", "${Redact.link(link)} — ${Errors.detail(raw, note) ?: t.message}")
                 _state.update {
                     it.copy(
                         loading = false, loadingNote = null, error = t.message ?: str(R.string.err_generic), errorKind = kind,
-                        errorDetail = Errors.detail(raw)?.let(Redact::text), canTryBrowser = kind != ErrorKind.DRM && (browserHelps || raw != null),
+                        errorDetail = Errors.detail(raw, note)?.let(Redact::text), canTryBrowser = kind != ErrorKind.DRM && (browserHelps || raw != null),
                         signInSite = Engine.siteKey(link)?.takeIf { Errors.signInMayHelp(raw) && !SiteCookies.isSignedIn(link) },
                     )
                 }

@@ -109,13 +109,15 @@ object Errors {
     ).containsMatchIn(raw.orEmpty())
 
     /** The site's actual error, shortened, for a "Details" view. */
-    fun detail(raw: String?): String? {
+    fun detail(raw: String?, note: String? = null): String? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
         val line = text.lines().lastOrNull { it.startsWith("ERROR:") }
+            // A refusal can be only a warning, followed by a vaguer one about formats.
+            ?: text.lines().lastOrNull { isBotCheck(it) }
             ?: text.lines().lastOrNull { !it.trimStart().startsWith("at ") && !it.trimStart().startsWith("File \"") }
             ?: text.lines().last()
-        return line.removePrefix("ERROR:").trim().take(600)
+        return line.removePrefix("ERROR:").trim().take(600) + if (note == null) "" else "\nQuick lookup: $note"
     }
 
     /** Errors a newer yt-dlp usually fixes (the site changed its page). */
