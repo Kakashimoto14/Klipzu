@@ -15,8 +15,11 @@ import android.os.Build
 import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.AudioProcessorChain
 import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.klipzu.app.audio.Biquad
 import com.klipzu.app.audio.PeakLimiter
@@ -65,6 +68,36 @@ object DjMath {
         val avgMs = intervals.average()
         return (60_000.0 / avgMs).toInt().coerceIn(45, 220)
     }
+
+    /**
+     * The speed at which a song of [bpm] goes along with one playing at [masterBpm]. A song at half or
+     * double the tempo fits too, so the speed is never changed more than needed. 1 when a tempo is unknown.
+     */
+    fun syncSpeed(masterBpm: Float, bpm: Float): Float {
+        if (masterBpm <= 0f || bpm <= 0f) return 1f
+        var r = masterBpm / bpm
+        while (r > 1.4143f) r /= 2f
+        while (r < 0.7071f) r *= 2f
+        return r
+    }
+
+    /**
+     * How far (in ms you hear) deck "b" must move forward for its beats to fall on those of deck "a"; negative
+     * to move back. Each deck: position and beat in song time, tempo as heard ([bpmA] includes the speed).
+     */
+    fun beatError(posA: Long, beatA: Float, speedA: Float, bpmA: Float, posB: Long, beatB: Float, speedB: Float, bpmB: Float): Float {
+        if (bpmA <= 0f || bpmB <= 0f) return 0f
+        // At half and double tempo, every beat of the slow song falls on one of the fast song.
+        val beat = 60_000f / max(bpmA, bpmB)
+        val a = ((posA - beatA) / speedA).mod(beat)
+        val b = ((posB - beatB) / speedB).mod(beat)
+        val e = (a - b).mod(beat)
+        return if (e > beat / 2) e - beat else e
+    }
+
+    /** Where a loop is now: it began at [anchor], is [length] long, and the song under it moved by [moved]. */
+    fun loopPosition(anchor: Long, length: Long, moved: Long): Long =
+        if (length <= 0) anchor + moved else anchor + moved.coerceAtLeast(0) % length
 }
 
 /** Immutable snapshot of real-time DJ console DSP parameters (read lock-free on the audio thread). */
@@ -90,12 +123,14 @@ data class DjFxParams(
     val reverbWet: Float = 0f,
     /** Active BPM for tempo-synced echo timing. */
     val bpm: Int = 124,
+    /** Takes the bass out for a while (0f..1f): two bass lines at once sound muddy during an automatic mix. */
+    val bassOut: Float = 0f,
 ) {
     val isBypass: Boolean
         get() = !killLow && !killMid && !killHigh &&
             abs(low) < 0.01f && abs(mid) < 0.01f && abs(high) < 0.01f &&
             bassBoost < 0.01f && spatialWidth < 0.01f && abs(filterSweep) < 0.02f &&
-            echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f
+            echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f
 }
 
 /**
@@ -157,7 +192,8 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
 
     fun configure(p: DjFxParams) {
         if (p == applied) return
-        val lowDb = if (p.killLow) -28.0 else (p.low.coerceIn(-1f, 1f) * 12.0)
+        val lowSet = if (p.killLow) -28.0 else (p.low.coerceIn(-1f, 1f) * 12.0)
+        val lowDb = lowSet + (-28.0 - lowSet) * p.bassOut.coerceIn(0f, 1f)
         val midDb = if (p.killMid) -28.0 else (p.mid.coerceIn(-1f, 1f) * 12.0)
         val highDb = if (p.killHigh) -28.0 else (p.high.coerceIn(-1f, 1f) * 12.0)
 
@@ -337,20 +373,39 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
 }
 
 /**
- * Media3 [BaseAudioProcessor] running [DjDsp] directly inside ExoPlayer's audio sink.
- * Reads [paramsProvider] on every PCM render buffer so every slider, filter sweep, and kill
- * switch is heard IMMEDIATELY with zero HAL binder delay!
+ * Runs a deck's [DjDsp] and [DjLooper] inside ExoPlayer's audio sink, so every knob and loop is heard at once.
+ * [params] is read for every buffer; set it from any thread.
  */
 @OptIn(UnstableApi::class)
-class DjAudioProcessor(
-    private val paramsProvider: () -> DjFxParams,
-) : BaseAudioProcessor() {
+class DjAudioProcessor : BaseAudioProcessor() {
+    @Volatile var params = DjFxParams()
+    private val looper = DjLooper()
+    /** Loudest sample lately, 0f..1f, for the level meter. */
+    @Volatile var level = 0f
+        private set
+
     private var dsp: DjDsp? = null
     private var scratch = FloatArray(0)
     private var encoding = C.ENCODING_INVALID
-    private var channels = 0
-    private var sampleRate = 0
+    @Volatile private var channels = 0
+    @Volatile private var sampleRate = 0
+    @Volatile private var newSong = false
     private var bypassed = true
+
+    /** Repeats what plays during the next [seconds]. False when nothing has played yet. */
+    fun startLoop(seconds: Double): Boolean {
+        val rate = sampleRate; val ch = channels
+        if (rate <= 0 || ch <= 0) return false
+        looper.start((seconds * rate).toInt(), ch)
+        return true
+    }
+
+    fun stopLoop() = looper.stop()
+
+    fun clearLoop() = looper.clear()
+
+    /** Another song: no echo or loop of the old one may leak into it. */
+    fun newSong() { looper.clear(); newSong = true }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val supported = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
@@ -360,6 +415,7 @@ class DjAudioProcessor(
         return inputAudioFormat
     }
 
+    // Also called for every seek and speed change. Loops, echoes and filters carry on through those.
     override fun onFlush() {
         val f = inputAudioFormat
         if (f == AudioProcessor.AudioFormat.NOT_SET) {
@@ -371,9 +427,9 @@ class DjAudioProcessor(
             channels = f.channelCount
             encoding = f.encoding
             sampleRate = f.sampleRate
-        } else {
-            dsp?.reset()
+            looper.clear()
         }
+        level = 0f
     }
 
     override fun onReset() {
@@ -382,35 +438,50 @@ class DjAudioProcessor(
         encoding = C.ENCODING_INVALID
         channels = 0
         sampleRate = 0
+        level = 0f
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size == 0) return
         val out = replaceOutputBuffer(size)
-        val p = paramsProvider()
+        val p = params
         val d = dsp
-        if (d == null || p.isBypass) {
+        if (newSong) { newSong = false; d?.reset() }
+        val float = encoding == C.ENCODING_PCM_FLOAT
+        val samples = size / if (float) 4 else 2
+        if (d == null || (p.isBypass && !looper.busy())) {
             bypassed = true
+            var top = 0f
+            val at = inputBuffer.position()
+            inputBuffer.order(ByteOrder.nativeOrder())
+            for (i in 0 until samples step 8) top = max(top, abs(if (float) inputBuffer.getFloat(at + i * 4) else inputBuffer.getShort(at + i * 2) / 32768f))
+            level = top
             out.put(inputBuffer)
             out.flip()
             return
         }
-        // Old echo and reverb tails must not come back when effects are switched on again.
-        if (bypassed) { d.reset(); bypassed = false }
-        val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
-        val samples = size / bytesPerSample
         val frames = samples / channels
         if (scratch.size < samples) scratch = FloatArray(samples)
         val buf = scratch
         val input = inputBuffer.order(ByteOrder.nativeOrder())
-        if (encoding == C.ENCODING_PCM_FLOAT) {
+        if (float) {
             for (i in 0 until samples) buf[i] = input.getFloat()
         } else {
             for (i in 0 until samples) buf[i] = input.getShort() / 32768f
         }
-        d.process(buf, frames, p)
-        if (encoding == C.ENCODING_PCM_FLOAT) {
+        if (looper.busy()) looper.process(buf, frames, channels)
+        if (p.isBypass) {
+            bypassed = true
+        } else {
+            // Old echo and reverb tails must not come back when effects are switched on again.
+            if (bypassed) { d.reset(); bypassed = false }
+            d.process(buf, frames, p)
+        }
+        var top = 0f
+        for (i in 0 until samples step 8) top = max(top, abs(buf[i]))
+        level = top
+        if (float) {
             for (i in 0 until samples) out.putFloat(buf[i])
         } else {
             for (i in 0 until samples) out.putShort((buf[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort())
@@ -420,12 +491,69 @@ class DjAudioProcessor(
     }
 }
 
+/** Passes the sound on unchanged and shows it to [onPcm], for recording the mix. Runs after the speed change. */
+@OptIn(UnstableApi::class)
+class PcmTap(
+    private val wanted: () -> Boolean,
+    private val onRestart: () -> Unit,
+    private val onPcm: (pcm: FloatArray, frames: Int, channels: Int, rate: Int) -> Unit,
+) : BaseAudioProcessor() {
+    private var scratch = FloatArray(0)
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
+        if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) inputAudioFormat
+        else AudioProcessor.AudioFormat.NOT_SET
+
+    override fun onFlush() = onRestart()
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val size = inputBuffer.remaining()
+        if (size == 0) return
+        if (wanted()) {
+            val f = inputAudioFormat
+            val float = f.encoding == C.ENCODING_PCM_FLOAT
+            val samples = size / if (float) 4 else 2
+            if (scratch.size < samples) scratch = FloatArray(samples)
+            val at = inputBuffer.position()
+            inputBuffer.order(ByteOrder.nativeOrder())
+            for (i in 0 until samples) scratch[i] = if (float) inputBuffer.getFloat(at + i * 4) else inputBuffer.getShort(at + i * 2) / 32768f
+            onPcm(scratch, samples / f.channelCount, f.channelCount, f.sampleRate)
+        }
+        replaceOutputBuffer(size).put(inputBuffer).flip()
+    }
+}
+
+/** A deck's sound path: loops and effects, then the speed (keeping the pitch), then the recorder. */
+@OptIn(UnstableApi::class)
+class DeckAudioChain(deck: DjAudioProcessor, tap: PcmTap) : AudioProcessorChain {
+    private val sonic = SonicAudioProcessor()
+    private val all = arrayOf<AudioProcessor>(deck, sonic, tap)
+
+    override fun getAudioProcessors() = all
+
+    override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters {
+        sonic.setSpeed(playbackParameters.speed)
+        sonic.setPitch(playbackParameters.pitch)
+        return playbackParameters
+    }
+
+    override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean) = false
+
+    override fun getMediaDuration(playoutDuration: Long) = if (sonic.isActive) sonic.getMediaDuration(playoutDuration) else playoutDuration
+
+    override fun getSkippedOutputFrameCount() = 0L
+}
+
 /**
  * Ultra-low-latency hardware-mixed Party SFX soundboard using Android [SoundPool].
  * Pre-synthesizes all 8 offline party SFX pads to local cache WAVs at startup so tapping ANY pad
  * triggers in <15ms with full polyphony (zero AudioTrack allocation lag!).
  */
-class PartySfxBoard(context: Context) {
+class PartySfxBoard(
+    context: Context,
+    /** Gets the sound of every pad you tap, for recording the mix. */
+    private val onPlayed: (pcm: FloatArray, volume: Float) -> Unit = { _, _ -> },
+) {
     enum class Pad(val label: String, val tag: String) {
         AIRHORN("Airhorn", "HYPE"),
         SUB_DROP("Sub Drop", "808"),
@@ -450,6 +578,7 @@ class PartySfxBoard(context: Context) {
 
     private val soundIds = ConcurrentHashMap<Pad, Int>()
     private val loadedIds = ConcurrentHashMap.newKeySet<Int>()
+    private val sounds = ConcurrentHashMap<Pad, FloatArray>()
 
     init {
         soundPool.setOnLoadCompleteListener { _, sampleId, status ->
@@ -467,6 +596,7 @@ class PartySfxBoard(context: Context) {
                     val pcm = synthesize(pad)
                     writeWav(wav, pcm, SAMPLE_RATE)
                 }
+                readWav(wav)?.let { sounds[pad] = it }
                 val sid = runCatching { soundPool.load(wav.absolutePath, 1) }.getOrDefault(0)
                 if (sid != 0) soundIds[pad] = sid
             }
@@ -478,6 +608,7 @@ class PartySfxBoard(context: Context) {
         val sid = soundIds[pad] ?: return
         val v = volume.coerceIn(0f, 1f)
         soundPool.play(sid, v, v, 1, 0, 1.0f)
+        sounds[pad]?.let { onPlayed(it, v) }
     }
 
     fun release() {
@@ -487,7 +618,12 @@ class PartySfxBoard(context: Context) {
     }
 
     companion object {
-        private const val SAMPLE_RATE = 44_100
+        const val SAMPLE_RATE = 44_100
+
+        private fun readWav(file: File): FloatArray? = runCatching {
+            val b = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+            FloatArray((b.capacity() - 44) / 2) { b.getShort(44 + it * 2) / 32768f }
+        }.getOrNull()
 
         private fun synthesize(pad: Pad): ShortArray = when (pad) {
             Pad.AIRHORN -> buildPcm(0.90) { t, dur ->
@@ -591,7 +727,12 @@ data class AudioEndpoint(
  * - Routes chosen mic via [AudioRecord.setPreferredDevice] with [AudioTrack.PERFORMANCE_MODE_LOW_LATENCY],
  *   urgent audio thread priority, and tight 256-frame buffers for minimal monitoring delay!
  */
-class PartyMicRouter(private val context: Context, private val scope: CoroutineScope) {
+class PartyMicRouter(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    /** Gets what the mic plays, for recording the mix. */
+    private val onPcm: (pcm: FloatArray, frames: Int, rate: Int) -> Unit = { _, _, _ -> },
+) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val _inputs = MutableStateFlow<List<AudioEndpoint>>(emptyList())
@@ -771,6 +912,7 @@ class PartyMicRouter(private val context: Context, private val scope: CoroutineS
         loopJob = scope.launch(Dispatchers.IO) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val chunk = ShortArray(256)
+            val heard = FloatArray(chunk.size)
             val delaySamples = (sampleRate * 0.14).toInt().coerceAtLeast(1024)
             val echoRing = FloatArray(delaySamples)
             var ringIdx = 0
@@ -793,6 +935,7 @@ class PartyMicRouter(private val context: Context, private val scope: CoroutineS
                         ringIdx = (ringIdx + 1) % delaySamples
                         val outF = (wet / (1f + abs(wet) * 0.35f)).coerceIn(-0.96f, 0.96f)
                         sumSq += (dry * dry).toDouble()
+                        heard[i] = outF
                         chunk[i] = (outF * Short.MAX_VALUE).toInt().toShort()
                     }
                     val rms = sqrt(sumSq / n).toFloat().coerceIn(0f, 1f)
@@ -805,6 +948,7 @@ class PartyMicRouter(private val context: Context, private val scope: CoroutineS
                         quietHold--
                         if (quietHold == 0) _speaking.value = false
                     }
+                    onPcm(heard, n, sampleRate)
                     player.write(chunk, 0, n)
                 }
             } catch (_: Throwable) {

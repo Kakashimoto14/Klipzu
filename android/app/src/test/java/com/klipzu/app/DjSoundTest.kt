@@ -1,0 +1,159 @@
+package com.klipzu.app
+
+import com.klipzu.app.dj.DjFxParams
+import com.klipzu.app.dj.DjDsp
+import com.klipzu.app.dj.DjLooper
+import com.klipzu.app.dj.DjMath
+import com.klipzu.app.dj.MixTimeline
+import com.klipzu.app.dj.TrackAnalyzer
+import com.klipzu.app.dj.TrackInfo
+import com.klipzu.app.dj.TrackStore
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.random.Random
+
+class DjSoundTest {
+    private val rate = 44_100
+
+    /** A simple dance track: kick on every beat, hi-hat between them, a bass line and a held chord. */
+    private fun song(bpm: Double, firstBeatMs: Double, seconds: Int = 60, sr: Int = rate): FloatArray {
+        val rnd = Random(7)
+        val beat = 60.0 / bpm
+        return FloatArray(sr * seconds) { i ->
+            val t = i.toDouble() / sr
+            val since = (t - firstBeatMs / 1000).mod(beat)
+            val sinceHat = (t - firstBeatMs / 1000 - beat / 2).mod(beat)
+            val kick = sin(2 * PI * 55 * since) * exp(-18 * since) * 0.7
+            val hat = (rnd.nextDouble() * 2 - 1) * exp(-60 * sinceHat) * 0.25
+            val chord = (sin(2 * PI * 330 * t) + sin(2 * PI * 415 * t)) * 0.06
+            (kick + hat + chord + (rnd.nextDouble() * 2 - 1) * 0.01).toFloat()
+        }
+    }
+
+    @Test fun findsTheTempoAndTheBeat() {
+        for ((bpm, first) in listOf(128.0 to 120.0, 100.0 to 310.0, 92.5 to 40.0, 140.0 to 200.0, 160.0 to 90.0, 84.0 to 500.0)) {
+            val info = TrackAnalyzer(rate).apply { feed(song(bpm, first)) }.finish()
+            assertEquals("tempo of $bpm", bpm, info.bpm.toDouble(), 0.05)
+            val period = 60_000 / bpm
+            val off = (info.beatMs - first).mod(period).let { if (it > period / 2) it - period else it }
+            assertEquals("beat of $bpm", 0.0, off, 12.0)
+            assertEquals(60f * TrackInfo.PEAKS_PER_SECOND, info.peaks.size.toFloat(), 2f)
+        }
+    }
+
+    @Test fun noTempoForNoiseOrSilence() {
+        val rnd = Random(1)
+        assertEquals(0f, TrackAnalyzer(rate).apply { feed(FloatArray(rate * 30) { rnd.nextFloat() - 0.5f }) }.finish().bpm)
+        assertEquals(0f, TrackAnalyzer(rate).apply { feed(FloatArray(rate * 30)) }.finish().bpm)
+    }
+
+    @Test fun syncUsesTheSmallestSpeedChange() {
+        assertEquals(1.024f, DjMath.syncSpeed(128f, 125f), 0.001f)
+        assertEquals(1f, DjMath.syncSpeed(140f, 70f), 0.001f)
+        assertEquals(1f, DjMath.syncSpeed(70f, 140f), 0.001f)
+        assertEquals(1f, DjMath.syncSpeed(0f, 120f), 0.001f)
+    }
+
+    @Test fun beatErrorIsTheShortestWayToTheBeat() {
+        // Both at 120 (a beat every 500 ms). B is 40 ms behind.
+        assertEquals(40f, DjMath.beatError(1040, 0f, 1f, 120f, 5000, 0f, 1f, 120f), 0.01f)
+        assertEquals(-40f, DjMath.beatError(1000, 0f, 1f, 120f, 5040, 0f, 1f, 120f), 0.01f)
+        // B is really a 100 song, sped up to 120.
+        assertEquals(0f, DjMath.beatError(2000, 0f, 1f, 120f, 1230, 30f, 1.2f, 120f), 0.01f)
+        // Every beat at 70 falls on a beat at 140.
+        assertEquals(0f, DjMath.beatError(300_000, 0f, 1f, 140f, 60_000, 0f, 1f, 70f), 0.5f)
+    }
+
+    @Test fun loopRepeatsExactlyAndLetsGoInTime() {
+        // Two channels, each frame its own number, so any slip shows.
+        val total = 40_000
+        val input = FloatArray(total * 2) { (it / 2) / total.toFloat() }
+        val out = input.copyOf()
+        val loop = DjLooper()
+        fun run(from: Int, to: Int) {
+            val part = out.copyOfRange(from * 2, to * 2)
+            if (loop.busy()) loop.process(part, to - from, 2)
+            part.copyInto(out, from * 2)
+        }
+        run(0, 1_000)
+        loop.start(4_000, 2)
+        for (f in 1_000 until 20_000 step 500) run(f, f + 500)
+        loop.stop()
+        for (f in 20_000 until total step 500) run(f, f + 500)
+
+        for (f in 0 until 5_000) assertEquals(input[f * 2], out[f * 2], 0f)
+        for (f in 5_000 until 20_000) if ((f - 1_000) % 4_000 >= 256) {
+            assertEquals("frame $f", input[(1_000 + (f - 1_000) % 4_000) * 2 + 1], out[f * 2 + 1], 0f)
+        }
+        // The seam is smooth: it starts from what would have come next.
+        assertEquals(input[5_000 * 2], out[5_000 * 2], 1e-3f)
+        for (f in 20_256 until total) assertEquals(input[f * 2], out[f * 2], 0f)
+    }
+
+    @Test fun aLoopStartedInALoopRepeatsWhatIsHeard() {
+        val buf = FloatArray(30_000) { it.toFloat() }
+        val loop = DjLooper()
+        fun run(from: Int, to: Int) { val p = buf.copyOfRange(from, to); loop.process(p, to - from, 1); p.copyInto(buf, from) }
+        loop.start(4_000, 1); run(0, 10_000)
+        loop.start(1_000, 1); run(10_000, 30_000)
+        assertEquals(buf[10_500], buf[11_500], 0f)
+        assertEquals(buf[10_500], buf[28_500], 0f)
+        assertEquals(2_500f, buf[10_500], 0f)
+    }
+
+    @Test fun timelineAddsSourcesAtTheRightTimeAndRate() {
+        val t = MixTimeline(48_000)
+        val a = MixTimeline.Source(); val b = MixTimeline.Source()
+        // 1 s of each in small pieces, delivered as it plays: A at 48 kHz stereo, B at 24 kHz mono.
+        for (k in 0 until 100) {
+            t.write(a, FloatArray(480 * 2) { 0.25f }, 480, 2, 48_000, 1f, k * 480L)
+            t.write(b, FloatArray(240) { 0.5f }, 240, 1, 24_000, 0.5f, k * 480L)
+        }
+        val out = t.take(96_000)
+        assertEquals(96_000 * 2, out.size)
+        assertEquals(0, out[4_700 * 2].toInt())
+        // Both start 0.1 s in and last 1 s, with no hole.
+        for (f in 4_810 until 52_790) assertEquals("frame $f", 0.5f * 32767, out[f * 2].toFloat(), 40f)
+        assertEquals(0, out[52_900 * 2].toInt())
+    }
+
+    @Test fun timelineStartsAgainAfterAPause() {
+        val t = MixTimeline(48_000)
+        val a = MixTimeline.Source()
+        t.write(a, FloatArray(4_800) { 0.5f }, 4_800, 1, 48_000, 1f, 0)
+        t.write(a, FloatArray(4_800) { 0.5f }, 4_800, 1, 48_000, 1f, 48_000)
+        val out = t.take(60_000)
+        assertTrue(out[5_000 * 2] > 10_000)
+        assertEquals(0, out[30_000 * 2].toInt())
+        assertTrue(out[53_000 * 2] > 10_000)
+    }
+
+    @Test fun bassOutRemovesTheBass() {
+        fun level(p: DjFxParams): Float {
+            val b = FloatArray(8_192) { (0.4 * sin(2 * PI * 60 * it / rate)).toFloat() }
+            DjDsp(rate, 1).process(b, b.size, p)
+            return b.drop(4_096).maxOf { abs(it) }
+        }
+        assertTrue(level(DjFxParams(bassOut = 1f)) < 0.2f * level(DjFxParams(mid = 0.02f)))
+    }
+
+    @Test fun storeRemembersSongsAndCues() {
+        val dir = Files.createTempDirectory("dj").toFile()
+        val store = TrackStore(dir)
+        assertNull(store.load("content://a"))
+        store.save("content://a", TrackStore.Saved(TrackInfo(128f, 12.5f, byteArrayOf(1, 2, 3), byteArrayOf(4, 5, 6)), listOf(null, 1500L, null, 9000L)))
+        val back = TrackStore(dir).load("content://a")!!
+        assertEquals(128f, back.info!!.bpm)
+        assertArrayEquals(byteArrayOf(4, 5, 6), back.info!!.bass)
+        assertEquals(listOf(null, 1500L, null, 9000L), back.cues)
+        dir.deleteRecursively()
+    }
+}

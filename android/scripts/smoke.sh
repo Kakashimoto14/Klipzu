@@ -74,6 +74,32 @@ open_screen() {
 }
 open_screen browser "Browser menu" -n $PKG/.ui.browser.BrowserActivity
 open_screen dj "Auto-Mix" -n $PKG/.dj.DjStudioActivity
+
+# DJ Studio for real: two made-up songs at 128 and 120 BPM, mixed together in time and recorded.
+dj_mix() {
+  local dj="python3 android/scripts/dj_check.py"
+  $dj make /tmp/dj || return 1
+  adb shell mkdir -p /sdcard/Music
+  adb push /tmp/dj/smoke-a.wav /tmp/dj/smoke-b.wav /sdcard/Music/ >/dev/null
+  adb shell pm grant $PKG android.permission.READ_MEDIA_AUDIO
+  adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null; sleep 3
+  local id; id=$(adb shell content query --uri content://media/external/audio/media --projection _id:_display_name | sed -n 's/.*_id=\([0-9]*\), _display_name=smoke-a.*/\1/p' | tail -1)
+  adb shell am start -W -n $PKG/.dj.DjStudioActivity -d "content://media/external/audio/media/$id" --es mime audio/wav --es title "Smoke\ A"
+  $UI wait "128.0" 60 || { $UI texts; return 1; }
+  $UI tap "Tap to choose" && $UI wait "smoke-b" 20 && $UI tap "smoke-b" && $UI wait "120.0" 60 || { $UI texts; $UI shot dj-pick; return 1; }
+  $UI tap "Auto DJ" && $UI tap "64" || return 1
+  $UI tap "REC" && $UI tap "Play" && sleep 5 && $UI tap "Auto-Mix" || { $UI texts; return 1; }
+  sleep 12; $UI shot dj-mixing; sleep 24
+  adb exec-out screencap -p >/dev/null
+  echo "--- after the mix:"; $UI texts
+  $UI tap "Stop recording" || $UI tap "0:" || return 1
+  sleep 6
+  local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
+  adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/mix.m4a || return 1
+  $dj check /tmp/dj/mix.m4a
+}
+if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
+adb shell am force-stop $PKG; sleep 2
 open_screen watch "Smoke video" -n $PKG/.watch.WatchActivity --es watch_item \
   "'{\"id\":\"aqz-KE-bpKQ\",\"title\":\"Smoke video\",\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"thumbnail\":\"\"}'"
 # The video downloaded above, and a photo (a screenshot of the phone), opened the way another app would.
