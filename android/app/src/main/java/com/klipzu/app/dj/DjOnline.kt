@@ -313,7 +313,7 @@ class EngineSongs(private val context: Context) : SongSource {
         }
         try {
             if (song.site == DjSong.Site.SOUNDCLOUD) Engine.quickSound(song.url, null, part, dns, onProgress)?.let { return keep(it, song.title, song.artist) }
-            val media = Engine.analyze(song.url, secureDns = dns)
+            val media = Engine.analyze(song.url, secureDns = dns, keep = false)
             if (song.site == DjSong.Site.YOUTUBE && !video) media.infoFile?.let { info ->
                 Engine.quickSound(song.url, info, part, dns, onProgress)?.let { return keep(it, song.title, song.artist ?: media.uploader) }
             }

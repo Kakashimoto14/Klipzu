@@ -286,16 +286,17 @@ object Engine {
      */
     private data class LookupKey(val url: String, val allowHdr: Boolean, val preferH264: Boolean, val secureDns: Boolean)
     private val lookups = java.util.concurrent.ConcurrentHashMap<LookupKey, Pair<Long, Media>>()
-    private val inFlight = java.util.concurrent.ConcurrentHashMap<LookupKey, kotlinx.coroutines.Deferred<Media>>()
+    private val inFlight = SharedWork<LookupKey, Media>(scope)
     private const val LOOKUP_TTL_MS = 20 * 60 * 1000L
 
     /**
      * Looks a link up. Answers from memory for links looked up in the last minutes, and joins a
      * lookup already running for the same link (see [prefetch]), so most taps answer instantly.
+     * With [keep] off it stops when you no longer wait for it, instead of finishing for later.
      */
     suspend fun analyze(
         url: String, allowHdr: Boolean = false, preferH264: Boolean = true, secureDns: Boolean = true,
-        extras: RequestExtras? = null,
+        extras: RequestExtras? = null, keep: Boolean = true,
     ): Media {
         if (extras != null || FacebookUrl.hasSignedUrlParams(url)) {
             return analyzeFresh(url, allowHdr, preferH264, secureDns, extras)
@@ -309,7 +310,7 @@ object Engine {
             if (fresh) return media
             lookups.remove(key)
         }
-        val running = inFlight[key] ?: scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        return inFlight.get(key, keep) {
             try {
                 analyzeFresh(url, allowHdr, preferH264, secureDns, null).also {
                     lookups[key] = System.currentTimeMillis() to it
@@ -319,15 +320,7 @@ object Engine {
                 backoff.failed(url, Errors.classify(e.raw))
                 throw if (YouTubeQuick.videoId(url) != null) e.withQuickReason(url) else e
             }
-        }.let { d ->
-            val other = inFlight.putIfAbsent(key, d)
-            if (other != null) { d.cancel(); other } else {
-                d.invokeOnCompletion { inFlight.remove(key, d) }
-                d.start()
-                d
-            }
         }
-        return running.await()
     }
 
     /** Links that just failed, so automatic lookups don't keep asking for them. */

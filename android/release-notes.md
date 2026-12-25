@@ -1,4 +1,4 @@
-Klipzu 1.7.0 gives you a much better DJ:
+Klipzu 1.7.1 gives you a much better DJ:
 
 - Tricks and mixes now land exactly on the beat, also on Bluetooth speakers. The DJ listens to where a song is going and only takes the bass away right before a drop.
 - The next song plays along silently first, so it's already in time when you hear it. There are new ways to mix: looping, quick cuts back and forth and slamming in the next song.
