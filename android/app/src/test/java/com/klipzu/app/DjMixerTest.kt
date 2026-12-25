@@ -3,6 +3,7 @@ package com.klipzu.app
 import android.app.Application
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.klipzu.app.dj.BeatJump
 import com.klipzu.app.dj.Deck
 import com.klipzu.app.dj.DjMixer
 import com.klipzu.app.dj.DjTrack
@@ -71,6 +72,16 @@ class DjMixerTest {
         assertEquals(1f, mixer.crossfader, 0f)
         assertFalse(mixer.b.synced)
         assertEquals(128f / 120f, mixer.b.player.playbackParameters.speed, 0.0001f)
+    }
+
+    @Test fun jumpsToTheBeatLearnHowLongAJumpTakes() {
+        val jump = BeatJump()
+        var off = 175f
+        jump.landed(off) // before any jump: nothing to learn from
+        fun go() { off = off - jump.aim(off) + 154f; jump.landed(off) }
+        go(); assertEquals(154f, off, 0.1f)
+        go(); assertEquals(0f, off, 0.1f)
+        off = 120f; go(); assertEquals("and remembers it", 0f, off, 0.1f)
     }
 
     @Test fun autoDjTakesFromTheQueueFirst() {

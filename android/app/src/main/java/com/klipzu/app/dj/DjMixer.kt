@@ -123,6 +123,7 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal val offsets = ArrayList<Float>()
     /** The next start of the sound is our own jump to the beat, not yours. */
     internal var jumping = false
+    internal val jump = BeatJump()
     internal var resumeAfterScrub = false
 
     val looping get() = loopLength > 0L
@@ -158,6 +159,24 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
         val raw = player.currentPosition.coerceAtLeast(0)
         return if (looping) DjMath.loopPosition(loopStart, loopLength, raw - loopBase) else raw
     }
+}
+
+/**
+ * Jumping to the beat takes the player a moment, longer for some files than others, and the other song plays on
+ * meanwhile. This learns how long, so the next jump aims ahead.
+ */
+internal class BeatJump {
+    private var lag = 0f
+    private var jumped = false
+
+    /** How far to jump (ms you hear) when the beat is [off] away. */
+    fun aim(off: Float): Float { jumped = true; return off + lag }
+
+    /** The beat was measured to be [off] away. */
+    fun landed(off: Float) { if (jumped) lag = (lag + off).coerceIn(0f, 600f); jumped = false }
+
+    /** Something else moved the song: the next reading says nothing about the last jump. */
+    fun forget() { jumped = false }
 }
 
 /** A named set of effects. */
@@ -462,7 +481,7 @@ class DjMixer(
     }
 
     private fun lookForBeat(d: Deck) {
-        for (x in decks) if (x.synced) { x.jumpsLeft = 2; x.settleAt = now() + 400; x.offsets.clear() }
+        for (x in decks) if (x.synced) { x.jumpsLeft = 3; x.jump.forget(); x.settleAt = now() + 400; x.offsets.clear() }
         d.nudgeUntil = 0
         if (d.player.playbackParameters.speed != d.speed) d.player.setPlaybackSpeed(d.speed)
     }
@@ -488,12 +507,13 @@ class DjMixer(
         val off = d.offsets.sorted()[d.offsets.size / 2]
         d.offsets.clear()
         Log.i("KlipzuDj", "beat of ${d.id}: ${off.toInt()} ms off at ${recorder.nowMs()}")
+        d.jump.landed(off)
         when {
             abs(off) < 15f -> d.settleAt = t + 2_000
             abs(off) > 90f && d.jumpsLeft > 0 -> {
                 d.jumpsLeft--
                 d.jumping = true
-                d.player.seekTo((d.player.currentPosition + off * d.speed).toLong().coerceAtLeast(0))
+                d.player.seekTo((d.player.currentPosition + d.jump.aim(off) * d.speed).toLong().coerceAtLeast(0))
                 d.settleAt = t + 700
             }
             else -> {

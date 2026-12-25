@@ -107,7 +107,7 @@ class EngineSongs(private val context: Context) : SongSource {
         DjChoice.mixed(searches.map { it.getOrDefault(emptyList()) })
     }
 
-    private fun SearchVideo.song(site: DjSong.Site) = DjSong(url, title, channel, durationSec?.toInt() ?: 0, thumbnail, site)
+    private fun SearchVideo.song(site: DjSong.Site) = DjSong(url, title.replace(Regex("\\.(mp3|m4a|wav|flac|mp4)$", RegexOption.IGNORE_CASE), ""), channel, durationSec?.toInt() ?: 0, thumbnail, site)
 
     override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
         val s = settings.current()
