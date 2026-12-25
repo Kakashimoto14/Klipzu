@@ -343,7 +343,7 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
         s.error?.let { msg ->
             item("error") { ErrorCard(msg, s.errorKind, s.errorDetail, s.canTryBrowser, onRetry = { vm.analyze() }, onBrowser = { vm.openInBrowser() }, signInSite = s.signInSite) }
         }
-        if (s.loading) item("loading") { LoadingCard(s.loadingNote) }
+        if (s.loading) item("loading") { LoadingCard(s.loadingNote, com.klipzu.app.engine.YouTubeQuick.thumbnail(s.input)) }
 
         // Native Ad-Free Video Feed (clicking ANY video opens WatchActivity in-app — NEVER a browser!)
         if (hasSearch && s.media == null && !s.loading) {
@@ -994,6 +994,7 @@ private fun ClipboardCard(link: String, onUse: () -> Unit, onDismiss: () -> Unit
 @Composable
 private fun helpFor(kind: ErrorKind?): String? = when (kind) {
     ErrorKind.AUTH, ErrorKind.PRIVATE -> stringResource(R.string.help_auth)
+    ErrorKind.BOT_CHECK -> stringResource(R.string.help_bot)
     ErrorKind.AGE -> stringResource(R.string.help_age)
     ErrorKind.RATE_LIMIT -> stringResource(R.string.help_rate_limit)
     ErrorKind.NETWORK, ErrorKind.OFFLINE -> stringResource(R.string.help_network)
@@ -1029,15 +1030,18 @@ private fun ErrorCard(message: String, kind: ErrorKind?, detail: String?, canTry
             if (showDetail && detail != null) {
                 Text(detail, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f))
             }
-            signInSite?.let { site ->
+            signInSite?.takeIf { helpFor(kind) == null }?.let { site ->
                 Text(stringResource(R.string.sign_in_hint, site, site), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
             }
             if (kind != ErrorKind.DRM) {
                 FlowRowEnd {
-                    signInSite?.let { site -> TextButton(onClick = { BrowserActivity.signIn(context, site) }) { Text(stringResource(R.string.sign_in)) } }
                     if (detail != null) TextButton(onClick = { showDetail = !showDetail }) { Text(stringResource(if (showDetail) R.string.hide_details else R.string.details)) }
-                    if (canTryBrowser) TextButton(onClick = onBrowser) { Text(stringResource(R.string.browser_mode)) }
+                    signInSite?.let { site -> TextButton(onClick = { BrowserActivity.signIn(context, site) }) { Text(stringResource(R.string.sign_in)) } }
                     TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                    if (canTryBrowser) {
+                        if (kind == ErrorKind.BOT_CHECK || kind == ErrorKind.AUTH) Button(onClick = onBrowser) { Text(stringResource(R.string.browser_mode)) }
+                        else TextButton(onClick = onBrowser) { Text(stringResource(R.string.browser_mode)) }
+                    }
                 }
             }
         }
@@ -1051,10 +1055,13 @@ private fun FlowRowEnd(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun LoadingCard(note: String?) {
+private fun LoadingCard(note: String?, thumbnail: String? = null) {
     KlipzuCard(modifier = Modifier.semantics { contentDescription = note ?: "" }) {
         Row(Modifier.padding(Space.l), horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
-            Skeleton(Modifier.width(88.dp).aspectRatio(3f / 4f))
+            Box(Modifier.width(88.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium)) {
+                Skeleton(Modifier.fillMaxSize())
+                if (thumbnail != null) AsyncImage(model = thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Skeleton(Modifier.fillMaxWidth(0.35f).height(16.dp))
                 Skeleton(Modifier.fillMaxWidth(0.9f).height(14.dp))

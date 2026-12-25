@@ -177,6 +177,10 @@ object BrowserMediaHelper {
         )
     }
 
+    /** The Chrome version in a user agent, e.g. 143. */
+    fun chromeMajor(userAgent: String?): Int? =
+        userAgent?.let { Regex("""Chrome/(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+
     /** Maps a video pixel height (e.g. 720, 1080, 480) into a clean standard resolution label. */
     fun resolutionLabel(height: Int?): String? {
         val h = height?.takeIf { it >= 144 } ?: return null

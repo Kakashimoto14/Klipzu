@@ -101,11 +101,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var settings: Settings
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val splash = installSplashScreen()
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         settings = Settings(applicationContext)
-        splash.setKeepOnScreenCondition { Engine.state.value is Engine.State.Starting && System.nanoTime() - started < 600_000_000L }
         savedInstanceState?.getString(EXTRA_TAB)?.let { Tab.of(it) }?.let { tab.value = it }
         if (savedInstanceState != null) nowPlaying.value = savedInstanceState.getBoolean("now_playing", false)
         if (savedInstanceState == null) handleIntent(intent)
@@ -118,8 +117,6 @@ class MainActivity : ComponentActivity() {
         }
         backgroundChecks()
     }
-
-    private val started = System.nanoTime()
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -148,6 +145,11 @@ class MainActivity : ComponentActivity() {
             val text = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
             vm.onClipboard(text)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Engine.warmUp()
     }
 
     override fun onResume() {

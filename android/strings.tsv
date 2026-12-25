@@ -95,7 +95,8 @@ engine_failed	The download engine couldn't start: %1$s	Hindi nagsimula ang downl
 clipboard_title	Link in your clipboard	May link sa clipboard mo
 use	Use	Gamitin
 dismiss	Dismiss	Isara
-help_auth	Sign in to the site in Klipzu (Settings › Signed-in sites) if your account can watch it.	Mag-sign in sa site sa Klipzu (Settings › Signed-in sites) kung napapanood ito ng account mo.
+help_auth	Try Browser mode first: public posts open there without an account. Private ones need an account that can see them.	Subukan muna ang Browser mode: nabubuksan doon ang mga public post kahit walang account. Kailangan ng account na nakakakita sa post kung private ito.
+help_bot	You don't need an account. Open it in Browser mode, let it play for a few seconds, then tap Download. Or try again later or on another network.	Hindi mo kailangan ng account. Buksan ito sa Browser mode, hayaang mag-play nang ilang segundo, saka i-tap ang I-download. O subukan ulit mamaya o sa ibang network.
 help_age	Signing in to an account that has confirmed its age usually fixes this.	Kadalasang naaayos ito kapag nag-sign in sa account na nakumpirma na ang edad.
 help_rate_limit	Wait a few minutes before trying again, or switch networks.	Maghintay ng ilang minuto bago subukan ulit, o lumipat ng network.
 help_network	Check Wi-Fi or mobile data. If only this site fails, try a VPN.	Suriin ang Wi-Fi o mobile data. Kung ang site lang na ito ang ayaw, subukan ang VPN.
@@ -489,7 +490,7 @@ mix_a_hiphop	Strong bass and kick, clear vocals.	Malakas na bass at kick, malina
 mix_a_treble	More detail and sparkle up top.	Mas maraming detalye at kinang sa taas.
 studio_title	Watermark Studio	Watermark Studio
 studio_open	Watermark Studio	Watermark Studio
-studio_intro	Change a watermark that's yours on your own photo or video: blur it, cover it, swap in your new logo, or reframe the picture. Klipzu saves a new file and keeps the original.	Baguhin ang sarili mong watermark sa sarili mong litrato o video: i-blur, takpan, palitan ng bagong logo, o i-reframe ang larawan. Gagawa ang Klipzu ng bagong file at itatago ang orihinal.
+studio_intro	Change a watermark that's yours on your own photo or video: remove it, blur it, cover it, swap in your new logo, or reframe the picture. Klipzu saves a new file and keeps the original.	Baguhin ang sarili mong watermark sa sarili mong litrato o video: tanggalin, i-blur, takpan, palitan ng bagong logo, o i-reframe ang larawan. Gagawa ang Klipzu ng bagong file at itatago ang orihinal.
 studio_on_device	Everything happens on your phone. Nothing is uploaded.	Sa telepono mo lang ginagawa ang lahat. Walang ina-upload.
 studio_pick	Choose a photo or video	Pumili ng litrato o video
 studio_pick_other	Choose another file	Pumili ng ibang file
@@ -521,13 +522,25 @@ studio_action	What to do	Gagawin
 studio_op_blur	Blur	I-blur
 studio_op_cover	Cover	Takpan
 studio_op_replace	My image	Sariling larawan
-studio_op_smooth	Smooth fill	Smooth fill
+studio_op_smooth	Remove	Tanggalin
 studio_op_crop	Crop	I-crop
 studio_about_blur	Blurs the area so your old mark can't be read.	Bina-blur ang lugar para hindi na mabasa ang luma mong marka.
 studio_about_cover	Fills the area with a solid colour.	Pinupuno ang lugar ng iisang kulay.
 studio_about_replace	Puts your own image (your new logo, say) over the area.	Inilalagay ang sarili mong larawan (gaya ng bagong logo) sa lugar.
-studio_about_smooth	Fills the area from the pixels around it. What was under an opaque mark can't be recovered, so this is a best guess and may look smudged.	Pinupuno ang lugar mula sa mga pixel sa paligid nito. Hindi na maibabalik ang nasa ilalim ng solidong marka, kaya hula lang ito at puwedeng magmukhang malabo.
+studio_about_smooth	Takes your mark out and refills it from the picture around it. What was under an opaque mark can't be recovered, so this is a best guess.	Tinatanggal ang marka mo at pinupuno mula sa larawan sa paligid nito. Hindi na maibabalik ang nasa ilalim ng solidong marka, kaya hula lang ito.
 studio_about_crop	Keeps only the area, to reframe the picture. Don't use it to cut off someone else's credit.	Ang lugar lang ang itinatago, para i-reframe ang larawan. Huwag itong gamitin para putulin ang credit ng iba.
+studio_spots	Your spots	Mga lugar mo
+studio_spots_empty	When you save, Klipzu remembers the area and what you did, and starts there next time.	Kapag nag-save ka, tatandaan ng Klipzu ang lugar at ang ginawa mo, at doon magsisimula sa susunod.
+studio_forget_spot	Forget %1$s	Kalimutan ang %1$s
+studio_pos_top	Top	Itaas
+studio_pos_bottom	Bottom	Ibaba
+studio_pos_left	Left	Kaliwa
+studio_pos_right	Right	Kanan
+studio_fill_mark	Just the mark	Ang marka lang
+studio_fill_area	Whole area	Buong lugar
+studio_about_fill_mark	Refills only the letters and lines of the mark. Draw the area a little larger than the mark.	Ang mga letra at linya lang ng marka ang pinupuno. Gawing mas malaki nang kaunti ang lugar kaysa sa marka.
+studio_about_fill_area	Refills everything in the area. Use it if traces of the mark are left.	Pinupuno ang lahat ng nasa lugar. Gamitin ito kung may natitirang bakas ng marka.
+studio_no_shape	Klipzu couldn't make out the mark's shape here, so the whole area is refilled. A closer-fitting area may help.	Hindi makita ng Klipzu ang hugis ng marka rito, kaya buong lugar ang pinupuno. Baka makatulong ang mas sakto na lugar.
 studio_black	Black	Itim
 studio_white	White	Puti
 studio_grey	Grey	Abo
@@ -594,22 +607,21 @@ dj_mic_failed	Couldn't start the microphone. Another app or a call may be using 
 dj_mic_permission	Party Mic needs permission to use the microphone.	Kailangan ng Party Mic ng permiso sa mikropono.
 dj_local_track	Track from your phone	Track mula sa telepono mo
 dj_phone_speaker	Phone speaker	Speaker ng telepono
-dj_output	Output: %1$s	Output: %1$s
 dj_stage_fullscreen	Party stage, full screen	Party stage, buong screen
 dj_title	DJ Party Studio	DJ Party Studio
 dj_load_deck	Load deck %1$s	Mag-load sa deck %1$s
 dj_browse_files	Browse files	Pumili ng file
-dj_videos	Videos (Party Stage)	Mga video (Party Stage)
-dj_no_videos	No videos found yet. Tap Browse files to pick any audio or video on your phone.	Wala pang nakitang video. I-tap ang Pumili ng file para pumili ng audio o video sa telepono mo.
-dj_no_audio	No audio tracks found yet. Tap Browse files to pick any audio or video on your phone.	Wala pang nakitang audio. I-tap ang Pumili ng file para pumili ng audio o video sa telepono mo.
-dj_tap_load	Tap Load to pick a track	I-tap ang Load para pumili ng track
-dj_tab_fx	FX & EQ	FX at EQ
-dj_tab_pads	Party Pads	Party Pads
-dj_tab_mic	Mic & devices	Mic at devices
+dj_videos	Videos	Mga video
+dj_no_videos	No videos found yet. Tap Browse files to pick one from your phone.	Wala pang nakitang video. I-tap ang Pumili ng file para pumili sa telepono mo.
+dj_no_audio	No songs found yet. Tap Browse files to pick one from your phone.	Wala pang nakitang kanta. I-tap ang Pumili ng file para pumili sa telepono mo.
+dj_tap_load	Tap to choose a song	I-tap para pumili ng kanta
+dj_tab_fx	Sound	Tunog
+dj_tab_tricks	Tricks	Tricks
+dj_tab_pads	Pads	Pads
+dj_tab_mic	Mic	Mic
 exit_fullscreen	Exit full screen	Lumabas sa buong screen
 dj_mixing	Mixing…	Nagmi-mix…
 dj_auto_mix	Auto-Mix	Auto-Mix
-dj_load	Load	Load
 dj_sfx	Sound effects	Mga sound effect
 dj_mic_stop	Stop mic	Ihinto ang mic
 dj_mic_start	Start live mic	Simulan ang live mic
@@ -621,7 +633,6 @@ dj_mic_echo	Mic echo	Echo ng mic
 dj_duck	Lower the music while you talk	Hinaan ang musika habang nagsasalita ka
 dj_duck_desc	Both decks come back up when you stop.	Babalik ang lakas ng dalawang deck kapag tumigil ka.
 dj_choose_mic	Choose a microphone	Pumili ng mikropono
-dj_refresh_devices	Refresh audio devices	I-refresh ang mga audio device
 selected	Selected	Napili
 dj_outputs	Connected speakers	Mga nakakonektang speaker
 br_desktop_on	Desktop site on	Naka-on ang desktop site
@@ -640,7 +651,7 @@ refresh	Refresh	I-refresh
 on_caps	ON	ON
 off_caps	OFF	OFF
 br_menu	Browser menu	Menu ng browser
-br_sites	Browse sites	Mga site
+br_start	Start page	Panimulang page
 br_find	Find in page	Hanapin sa page
 br_desktop	Desktop site	Desktop site
 br_dark	Dark pages	Madilim na mga page
@@ -657,6 +668,12 @@ br_fab_check	Look for a video on this page	Maghanap ng video sa page na ito
 br_streams	Videos found	Mga nakitang video
 br_browse_any	Browse any site	Mag-browse ng kahit anong site
 br_browse_desc	Pick a site, or search in the address bar above. When you play a video, the Download button lights up.	Pumili ng site, o maghanap sa address bar sa itaas. Kapag nag-play ka ng video, iilaw ang Download button.
+br_bookmark_add	Bookmark this page	I-bookmark ang page na ito
+br_bookmark_remove	Remove bookmark	Alisin ang bookmark
+br_bookmark_added	Bookmark added	Naidagdag ang bookmark
+br_bookmark_removed	Bookmark removed	Inalis ang bookmark
+br_bookmarks	Bookmarks	Mga bookmark
+br_recent	Recently opened	Mga kabubukas lang
 br_other_streams	Other videos (%1$d)	Ibang video (%1$d)
 q_merges	Sound is added	Dinadagdag ang tunog
 q_with_audio	With sound	May tunog
@@ -669,6 +686,8 @@ br_fb_wait	Facebook is still loading. Play the video, then tap Download.	Naglo-l
 br_fb_play	Play the Facebook video for a second, then tap Download.	I-play sandali ang Facebook video, saka i-tap ang I-download.
 br_none_yet	No video found on this page yet. Start playing it, then tap Download.	Wala pang nakitang video sa page na ito. I-play muna ito, saka i-tap ang I-download.
 br_try_again	Couldn't get that video yet. Play it for a second, then tap Download again.	Hindi pa makuha ang video. I-play ito sandali, saka i-tap ulit ang I-download.
+br_not_media	That file isn't a video, song or photo, so Klipzu can't save it.	Hindi video, kanta o larawan ang file na iyon, kaya hindi ito mase-save ng Klipzu.
+br_bot_check	YouTube is checking for bots on your connection. Let the video play for a few seconds and tap Download again, or try another network. You don't need an account.	Tinitingnan ng YouTube kung may bot sa koneksyon mo. Hayaang mag-play ang video nang ilang segundo at i-tap ulit ang I-download, o subukan ang ibang network. Hindi mo kailangan ng account.
 br_hd_video	HD video	HD video
 br_stream_failed	Couldn't get that one. Play the video, or pick another.	Hindi makuha iyon. I-play ang video, o pumili ng iba.
 sh_up	Shields are on	Naka-on ang Shields
@@ -780,3 +799,117 @@ stage_merging	Joining picture and sound	Pinagsasama ang larawan at tunog
 stage_converting	Converting	Kino-convert
 stage_verifying	Checking the file	Tinitingnan ang file
 viewer_cant_open	Klipzu can't open this photo. It may have been moved or deleted, or Klipzu may not have permission to see it.	Hindi mabuksan ng Klipzu ang litratong ito. Baka inilipat o binura ito, o walang permiso ang Klipzu na tingnan ito.
+dj_tab_loops	Loops	Loops
+dj_tab_auto	Auto DJ	Auto DJ
+dj_finding_beat	Finding the beat…	Hinahanap ang beat…
+dj_cue	Cue	Cue
+dj_sync	Sync	Sync
+dj_sync_unknown	Can't match the beat yet. Load a song on both decks, or tap the beat under Loops.	Hindi pa maitugma ang beat. Mag-load ng kanta sa dalawang deck, o i-tap ang beat sa Loops.
+dj_deck	Deck %1$s	Deck %1$s
+dj_volume	Volume of deck %1$s	Lakas ng deck %1$s
+dj_crossfader	Crossfader	Crossfader
+dj_platter	Record on deck %1$s. Tap to play or pause, drag to move through the song.	Plaka sa deck %1$s. I-tap para i-play o i-pause, i-drag para gumalaw sa kanta.
+dj_time_left	%1$s left	%1$s na lang
+dj_hot_cues	Hot cues	Hot cues
+dj_hot_cue_n	Hot cue %1$d	Hot cue %1$d
+dj_hot_cue_hint	Tap to set, tap again to jump, hold to clear	I-tap para itakda, i-tap ulit para tumalon, pindutin nang matagal para burahin
+dj_loop_beats	Loop (beats)	Loop (beats)
+dj_loop_n	Loop %1$s beats	I-loop ang %1$s beat
+dj_roll	Hold to stutter	Pindutin para mag-stutter
+dj_roll_n	Stutter %1$s beat	Stutter na %1$s beat
+dj_tempo	Tempo	Tempo
+dj_slower	Slower	Bagalan
+dj_faster	Faster	Bilisan
+dj_tap	Tap	Tap
+dj_tap_hint	Wrong BPM? Tap along with the music, or halve or double it.	Mali ang BPM? I-tap kasabay ng musika, o hatiin o doblehin ito.
+dj_both	Both	Pareho
+dj_kill	Kill	Kill
+dj_fx_low	Low	Low
+dj_fx_mid	Mid	Mid
+dj_fx_high	High	High
+dj_fx_filter	Filter	Filter
+dj_fx_bass	Bass	Bass
+dj_fx_wide	3D	3D
+dj_fx_echo	Echo	Echo
+dj_fx_flanger	Flanger	Flanger
+dj_fx_reverb	Reverb	Reverb
+dj_fx_hint	Drag a knob up or down. Double-tap it to reset.	I-drag ang knob pataas o pababa. I-double tap para i-reset.
+dj_auto_desc	Mixes one song into the next by itself. When Up next is empty, it picks from your music.	Kusang nagmi-mix mula kanta hanggang kanta. Kapag walang laman ang Susunod, pipili ito sa musika mo.
+dj_auto_nothing	No songs to play yet. Add some to Up next first.	Wala pang kantang mapapatugtog. Magdagdag muna sa Susunod.
+dj_mix_length	Length of each mix (beats)	Haba ng bawat mix (beats)
+dj_up_next	Up next	Susunod
+dj_up_next_empty	Nothing here yet.	Wala pa rito.
+dj_add_songs	Add songs	Magdagdag ng kanta
+dj_added	Added to Up next	Idinagdag sa Susunod
+dj_nothing_to_mix	Load a song on the other deck first.	Mag-load muna ng kanta sa kabilang deck.
+dj_cant_play	Can't play "%1$s".	Hindi ma-play ang "%1$s".
+dj_search_songs	Search your music	Maghanap sa musika mo
+dj_allow_music	Show all music on this phone	Ipakita ang lahat ng musika sa teleponong ito
+dj_record	Record mix	I-record ang mix
+dj_record_stop	Stop recording	Ihinto ang recording
+dj_record_saving	Saving your mix…	Sine-save ang mix mo…
+dj_record_saved	Mix saved in Music/Klipzu	Na-save ang mix sa Music/Klipzu
+dj_record_failed	Couldn't save the mix. Check that your phone has free space.	Hindi na-save ang mix. Tingnan kung may libreng espasyo ang telepono mo.
+dj_leave_title	Stop the music?	Ihinto ang musika?
+dj_leave_text	Closing DJ Studio stops both decks. To keep the music playing, go to your home screen instead.	Titigil ang dalawang deck kapag isinara ang DJ Studio. Para tuloy ang musika, pumunta na lang sa home screen.
+dj_leave_text_rec	Closing DJ Studio stops both decks and saves your recording.	Titigil ang dalawang deck at mase-save ang recording kapag isinara ang DJ Studio.
+dj_leave_stop	Stop and close	Ihinto at isara
+dj_leave_stay	Keep playing	Ituloy
+dj_mic	Mic	Mic
+dj_online	Online	Online
+dj_search_online	Search songs and videos online	Maghanap ng kanta at video online
+dj_online_hint	Type a song, an artist or a link, then tap Search on your keyboard. Songs come from YouTube and SoundCloud.	I-type ang kanta, artist o link, saka i-tap ang Search sa keyboard. Galing sa YouTube at SoundCloud ang mga kanta.
+dj_searching	Searching…	Naghahanap…
+dj_getting	Getting %1$s · %2$d%%	Kinukuha ang %1$s · %2$d%%
+dj_song_failed	This song can't be downloaded. Try another one.	Hindi ma-download ang kantang ito. Subukan ang iba.
+dj_wifi_only	You're not on Wi-Fi, and Klipzu is set to download on Wi-Fi only.	Wala ka sa Wi-Fi, at nakatakda ang Klipzu na mag-download lang sa Wi-Fi.
+dj_live	Live DJ	Live DJ
+dj_live_hint	What should I play?	Ano ang patutugtugin ko?
+dj_live_start	Start the DJ	Simulan ang DJ
+dj_live_stop	Stop	Ihinto
+dj_live_finding	Finding songs for you…	Naghahanap ng mga kanta para sa iyo…
+dj_live_on	On air	Naka-ere
+dj_live_video	Play music videos	Magpatugtog ng music video
+dj_live_video_desc	For the party stage. Uses more data.	Para sa party stage. Mas maraming data ang gamit.
+dj_set_nothing	Nothing found for "%1$s".	Walang nakita para sa "%1$s".
+dj_set_over	That was the last song I could find. Ask for something else.	Iyon na ang huling kantang nakita ko. Humiling ng iba.
+dj_remix	Remix	Remix
+dj_remix_desc	Starts at the best part of each song and adds loops, filters, echoes and drops.	Nagsisimula sa pinakamagandang parte ng bawat kanta at nagdadagdag ng loop, filter, echo at drop.
+dj_length	Play each song for	Tagal ng bawat kanta
+dj_length_short	1 min	1 min
+dj_length_medium	2 min	2 min
+dj_length_whole	Whole song	Buong kanta
+dj_now_blend	Blending two songs	Pinaghahalo ang dalawang kanta
+dj_now_filter	Filter mix	Filter mix
+dj_now_build	Building up to the drop	Papunta sa drop
+dj_now_echo_out	Echo out	Echo out
+dj_now_bass	Taking the bass out	Inaalis ang bass
+dj_now_sweep	Filter sweep	Filter sweep
+dj_now_jet	Jet sweep	Jet sweep
+dj_now_echo	Echo	Echo
+dj_now_stutter	Stutter	Stutter
+dj_now_rise	Building up	Umaakyat
+dj_now_spin	Pulling the record back	Hinihila pabalik ang plaka
+dj_trick_bass	Bass drop	Bass drop
+dj_trick_rise	Build-up	Build-up
+dj_end_brake	Brake	Brake
+dj_end_spin	Backspin	Backspin
+dj_end_echo	Echo out	Echo out
+dj_tricks_hint	One tap, always on the beat	Isang tap, laging sabay sa beat
+dj_endings	End the song in style	Tapusin ang kanta nang may dating
+dj_fader_curve	Crossfader	Crossfader
+dj_fader_smooth	Smooth	Smooth
+dj_fader_sharp	Quick cuts	Mabilis na cut
+dj_scratch_hint	To scratch, turn the record while it plays. Let go and the song is still in time.	Para mag-scratch, ikutin ang plaka habang tumutugtog. Pagbitaw mo, sabay pa rin ang kanta.
+dj_jump_beats	Jump (beats)	Tumalon (beats)
+dj_jump_n	Jump %1$s beats	Tumalon ng %1$s beat
+dj_key	Key	Key
+dj_key_is	Key %1$s	Key %1$s
+dj_key_fits	Key %1$s, fits the other song	Key %1$s, bagay sa kabilang kanta
+dj_key_match	Match	Itugma
+dj_key_down	Lower key	Babaan ang key
+dj_key_up	Higher key	Taasan ang key
+dj_key_unknown	The key of one of the songs isn't known yet.	Hindi pa alam ang key ng isa sa mga kanta.
+dj_presets	Sound for your music	Tunog para sa musika mo
+dj_no_voice	Less voice	Bawasan ang boses
+dj_no_voice_desc	Turns the singer down for singing along. Doesn't work with every song.	Hinihinaan ang boses ng kumakanta para makasabay ka. Hindi gumagana sa lahat ng kanta.
