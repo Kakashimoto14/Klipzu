@@ -41,7 +41,7 @@ class SongQuickTest {
     }
 
     private val base = server.url("/").toString().removeSuffix("/")
-    private val quick = SongQuick(keys, base, base, base)
+    private val quick = SongQuick(keys, base, base, base, base)
 
     @After fun close() { server.shutdown(); file.delete() }
 
@@ -59,6 +59,56 @@ class SongQuickTest {
         assertEquals(listOf("aaaaaaaaaaa", "ccccccccccc"), found.map { it.id })
         found[0].let { assertEquals("Smooth Jazz", it.title); assertEquals("Trio", it.channel); assertEquals(205.0, it.durationSec); assertEquals(1234L, it.viewCount) }
         assertEquals(3723.0, found[1].durationSec)
+    }
+
+    @Test fun findsReleasedSongs() = runBlocking {
+        fun item(id: String, title: String, about: String) = """{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"$id"},"flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"$title"}]}}},
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[${about.split("|").joinToString(",") { """{"text":"$it"}""" }}]}}}]}}"""
+        answer = { say("""{"contents":{"x":[{"musicShelfRenderer":{"contents":[${item("aaaaaaaaaaa", "Get Low", "Song| • |DJ Snake| & |Dillon| • |Album| • |3:34")},${item("bbbbbbbbbbb", "No Length", "Someone")}]}}]}}""") }
+        val found = quick.searchMusic("party", 10)
+        assertEquals(listOf("Get Low", "No Length"), found.map { it.title })
+        found[0].let { assertEquals("DJ Snake & Dillon", it.channel); assertEquals(214.0, it.durationSec); assertEquals("https://www.youtube.com/watch?v=aaaaaaaaaaa", it.url) }
+        assertNull(found[1].durationSec)
+        answer = { say("""{"contents":{}}""") }
+        try { quick.searchMusic("x", 10); fail() } catch (_: IOException) { }
+    }
+
+    @Test fun knowsWhatPeoplePlayForAMood() = runBlocking {
+        fun row(id: String, title: String, type: String = "ATV") = """{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"$id"},"x":{"musicVideoType":"MUSIC_VIDEO_TYPE_$type"},
+            "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"$title"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Someone"}]}}}],
+            "fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"4:44"}]}}}]}}"""
+        fun list(id: String) = """{"musicResponsiveListItemRenderer":{"navigationEndpoint":{"browseEndpoint":{"browseId":"$id"}}}}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = request.body.readUtf8()
+                return when {
+                    "/search" in request.path!! -> say("""{"a":[${list("VLone")},${list("VLtwo")},${list("UCsomebody")}]}""")
+                    "VLone" in body -> say("""{"a":[${row("aaaaaaaaaaa", "Only Here")},${row("bbbbbbbbbbb", "Meet Me Halfway")},${row("ddddddddddd", "My phone video", "UGC")}]}""")
+                    "VLtwo" in body -> say("""{"a":[${row("ccccccccccc", "Other")},${row("bbbbbbbbbbb", "Meet Me Halfway")}]}""")
+                    "RDAMVMbbbbbbbbbbb" in body -> say("""{"a":[{"playlistPanelVideoRenderer":{"videoId":"bbbbbbbbbbb","title":{"runs":[{"text":"Itself"}]}}},
+                        {"playlistPanelVideoRenderer":{"videoId":"eeeeeeeeeee","title":{"runs":[{"text":"Next"}]},"longBylineText":{"runs":[{"text":"Band"},{"text":" • "},{"text":"Album"}]},"lengthText":{"runs":[{"text":"3:05"}]}}}]}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val found = quick.playlistSongs("sexy dance", 10)
+        assertEquals("in both lists, so first", listOf("Meet Me Halfway", "Only Here", "Other"), found.map { it.title })
+        assertEquals(284.0, found[0].durationSec)
+        quick.songsLike("bbbbbbbbbbb").single().let { assertEquals("Next", it.title); assertEquals("Band", it.channel); assertEquals(185.0, it.durationSec) }
+    }
+
+    /** A phone's old connection may be dead: the answer to a second try counts. */
+    @Test fun aSearchThatHangsIsAskedAgain() = runBlocking {
+        val n = AtomicInteger()
+        answer = {
+            val good = say("""{"a":{"videoRenderer":{"videoId":"aaaaaaaaaaa","title":{"simpleText":"Meet Me Halfway"},"lengthText":{"simpleText":"4:44"}}}}""")
+            if (n.getAndIncrement() == 0) good.setHeadersDelay(4, java.util.concurrent.TimeUnit.SECONDS) else good
+        }
+        val began = System.nanoTime()
+        assertEquals("Meet Me Halfway", quick.searchYouTube("meet me half way", 10).single().title)
+        assertTrue("took ${(System.nanoTime() - began) / 1_000_000} ms", System.nanoTime() - began < 3_500_000_000)
+        assertEquals(2, asked.size)
     }
 
     @Test fun anUnknownAnswerIsLeftToYtDlp() = runBlocking {

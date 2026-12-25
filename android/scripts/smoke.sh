@@ -90,7 +90,7 @@ dj_mix() {
   $UI tap "Tap to choose" && $UI wait "smoke-b" 20 && $UI tap "smoke-b" && $UI wait "120.0" 60 || { $UI texts; $UI shot dj-pick; return 1; }
   $UI tap "Auto DJ" && $UI tap "64" || return 1
   $UI tap "REC" && $UI tap "Play" && sleep 5 && $UI tap "Auto-Mix" || { $UI texts; return 1; }
-  sleep 12; $UI shot dj-mixing; sleep 24
+  sleep 12; $UI shot dj-mixing; sleep 32
   adb exec-out screencap -p >/dev/null
   echo "--- after the mix:"; $UI texts
   $UI tap "Stop recording" || $UI tap "0:" || return 1
@@ -109,7 +109,10 @@ live_dj() {
   adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
   $UI tap "Tap to choose" && $UI wait "Online" 20 && $UI tap "Online" && $UI tap "Search songs and videos online" || { $UI texts; $UI shot dj-online; return 1; }
   adb shell input text "house%smusic"; adb shell input keyevent KEYCODE_ENTER
-  $UI wait "House" 90 || echo "no results"; echo "--- found online:"; $UI texts; $UI shot dj-online
+  local asked; asked=$(date +%s%N)
+  # A mood it knows has songs at once; what the sites answer comes below.
+  $UI wait "Top pick" 15 || { $UI texts; echo "no songs for a mood"; return 1; }
+  echo "first songs seen after $(( ($(date +%s%N) - asked) / 1000000 )) ms"; sleep 6; echo "--- found online:"; $UI texts; $UI shot dj-online
   adb shell input keyevent KEYCODE_BACK; sleep 2
   $UI texts | grep -q "Live DJ" || adb shell input keyevent KEYCODE_BACK
   $UI wait "House" 20 || { $UI texts; adb shell input swipe 900 1430 200 1430 300; sleep 1; }
@@ -128,9 +131,15 @@ live_dj() {
   echo "--- live:"; $UI texts; $UI tap "Stop recording"; sleep 6
   adb logcat -d -s KlipzuDj KlipzuEngine | sed 's/.*Klipzu[DE][a-z]*: //'
   adb logcat -d -s KlipzuDj | grep -q "KlipzuDj: mix" || { echo "the live DJ never mixed"; return 1; }
+  # The music goes on in the rest of Klipzu, with a bar that leads back to it.
+  adb shell input keyevent KEYCODE_BACK; sleep 1
+  adb shell am start -W -n $PKG/.ui.MainActivity; $UI wait "Stop the DJ" 20 || { $UI texts; echo "no DJ bar on Home"; return 1; }
+  sleep 6; $UI shot dj-home
+  adb shell dumpsys media_session | grep -A12 "dj-studio" | grep -q "state=PLAYING\|state=3" || { adb shell dumpsys media_session | grep -A12 "dj-studio"; echo "the DJ stopped on Home"; return 1; }
+  adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 20 || return 1
   # Your own hands: a trick, and a record pulled back so the next song starts.
   $UI tap "Tricks" && $UI tap "Bass drop" && sleep 1 && $UI shot dj-tricks && sleep 6 && $UI tap "Backspin" || { $UI texts; return 1; }
-  sleep 5; $UI tap "Sound" && $UI shot dj-sound || return 1
+  sleep 5; $UI tap "Sound" && $UI shot dj-sound && $UI tap "Pads" && sleep 1 && $UI shot dj-pads && $UI tap "Mic" && sleep 1 && $UI shot dj-voices || return 1
   adb logcat -d -s KlipzuDj | grep -q "ending SPIN" || { echo "the backspin did nothing"; return 1; }
   local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
   adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/live.m4a && python3 android/scripts/dj_check.py sound /tmp/dj/live.m4a

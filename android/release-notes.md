@@ -1,6 +1,16 @@
-Klipzu 1.6.1 makes Live DJ much faster:
+Klipzu 1.7.0 gives you a much better DJ:
 
-- Live DJ and the online song search ask YouTube and SoundCloud directly, so songs show up sooner.
-- Songs download in several parts at the same time, and a set starts with whichever song is ready first.
-- Tap a mood again and it starts with a song that is still on your phone.
-- Searching videos on Home is faster too.
+- Tricks and mixes now land exactly on the beat, also on Bluetooth speakers. The DJ listens to where a song is going and only takes the bass away right before a drop.
+- The next song plays along silently first, so it's already in time when you hear it. There are new ways to mix: looping, quick cuts back and forth and slamming in the next song.
+- Every song gets the sound and effects that suit its music.
+- Live DJ understands what you mean. Ask for "sexy dance", "inuman" or "road trip" and it plays the songs people really play for that, then more songs like them.
+- Live DJ plays proper studio recordings and skips concert, cover and phone videos, unless you ask for them.
+- Every song starts where the music gets going. Quiet intros and story scenes in music videos are skipped.
+- 16 voices for your mic: big voice, party MC, karaoke, stadium, choir, monster, robot and more, with sliders for pitch, size, echo and room. The echo follows the beat, and you hear yourself sooner.
+- Fuller, cleaner reverb, echo and jet effects, and two songs at once no longer distort.
+- Live DJ keeps going: a slow search or download can't end the party after one song any more.
+- Song search shows results the moment they arrive, searches while you type and no longer hangs on one slow site. A song that won't load from one site is taken from another.
+- 20 new effects: hype, funny and memes. New sounds for every song: slowed + reverb, sped up, 8D and next room.
+- Go back to the rest of Klipzu while DJ Studio keeps playing. A bar at the bottom brings you back.
+- Full screen videos show the whole picture, and a button turns the screen.
+- With a Bluetooth speaker connected, the phone or a wired speaker can play too (under Mic).

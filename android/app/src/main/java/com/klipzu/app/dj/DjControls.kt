@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.klipzu.app.R
 import com.klipzu.app.library.LocalMedia
@@ -543,9 +544,14 @@ internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: (
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun DeckVideo(deck: Deck, modifier: Modifier) {
+internal fun DeckVideo(deck: Deck, modifier: Modifier, /** With bars around it if need be, instead of filling the space. */ whole: Boolean = false) {
     AndroidView(
-        factory = { (LayoutInflater.from(it).inflate(R.layout.dj_video, null) as PlayerView).apply { player = deck.player } },
+        factory = {
+            (LayoutInflater.from(it).inflate(R.layout.dj_video, null) as PlayerView).apply {
+                if (whole) resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                player = deck.player
+            }
+        },
         onRelease = { it.player = null },
         modifier = modifier,
     )

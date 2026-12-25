@@ -36,7 +36,11 @@ class DjMixerTest {
         isPlaying = true
     }
 
-    private fun pass(ms: Long) { ShadowSystemClock.advanceBy(Duration.ofMillis(ms)); mixer.tick() }
+    private fun pass(ms: Long) {
+        ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+        for (d in mixer.decks) if (d.isPlaying) d.player.seekTo(d.player.currentPosition + (ms * d.player.playbackParameters.speed).toLong())
+        mixer.tick()
+    }
 
     @Test fun syncNeedsBothTempos() {
         mixer.a.with("a", 128f); mixer.b.with("b", 0f)

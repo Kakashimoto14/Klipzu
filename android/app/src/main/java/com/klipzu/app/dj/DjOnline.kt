@@ -15,7 +15,6 @@ import com.klipzu.app.engine.Engine
 import com.klipzu.app.engine.SearchVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -23,9 +22,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.abs
@@ -39,21 +40,87 @@ data class DjSong(
     val seconds: Int,
     val thumbnail: String,
     val site: Site,
+    /** How often it was played, when the site says. */
+    val plays: Long? = null,
+    /** Released by the artist, so it's a proper recording. */
+    val studio: Boolean = false,
+    /** How well it suits what you asked for: 0 has only the words in its title, 3 is surely what you mean. */
+    val fit: Int = 1,
 ) {
-    enum class Site(val label: String) { YOUTUBE("YouTube"), SOUNDCLOUD("SoundCloud"), LINK("Link") }
+    /** [NAMED] is a song known by name only; where to get it is found out when it's wanted. */
+    enum class Site(val label: String) { YOUTUBE("YouTube"), SOUNDCLOUD("SoundCloud"), LINK("Link"), NAMED("Top pick") }
+
+    companion object {
+        fun named(title: String, artist: String) = DjSong("klipzu:${title.lowercase()}|${artist.lowercase()}", title, artist, 0, "", Site.NAMED, studio = true, fit = 3)
+    }
 }
 
 /** Which of the songs found are good for a set, and which are the same song. Pure, so it's unit tested. */
 object DjChoice {
     private val notASong = Regex(
         "full album|non-?stop|mega ?mix|mix ?tape|playlist|compilation|\\bhours?\\b|reaction|tutorial|karaoke|podcast|interview|lesson|how to|trailer|" +
-            "live ?stream|greatest hits|top \\d+|\\d+ songs|\\bdj set\\b|unboxing",
+            "live ?stream|slowed|sped ?up|nightcore|8d audio|instrumental|\\(live\\b|live at\\b|behind the scenes|teaser|snippet|greatest hits|top \\d+|\\d+ songs|\\bdj set\\b|unboxing",
         RegexOption.IGNORE_CASE,
     )
 
     /** One song of a normal length, not an hour-long mix or a video about music. Words you typed yourself are fine. */
     fun fitsSet(song: DjSong, words: String): Boolean =
         (song.seconds == 0 || song.seconds in 75..480) && notASong.findAll(song.title).all { words.contains(it.value, true) }
+
+    /** Filmed at a concert, on the street or on the phone: the crowd is louder than the song. */
+    private val filmed = Regex(
+        "\\blive\\b|concert|\\btour\\b|on stage|perform(s|ed|ance|ing)\\b|fan ?cam|crowd|busking|\\bgig\\b|guesting|rehearsal|sound ?check|\\bjam(ming)?\\b|" +
+            "wish ?107|wish bus|wishclusive|asap natin|showtime|the voice|got talent|x factor|audition|open mic|fiesta 20|foam party|sayawan|disco sa|street party|" +
+            "vlog|prank|challenge|compilation|tiktok trend|dance (practice|cover|video|contest|battle|challenge|tutorial|workout)|choreo|zumba|cover dance|cover by|" +
+            "\\bcover\\b|behind|shot on|phone video|cp ?video|cctv|street dance|line dance|kids? danc|\\bfails?\\b|sing-?along|battle of|raw video|actual video|whatsapp",
+        RegexOption.IGNORE_CASE,
+    )
+    private val studioWords = Regex("official (audio|music video|video|lyric|visuali[sz]er)|\\blyrics?\\b|\\baudio\\b|remaster|\\bprod\\b", RegexOption.IGNORE_CASE)
+    private val labels = Regex("vevo$| - topic$|records|\\bmusic\\b|official|recordings|entertainment|\\bdj\\b|remix", RegexOption.IGNORE_CASE)
+    private val people = Regex("vlogs?\\b|\\btv\\b|channel|adventures?|family|moto|gaming|news", RegexOption.IGNORE_CASE)
+
+    /** Whether you asked for concert recordings and the like yourself. */
+    fun wantsFilmed(words: String) = filmed.containsMatchIn(words)
+
+    /**
+     * How sure it is that this is a proper recording of a song; under 0 it's better left out. Goes by what the
+     * title and the uploader say and how many people played it, next to [words], what you asked for.
+     */
+    fun quality(song: DjSong, words: String): Float {
+        if (song.site == DjSong.Site.LINK) return 5f
+        val bad = filmed.findAll(song.title).count { !words.contains(it.value.trim(), true) }
+        if (bad > 0) return if (song.studio) -0.5f else -2f * bad
+        if (song.studio) return 4f
+        var q = 1f
+        if (studioWords.containsMatchIn(song.title)) q += 1.5f
+        if (labels.containsMatchIn(song.artist.orEmpty())) q += 1f
+        if (people.containsMatchIn(song.artist.orEmpty())) q -= 1.5f
+        // On YouTube anybody uploads anything; on SoundCloud it's nearly always a sound file.
+        val plays = song.plays
+        if (song.site == DjSong.Site.SOUNDCLOUD) q += 0.5f
+        if (plays != null) q += when { plays >= 5_000_000 -> 1.5f; plays >= 500_000 -> 1f; plays >= 30_000 -> 0.3f; plays >= 3_000 -> -0.5f; else -> -1.6f }
+        return q
+    }
+
+    /** [found] by its words for a set, with how well each suits [wish]. */
+    fun fitted(found: List<DjSong>, wish: String): List<DjSong> {
+        if (found.any { it.site == DjSong.Site.LINK }) return found
+        val want = words(wish)
+        val byArtist = found.filter { words(it.artist.orEmpty()).containsAll(want) }.toSet()
+        // Several songs by somebody with that name: you asked for an artist.
+        if (want.isNotEmpty() && byArtist.size >= 2 && !DjVibes.isVibe(wish)) return found.map { it.copy(fit = if (it in byArtist) 3 else 1) }
+        val exact = if (DjVibes.isVibe(wish)) null else found.take(5).firstOrNull { it.studio && words(it.title) == want }
+        return found.map { s ->
+            when {
+                s === exact -> s.copy(fit = 4) // that very song first, then others like it
+                want.isNotEmpty() && words(s.title).containsAll(want) -> s.copy(fit = 0) // called "Sexy Dance", but is it one?
+                else -> s
+            }
+        }
+    }
+
+    /** The order to play them in: what suits best, in a proper recording. */
+    fun rank(song: DjSong, wish: String): Int = Math.round(quality(song, wish) + song.fit * 2)
 
     /** The words that name a song, without "official video" and the like. */
     fun words(title: String): Set<String> =
@@ -62,16 +129,35 @@ object DjChoice {
 
     private val filler = setOf("official", "video", "audio", "lyrics", "lyric", "music", "mv", "hd", "hq", "4k", "ft", "feat", "the", "a", "and", "visualizer")
 
-    fun same(a: DjSong, b: DjSong): Boolean = a.url == b.url || words(a.title).let { it.isNotEmpty() && it == words(b.title) }
+    /** Words that many songs share, so they don't tell which one it is. */
+    private val common = setOf("remix", "mix", "dj", "party", "dance", "budots", "viral", "tiktok", "trend", "edit", "extended", "original", "version", "new", "song", "by", "feat", "x")
+
+    fun same(a: DjSong, b: DjSong): Boolean {
+        if (a.url == b.url) return true
+        val x = words(a.title); val y = words(b.title)
+        if (x.isNotEmpty() && x == y) return true
+        // "DJ Snake - Get Low" and "Get Low (Dance Remix)": nobody wants it twice in one evening.
+        fun name(w: Set<String>) = w.filter { it !in common && it.toIntOrNull() == null }
+        val n = name(x); val m = name(y)
+        return minOf(n.size, m.size) >= 2 && (n.containsAll(m) || m.containsAll(n))
+    }
 
     /** The same recording on another site, for when the first site doesn't hand the song over. */
     fun standIn(wanted: DjSong, found: List<DjSong>): DjSong? {
         val want = words(wanted.title)
         if (want.isEmpty()) return null
         return found.filter { wanted.seconds == 0 || it.seconds == 0 || abs(it.seconds - wanted.seconds) <= 15 }
-            .map { it to words("${it.artist.orEmpty()} ${it.title}").let { has -> want.count { w -> w in has } / want.size.toFloat() } }
+            .filter { fitsSet(it, wanted.title) && quality(it, wanted.title) >= 0f }
+            .filter { s -> wanted.site != DjSong.Site.NAMED || words(wanted.artist.orEmpty()).let { by -> by.isEmpty() || words("${s.artist.orEmpty()} ${s.title}").any { it in by } } }
+            .map {
+                val has = words("${it.artist.orEmpty()} ${it.title}")
+                // Rather the song itself than somebody's version of it.
+                it to want.count { w -> w in has } / want.size.toFloat() - if (has.any { w -> w in versions && w !in want }) 0.2f else 0f
+            }
             .filter { it.second >= 0.6f }.maxByOrNull { it.second }?.first
     }
+
+    private val versions = setOf("remix", "edit", "version", "mix", "bootleg", "mashup", "flip", "budots", "cover", "acoustic")
 
     /** Takes turns between the lists, so a site that fails doesn't hold up the others. */
     fun mixed(lists: List<List<DjSong>>): List<DjSong> {
@@ -86,6 +172,14 @@ object DjChoice {
 interface SongSource {
     /** Songs from every site that answers. Throws when none does. [early] gets those of each site as soon as they're there. */
     suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit = {}): List<DjSong>
+    /** The same for a set, where nobody checks the songs: proper recordings first. */
+    suspend fun searchForSet(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit = {}): List<DjSong> = search(words, video, limit, early)
+    /** Songs it knows for [words] without asking anybody. */
+    fun suggest(words: String): List<DjSong> = emptyList()
+    /** What people play for the mood [words]. Empty when nobody knows. */
+    suspend fun playlists(words: String): List<DjSong> = emptyList()
+    /** Songs that go well with [song]. Empty when nobody knows. */
+    suspend fun like(song: DjSong): List<DjSong> = emptyList()
     /** Gets the song into [dir]. [onProgress] gets 0..100. */
     suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): Got
 
@@ -96,41 +190,74 @@ interface SongSource {
 class EngineSongs(private val context: Context) : SongSource {
     private val settings = Settings(context)
 
-    override suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit): List<DjSong> = coroutineScope {
+    override suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit) = search(words, video, limit, false, early)
+    override suspend fun searchForSet(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit) = search(words, video, limit, true, early)
+
+    private suspend fun search(words: String, video: Boolean, limit: Int, forSet: Boolean, early: (List<DjSong>) -> Unit): List<DjSong> = coroutineScope {
         if (words.startsWith("http", true)) return@coroutineScope listOf(DjSong(words, words, null, 0, "", DjSong.Site.LINK))
+        // You typed a mood: the songs people mean by it are there before any site has answered.
+        val known = if (forSet) emptyList() else suggest(words)
+        if (known.isNotEmpty()) early(known)
         val dns = settings.current().secureDns
-        suspend fun ask(site: DjSong.Site, search: suspend () -> List<SearchVideo>) =
-            runCatching { search().map { it.song(site) } }.onFailure { if (it is CancellationException) throw it }.onSuccess(early)
+        suspend fun ask(site: DjSong.Site, studio: Boolean = false, search: suspend () -> List<SearchVideo>) =
+            // One site that hangs must not hold up the others for good.
+            runCatching { (withTimeoutOrNull(SEARCH_MS) { search() } ?: error(context.getString(R.string.dj_slow_internet))).map { it.song(site, studio) } }
+                .onFailure { if (it is CancellationException) throw it }.onSuccess(early)
         val searches = buildList {
-            add(async { ask(DjSong.Site.YOUTUBE) { Engine.searchVideos(words, limit, dns) } })
+            if (forSet && !video) add(async {
+                // Ordinary YouTube has all kinds of videos, so it's only for what YouTube Music doesn't know.
+                ask(DjSong.Site.YOUTUBE, true) { Engine.searchMusic(words, limit, dns) }.takeIf { it.getOrDefault(emptyList()).size >= 5 }
+                    ?: ask(DjSong.Site.YOUTUBE) { Engine.searchVideos("$words audio", limit, dns) }
+            }) else if (!forSet && !video) {
+                add(async { ask(DjSong.Site.YOUTUBE, true) { Engine.searchMusic(words, limit, dns) } })
+                add(async { ask(DjSong.Site.YOUTUBE) { Engine.searchVideos(words, limit, dns) } })
+            } else add(async { ask(DjSong.Site.YOUTUBE) { Engine.searchVideos(if (forSet) "$words official music video" else words, limit, dns) } })
             // SoundCloud has no videos.
             if (!video) add(async { ask(DjSong.Site.SOUNDCLOUD) { Engine.searchSoundCloud(words, limit, dns) } })
+            if (!forSet && DjVibes.isVibe(words)) add(async { runCatching { playlists(words).also(early) } })
         }.map { it.await() }
-        if (searches.none { it.isSuccess }) throw searches.first().exceptionOrNull()!!
-        DjChoice.mixed(searches.map { it.getOrDefault(emptyList()) })
+        if (known.isEmpty() && searches.none { it.isSuccess }) throw searches.first().exceptionOrNull()!!
+        // YouTube Music gives an empty list rather than say it failed.
+        searches.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { why -> if (known.isEmpty() && searches.all { it.getOrNull().isNullOrEmpty() }) throw why }
+        if (!forSet) known + searches.flatMap { it.getOrDefault(emptyList()) }.distinctBy { it.url } else DjChoice.mixed(searches.map { it.getOrDefault(emptyList()) })
     }
 
-    private fun SearchVideo.song(site: DjSong.Site) = DjSong(url, title.replace(Regex("\\.(mp3|m4a|wav|flac|mp4)$", RegexOption.IGNORE_CASE), ""), channel, durationSec?.toInt() ?: 0, thumbnail, site)
+    override fun suggest(words: String): List<DjSong> = DjVibes.songs(words).map { DjSong.named(it.title, it.artist) }
+
+    override suspend fun playlists(words: String): List<DjSong> =
+        (withTimeoutOrNull(SEARCH_MS) { Engine.playlistSongs(words, 60, settings.current().secureDns) }).orEmpty().map { it.song(DjSong.Site.YOUTUBE, true).copy(fit = 2) }
+
+    override suspend fun like(song: DjSong): List<DjSong> = withTimeoutOrNull(SEARCH_MS) {
+        val dns = settings.current().secureDns
+        val id = song.url.substringAfter("watch?v=", "").ifEmpty { Engine.searchMusic("${song.title} ${song.artist.orEmpty()}", 1, dns).firstOrNull()?.id }
+        id?.let { Engine.songsLike(it, dns) }.orEmpty().map { it.song(DjSong.Site.YOUTUBE, true).copy(fit = 2) }
+    }.orEmpty()
+
+    private fun SearchVideo.song(site: DjSong.Site, studio: Boolean = false) = DjSong(url, title.replace(Regex("\\.(mp3|m4a|wav|flac|mp4)$", RegexOption.IGNORE_CASE), ""), channel, durationSec?.toInt() ?: 0, thumbnail, site, viewCount, studio)
 
     override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
         val s = settings.current()
         if (s.wifiOnly && !Downloads.unmetered.value) error(context.getString(R.string.dj_wifi_only))
-        return try {
-            get(song, video, dir, s.secureDns, onProgress)
-        } catch (e: Exception) {
-            if (e is CancellationException || song.site != DjSong.Site.YOUTUBE || video) throw e
-            Log.i("KlipzuDj", "looking for the song on SoundCloud instead: ${e.message}")
-            val other = runCatching { Engine.searchSoundCloud("${song.artist.orEmpty()} ${song.title}".trim(), 8, s.secureDns) }
-                .getOrDefault(emptyList()).map { it.song(DjSong.Site.SOUNDCLOUD) }
-            get(DjChoice.standIn(song, other) ?: throw e, false, dir, s.secureDns, onProgress)
+        val words = "${song.title} ${song.artist.orEmpty()}".trim()
+        suspend fun find(others: List<DjSong>) = DjChoice.standIn(song, others) ?: error(context.getString(R.string.dj_song_failed))
+        suspend fun fromMusic() = find(Engine.searchMusic(words, 8, s.secureDns).map { it.song(DjSong.Site.YOUTUBE, true) })
+        suspend fun fromSoundCloud() = find(Engine.searchSoundCloud(words, 8, s.secureDns).map { it.song(DjSong.Site.SOUNDCLOUD) })
+        val named = song.site == DjSong.Site.NAMED
+        if (video) return get(if (named) find(Engine.searchVideos("$words official video", 8, s.secureDns).map { it.song(DjSong.Site.YOUTUBE) }) else song, true, dir, s.secureDns, song, onProgress)
+        if (song.site == DjSong.Site.LINK) return get(song, false, dir, s.secureDns, song, onProgress)
+        return firstOf(PATIENCE_MS, { moving -> get(if (named) fromMusic() else song, false, dir, s.secureDns, song) { moving(); onProgress(it) } }) {
+            Log.i("KlipzuDj", "looking for the song on another site than ${song.site}")
+            get(if (song.site == DjSong.Site.SOUNDCLOUD) fromMusic() else fromSoundCloud(), false, dir, s.secureDns, song, onProgress)
         }
     }
 
-    private suspend fun get(song: DjSong, video: Boolean, dir: File, dns: Boolean, onProgress: (Int) -> Unit): SongSource.Got {
+    /** Gets [song] and keeps it as [wanted], so it's found again the next time. */
+
+    private suspend fun get(song: DjSong, video: Boolean, dir: File, dns: Boolean, wanted: DjSong, onProgress: (Int) -> Unit): SongSource.Got {
         val id = "dj-${song.url.hashCode()}-${System.nanoTime()}"
         val part = File(dir, id).apply { mkdirs() }
         fun keep(file: File, title: String, artist: String?): SongSource.Got {
-            val done = File(dir, "${name(song.url, video)}.${file.extension}")
+            val done = File(dir, "${name(wanted.url, video)}.${file.extension}")
             done.delete()
             if (!file.renameTo(done)) error(context.getString(R.string.dj_song_failed))
             return SongSource.Got(done, title, artist)
@@ -153,6 +280,27 @@ class EngineSongs(private val context: Context) : SongSource {
     }
 
     companion object {
+        private const val SEARCH_MS = 20_000L
+        /** A song that hasn't begun to arrive by then is looked for on another site as well. */
+        private const val PATIENCE_MS = 5_000L
+
+        /**
+         * What [own] gets. When it fails, or nothing moves within [patience] ms, [other] tries as well and the first
+         * to succeed counts. When neither does, it says why [own] failed.
+         */
+        internal suspend fun <T> firstOf(patience: Long, own: suspend (moving: () -> Unit) -> T, other: suspend () -> T): T = coroutineScope {
+            var moves = false
+            val a = async { runCatching { own { moves = true } } }
+            var first = withTimeoutOrNull(patience) { a.await() }
+            if (first == null && moves) first = a.await()
+            first?.getOrNull()?.let { return@coroutineScope it }
+            val b = async { runCatching { other() } }
+            var got = if (first != null) b.await() else select { a.onAwait { it }; b.onAwait { it } }
+            if (got.isFailure) got = if (first != null) first else { val x = a.await(); if (x.isSuccess) x else b.await().takeIf { it.isSuccess } ?: x }
+            a.cancel(); b.cancel()
+            got.getOrThrow()
+        }
+
         fun name(url: String, video: Boolean): String =
             MessageDigest.getInstance("SHA-1").digest("$url $video".toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
     }
@@ -196,9 +344,18 @@ class DjOnline(
         private set
     private var set: Job? = null
 
-    suspend fun search(words: String, video: Boolean): List<DjSong> = source.search(words.trim(), video, 20)
+    /** Finds songs for you to choose from. [early] gets those that are there already, while slower sites are still busy. */
+    suspend fun search(words: String, video: Boolean, early: (List<DjSong>) -> Unit = {}): List<DjSong> {
+        val key = "pick:${words.trim().lowercase()}" to video
+        searches[key]?.takeIf { SystemClock.elapsedRealtime() - it.first < KEEP_SEARCH_MS }?.let { return it.second }
+        return source.search(words.trim(), video, 20, early).also { if (it.any { s -> s.site != DjSong.Site.NAMED }) searches[key] = SystemClock.elapsedRealtime() to it }
+    }
 
-    private suspend fun fetch(song: DjSong, video: Boolean, onProgress: (Int) -> Unit, fromSet: Boolean): DjTrack = gate.withPermit {
+    private suspend fun fetch(song: DjSong, video: Boolean, onProgress: (Int) -> Unit, fromSet: Boolean): DjTrack =
+        // Your own choice doesn't wait for the songs Live DJ is getting.
+        if (fromSet) gate.withPermit { fetchNow(song, video, onProgress, true) } else fetchNow(song, video, onProgress, false)
+
+    private suspend fun fetchNow(song: DjSong, video: Boolean, onProgress: (Int) -> Unit, fromSet: Boolean): DjTrack {
         val began = SystemClock.elapsedRealtime()
         val saved = withContext(Dispatchers.IO) {
             dir.mkdirs()
@@ -218,9 +375,14 @@ class DjOnline(
             withContext(Dispatchers.IO) { got.file.delete() }
             error(app.getString(R.string.dj_song_failed))
         }
+        // The microphone of a phone doesn't hear the bass. Someone's own choice is played whatever it sounds like.
+        if (fromSet && !song.studio && song.site != DjSong.Site.LINK && info.thin && !DjChoice.wantsFilmed(playing.orEmpty()) && DjStyle.of(song.title, song.artist, playing, null).loud) {
+            Log.i("KlipzuDj", "sounds like a phone recording: bass at ${info.depth} dB")
+            error(app.getString(R.string.dj_song_failed))
+        }
         Log.i("KlipzuDj", "got a song from ${song.site} in ${there - began} ms${if (saved != null) " (saved before)" else ""}, listened for ${SystemClock.elapsedRealtime() - there} ms")
         tidy()
-        DjTrack(uri, got.title, got.artist, video, info, fromSet, glance = first?.second == false)
+        return DjTrack(uri, got.title, got.artist, video, info, fromSet, glance = first?.second == false)
     }
 
     private fun savedFile(song: DjSong, video: Boolean): File? =
@@ -271,6 +433,7 @@ class DjOnline(
         problem = null
         mixer.queue.removeAll { it.fromSet }
         mixer.onlyQueue = true
+        mixer.wish = wish
         set = scope.launch {
             val why = try { keepGoing(wish, video) } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -295,73 +458,134 @@ class DjOnline(
         coming.removeAll { it.forSet }
     }
 
-    /** Returns why there are no more songs. */
+    /** Whether the DJ is still busy getting the next song while nothing is left to play. */
+    val waiting: Boolean get() = playing != null && !starting && mixer.queue.isEmpty() && mixer.decks.none { it.isPlaying }
+
+    /** Searches that find more of the same, for as long as the party lasts. */
+    private fun ideas(wish: String): List<String> =
+        if (wish.startsWith("http", true)) listOf(wish) else listOf(PLAYLISTS + wish, wish) + listOf("songs", "hits", "remix", "party", "best of", "club mix", "viral", "new").filter { !wish.contains(it, true) }.map { "$wish $it" }
+
+    /** Keeps songs coming until you stop it. Returns why it couldn't. */
     private suspend fun keepGoing(wish: String, video: Boolean): String = coroutineScope {
         val began = SystemClock.elapsedRealtime()
         val seen = ArrayList<DjSong>()
+        val pool = ArrayList<DjSong>()
+        /** Songs that played, the longest ago first. */
+        val good = ArrayDeque<DjSong>()
+        val asked = HashSet<String>()
+        val all = ideas(wish)
+        val words = ArrayDeque(all)
+        /** Songs known by name that couldn't be had, since the last one that could. */
+        var unnamed = 0
         var lastProblem = app.getString(R.string.dj_set_nothing, wish)
-        // When a search is used up, a slightly different one finds more of the same.
-        for (more in listOf("", " remix", " party", " club mix")) {
-            val pool = ArrayDeque<DjSong>()
-            fun add(found: List<DjSong>) = found.forEach { s ->
-                if ((s.site == DjSong.Site.LINK || DjChoice.fitsSet(s, wish)) && seen.none { DjChoice.same(it, s) }) { pool += s; seen += s }
+        fun add(found: List<DjSong>) {
+            found.forEach { s ->
+                if (s.site == DjSong.Site.LINK || DjChoice.fitsSet(s, wish) && DjChoice.quality(s, wish) >= 0f && seen.none { DjChoice.same(it, s) }) { pool += s; seen += s }
             }
-            val words = wish + more
-            val known = searches[words to video]?.takeIf { SystemClock.elapsedRealtime() - it.first < KEEP_SEARCH_MS }?.second
-            val searching = async {
-                if (known != null) add(known) else try {
-                    add(source.search(words, video, 30, ::add).also { if (it.isNotEmpty()) searches[words to video] = began to it })
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    lastProblem = e.message ?: lastProblem
-                }
+            // The best recordings first, otherwise the way the sites put them.
+            pool.sortByDescending { DjChoice.rank(it, wish) }
+        }
+        // Not in the same order every time, though the best known ones still come early.
+        val known = source.suggest(wish)
+        add(known.take(KNOWN_BEST).shuffled() + known.drop(KNOWN_BEST).shuffled())
+        suspend fun look(what: String) {
+            if (what.startsWith(PLAYLISTS)) return add(source.playlists(what.removePrefix(PLAYLISTS)))
+            val known = searches[what to video]?.takeIf { SystemClock.elapsedRealtime() - it.first < KEEP_SEARCH_MS }?.second
+            if (known != null) return add(known)
+            try {
+                add(source.searchForSet(what, video, 30) { add(DjChoice.fitted(it, wish)) }.let { DjChoice.fitted(it, wish) }.also { if (it.isNotEmpty()) searches[what to video] = SystemClock.elapsedRealtime() to it })
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                lastProblem = e.message ?: lastProblem
             }
-            while (pool.isEmpty() && searching.isActive) delay(20)
-            if (starting && pool.isNotEmpty()) {
-                Log.i("KlipzuDj", "songs found after ${SystemClock.elapsedRealtime() - began} ms")
+        }
+        val liked = HashSet<String>()
+        val looking = ArrayList<Job>()
+        var lookedAt = 0L
+        val getting = ArrayList<Job>()
+        var failed = 0
+        var restUntil = 0L
+        var rests = 0
+        var chosen = false
+        while (isActive) {
+            val now = SystemClock.elapsedRealtime()
+            looking.removeAll { !it.isActive }
+            getting.removeAll { !it.isActive }
+            // More like the songs that went well, for as long as the party lasts. They fit better than a search for words.
+            if (pool.size < LOW && words.size < all.size - 1 && looking.isEmpty() && !wish.startsWith("http", true)) {
+                good.lastOrNull { it.url !in liked }?.let { s -> liked += s.url; looking += launch { add(source.like(s)) } }
+            }
+            // The best known songs aren't always to be had: then anything that suits will do.
+            val scarce = starting && unnamed >= AT_START && pool.count { it.site != DjSong.Site.NAMED } < AT_START
+            // The next search doesn't wait for a slow one: running out of songs is worse than one question too many.
+            if ((pool.size < LOW || scarce) && words.isNotEmpty() && (looking.isEmpty() || looking.size < 2 && (starting || now - lookedAt > SLOW_MS))) {
+                lookedAt = now
+                val what = words.removeFirst()
+                if (asked.add(what.lowercase())) looking += launch { look(what) }
+                continue
+            }
+            // Only songs with the words in their title so far: a moment for the playlists, which know what you mean.
+            if (starting && looking.isNotEmpty() && now - began < MEANING_MS && pool.none { it.fit > 0 }) { delay(50); continue }
+            if (starting && !chosen && pool.isNotEmpty()) {
+                chosen = true
+                Log.i("KlipzuDj", "songs found after ${now - began} ms")
                 // A song that's still on the phone starts at once. Not the same one twice in a row, though.
                 val here = withContext(Dispatchers.IO) { pool.filter { savedFile(it, video) != null } }
-                here.filter { it.url != lastFirst }.randomOrNull()?.let { pool.remove(it); pool.addFirst(it) }
+                here.filter { it.url != lastFirst }.randomOrNull()?.let { pool.remove(it); pool.add(0, it) }
             }
-            val getting = ArrayList<Deferred<Unit>>()
-            var failed = 0
-            while (isActive && (searching.isActive || pool.isNotEmpty() || getting.any { it.isActive })) {
-                getting.removeAll { !it.isActive }
-                // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
-                while (pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
-                    // Not all from one site: it may be slow today, or refuse.
-                    val next = if (!starting) 0 else pool.indexOfFirst { s -> coming.count { it.forSet && it.song.site == s.site } < 2 }
-                    if (next < 0) break
-                    val c = Coming(pool.removeAt(next), true)
-                    coming += c
-                    getting += async {
-                        try {
-                            val track = fetch(c.song, video, { c.percent = it }, true)
-                            mixer.queue += track
-                            failed = 0
-                            if (starting) {
-                                starting = false
-                                lastFirst = c.song.url
-                                mixer.startSet()
-                                Log.i("KlipzuDj", "first song after ${SystemClock.elapsedRealtime() - began} ms")
-                            }
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                            Log.i("KlipzuDj", "skipped ${c.song.site}: ${e.message}")
-                            lastProblem = e.message ?: lastProblem
-                            failed++
-                        } finally {
-                            coming.remove(c)
+            // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
+            while (now >= restUntil && pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
+                // Not all from one site: it may be slow today, or refuse.
+                val next = if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) pool.indexOfFirst { it.site != DjSong.Site.NAMED }
+                else if (!starting) 0 else pool.indexOfFirst { s -> s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2 }
+                if (next < 0) break
+                val c = Coming(pool.removeAt(next), true)
+                coming += c
+                getting += launch {
+                    try {
+                        // One download that hangs must not keep the others waiting.
+                        val track = withTimeoutOrNull(FETCH_MS) { fetch(c.song, video, { c.percent = it }, true) } ?: error(app.getString(R.string.dj_slow_internet))
+                        mixer.queue += track
+                        good += c.song
+                        failed = 0; rests = 0; unnamed = 0
+                        problem = null
+                        if (starting) {
+                            starting = false
+                            lastFirst = c.song.url
+                            mixer.startSet()
+                            Log.i("KlipzuDj", "first song after ${SystemClock.elapsedRealtime() - began} ms")
                         }
-                        Unit
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        Log.i("KlipzuDj", "skipped ${c.song.site}: ${e.message}")
+                        com.klipzu.app.data.Diagnostics.log("dj", "skipped a ${c.song.site.label} song: ${e.message}")
+                        lastProblem = e.message ?: lastProblem
+                        if (c.song.site == DjSong.Site.NAMED && unnamed < 2 * AT_START) unnamed++ else failed++
+                    } finally {
+                        coming.remove(c)
                     }
                 }
-                if (failed >= GIVE_UP) return@coroutineScope lastProblem
-                delay(100)
             }
-            if (wish.startsWith("http", true)) break
+            if (failed >= GIVE_UP) {
+                // At the start you're waiting for an answer. Later the internet may only be away for a while.
+                if (starting || ++rests > RESTS) return@coroutineScope lastProblem
+                problem = lastProblem
+                failed = 0
+                restUntil = now + REST_MS * rests
+                Log.i("KlipzuDj", "waiting before trying again: $lastProblem")
+            }
+            if (pool.isEmpty() && looking.isEmpty() && getting.isEmpty() && words.isEmpty()) {
+                if (starting) return@coroutineScope lastProblem
+                if (wish.startsWith("http", true) || good.size < 2) {
+                    // Nothing else to be found: Auto DJ goes on with your own music.
+                    return@coroutineScope app.getString(R.string.dj_set_over)
+                }
+                // Everything played: from the top, the longest ago first. They're still on the phone.
+                if (mixer.queue.isEmpty()) { Log.i("KlipzuDj", "playing the set again"); pool += good; good.clear() }
+            }
+            delay(100)
         }
-        if (starting) lastProblem else app.getString(R.string.dj_set_over)
+        lastProblem
     }
 
     /** Keeps the songs of the last sets (they may come back), up to [KEEP_BYTES]. */
@@ -382,8 +606,18 @@ class DjOnline(
         const val KEEP_SEARCH_MS = 3 * 3_600_000L
         /** The song the last set began with. */
         var lastFirst: String? = null
+        /** With fewer songs than this to choose from, it's time to search for more. */
+        const val LOW = 6
+        /** Marks an idea to look for in playlists instead of by its words. */
+        const val PLAYLISTS = "playlists:"
+        const val MEANING_MS = 2_500L
+        const val KNOWN_BEST = 12
+        const val SLOW_MS = 4_000L
+        const val FETCH_MS = 90_000L
+        const val REST_MS = 15_000L
+        const val RESTS = 6
         const val AT_START = 3
-        const val AHEAD = 3
+        const val AHEAD = 4
         const val GIVE_UP = 6
         const val KEEP_BYTES = 600L * 1024 * 1024
     }

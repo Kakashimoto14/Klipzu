@@ -60,6 +60,7 @@ import com.klipzu.app.library.rememberThumb
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.theme.Space
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 /** Choose a song for [deck], or, without a deck, several for Up next. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +82,12 @@ fun DjSongPicker(
         var web by rememberSaveable { mutableStateOf(false) }
         var query by rememberSaveable { mutableStateOf("") }
         var asked by rememberSaveable { mutableStateOf("") }
+        // Searches while you type, once you pause for a moment.
+        LaunchedEffect(query, web) {
+            val words = query.trim()
+            if (!web || words == asked) return@LaunchedEffect
+            if (words.length >= 3) { delay(450); asked = words } else if (words.isEmpty()) asked = ""
+        }
         val keyboard = LocalSoftwareKeyboardController.current
         val shown = remember(library, videos, query) {
             val words = query.trim().split(' ').filter { it.isNotEmpty() }
@@ -111,7 +118,7 @@ fun DjSongPicker(
                 FilterChip(videos, { videos = true }, { Text(stringResource(R.string.dj_videos)) })
             }
             if (web) {
-                OnlineSongs(asked, videos, online, deck == null, queued) { onPickOnline(it, videos) }
+                OnlineSongs(asked, videos, online, deck == null, queued, if (asked.isEmpty()) emptyList() else shown.take(3), onPick) { onPickOnline(it, videos) }
                 return@Column
             }
             LazyColumn(Modifier.fillMaxSize()) {
@@ -123,14 +130,7 @@ fun DjSongPicker(
                 }
                 items(shown, key = { it.uri.toString() }) { m ->
                     val added = deck == null && queued.any { it.uri == m.uri }
-                    SongRow(
-                        m.title, listOfNotNull(m.artist, m.durationMs.takeIf { it > 0 }?.let(Format::durationMs)).joinToString(" · "),
-                        if (deck == null) added else null, { onPick(m) },
-                    ) {
-                        val art = rememberThumb(m.uri, m.kind, 160)
-                        if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        else Icon(if (videos) Icons.Rounded.Videocam else Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    PhoneSong(m, if (deck == null) added else null, false) { onPick(m) }
                 }
             }
         }
@@ -157,22 +157,39 @@ private fun SongRow(title: String, about: String, added: Boolean?, onClick: () -
     }
 }
 
-/** What YouTube and SoundCloud have for [words]. */
 @Composable
-private fun OnlineSongs(words: String, video: Boolean, online: DjOnline, forQueue: Boolean, queued: List<DjTrack>, onPick: (DjSong) -> Unit) {
+private fun PhoneSong(m: LocalMedia, added: Boolean?, sayWhere: Boolean, onClick: () -> Unit) {
+    val about = listOfNotNull(m.artist, m.durationMs.takeIf { it > 0 }?.let(Format::durationMs), if (sayWhere) stringResource(R.string.dj_on_phone) else null)
+    SongRow(m.title, about.joinToString(" · "), added, onClick) {
+        val art = rememberThumb(m.uri, m.kind, 160)
+        if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(if (m.kind == LocalMedia.Kind.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** What YouTube and SoundCloud have for [words], after the songs you have [here] on the phone. */
+@Composable
+private fun OnlineSongs(
+    words: String, video: Boolean, online: DjOnline, forQueue: Boolean, queued: List<DjTrack>, here: List<LocalMedia>, onPickHere: (LocalMedia) -> Unit, onPick: (DjSong) -> Unit,
+) {
+    var busy by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf<List<DjSong>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(words, video) {
         found = null; problem = null
+        busy = words.isNotEmpty()
         if (words.isEmpty()) return@LaunchedEffect
-        try { found = online.search(words, video) } catch (e: Exception) {
+        // Songs show up as each site answers. New ones go below, so nothing moves away under your finger.
+        fun add(more: List<DjSong>) { found = (found.orEmpty() + more).distinctBy { it.url }.ifEmpty { null } }
+        try { add(online.search(words, video, ::add)) } catch (e: Exception) {
             if (e is CancellationException) throw e
             problem = e.message
-            found = emptyList()
         }
+        found = found.orEmpty()
+        busy = false
     }
     val list = found
-    if (words.isEmpty() || list == null || list.isEmpty()) {
+    if (words.isEmpty() || list.isNullOrEmpty() && here.isEmpty()) {
         Row(Modifier.padding(vertical = Space.l), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             if (words.isNotEmpty() && list == null) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             Text(
@@ -187,7 +204,8 @@ private fun OnlineSongs(words: String, video: Boolean, online: DjOnline, forQueu
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
-        items(list, key = { it.url }) { s ->
+        items(here, key = { it.uri.toString() }) { m -> PhoneSong(m, if (forQueue) queued.any { it.uri == m.uri } else null, true) { onPickHere(m) } }
+        items(list.orEmpty(), key = { it.url }) { s ->
             SongRow(
                 s.title, listOfNotNull(s.artist, s.seconds.takeIf { it > 0 }?.let { Format.durationMs(it * 1000L) }, s.site.label).joinToString(" · "),
                 if (forQueue) online.wanted(s) || queued.any { it.title == s.title } else null, { onPick(s) },
@@ -195,6 +213,14 @@ private fun OnlineSongs(words: String, video: Boolean, online: DjOnline, forQueu
                 Icon(if (video) Icons.Rounded.Videocam else Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (s.thumbnail.isNotEmpty()) AsyncImage(s.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
+        }
+        if (busy) item(key = "busy") {
+            Row(Modifier.padding(vertical = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.dj_searching), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else if (list.isNullOrEmpty()) item(key = "problem") {
+            Text(problem ?: stringResource(R.string.dj_set_nothing, words), Modifier.padding(vertical = Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

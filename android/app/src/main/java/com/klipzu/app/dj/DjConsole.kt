@@ -3,6 +3,7 @@ package com.klipzu.app.dj
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Stop
@@ -128,7 +130,7 @@ fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () 
             if (wide) {
                 val roomy = maxHeight >= 480.dp
                 Column(Modifier.fillMaxSize().padding(horizontal = Space.s), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Header(mixer, actions, onStage, compact = true)
+                    Header(mixer, actions, onStage, compact = true) { tab = DjTab.MIC }
                     Waves(mixer, if (roomy) 48 else 30)
                     Row(Modifier.fillMaxWidth().weight(1f).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         DeckPanel(mixer.a, mixer, actions, Modifier.weight(0.82f).fillMaxHeight(), DeckSize.FILL)
@@ -149,7 +151,7 @@ fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () 
                     Modifier.fillMaxSize().then(if (tiny) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = Space.m),
                     verticalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
-                    Header(mixer, actions, onStage, compact = false)
+                    Header(mixer, actions, onStage, compact = false) { tab = DjTab.MIC }
                     Waves(mixer, if (small) 40 else 54)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                         val size = if (small) DeckSize.SMALL else DeckSize.NORMAL
@@ -179,15 +181,16 @@ private fun KeepMoving(mixer: DjMixer, playing: Boolean) {
 }
 
 @Composable
-private fun Header(mixer: DjMixer, actions: DjActions, onStage: () -> Unit, compact: Boolean) {
+private fun Header(mixer: DjMixer, actions: DjActions, onStage: () -> Unit, compact: Boolean, onSpeakers: () -> Unit) {
     val outputs by mixer.mic.outputs.collectAsState()
     val micOn by mixer.mic.active.collectAsState()
     Row(Modifier.fillMaxWidth().height(if (compact) 40.dp else 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         IconButton(actions.back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
-        Column(Modifier.weight(1f)) {
+        val speakers = stringResource(R.string.dj_outputs)
+        Column(Modifier.weight(1f).clip(ControlShape).clickable(onClickLabel = speakers, role = Role.Button, onClick = onSpeakers)) {
             Text(stringResource(R.string.dj_title), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!compact) Text(
-                outputs.firstOrNull()?.name ?: stringResource(R.string.dj_phone_speaker),
+                listOfNotNull(outputs.firstOrNull(), outputs.firstOrNull { it.id == mixer.speaker.playing }).distinct().joinToString(" + ") { it.name }.ifEmpty { stringResource(R.string.dj_phone_speaker) },
                 style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -487,13 +490,14 @@ private fun FxPanel(mixer: DjMixer) {
             }
         }
         PanelLabel(stringResource(R.string.dj_presets))
+        SwitchRow(stringResource(R.string.dj_auto_sound), stringResource(R.string.dj_auto_sound_desc), mixer.autoSound, mixer::chooseSounds)
         TwoRows(DjPresets) { p ->
             val sel = on.all { it.preset == p.name }
-            Box(
-                Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (sel) accent else DjColors.control)
-                    .selectable(sel, role = Role.RadioButton) { mixer.editFx(on, p.name) { p.fx.copy(noVoice = it.noVoice) } }.padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(p.name, style = MaterialTheme.typography.labelMedium, color = if (sel) DjColors.onAccent else DjColors.text) }
+            Chip(p.name, sel, accent) { mixer.editFx(on, p.name) { p.fx.copy(noVoice = it.noVoice) } }
+        }
+        PanelLabel(stringResource(R.string.dj_vibes))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Vibe.entries.forEach { v -> Chip(stringResource(v.label), mixer.vibe == v, MaterialTheme.colorScheme.primary) { mixer.changeVibe(v) } }
         }
         fun edit(change: (DjFxParams) -> DjFxParams) = mixer.editFx(on, null, change)
         Row(Modifier.fillMaxWidth()) {
@@ -514,8 +518,17 @@ private fun FxPanel(mixer: DjMixer) {
             Knob(stringResource(R.string.dj_fx_wide), fx.spatialWidth, { v -> edit { it.copy(spatialWidth = v) } }, accent, m)
         }
         Text(stringResource(R.string.dj_fx_hint), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
-        SwitchRow(stringResource(R.string.dj_no_voice), stringResource(R.string.dj_no_voice_desc), fx.noVoice) { v -> mixer.editFx(on, shown.preset) { it.copy(noVoice = v) } }
+        SwitchRow(stringResource(R.string.dj_no_voice), stringResource(R.string.dj_no_voice_desc), fx.noVoice) { v -> mixer.lessVoice(on, v) }
     }
+}
+
+@Composable
+private fun Chip(name: String, on: Boolean, accent: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (on) accent else DjColors.control)
+            .selectable(on, role = Role.RadioButton, onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(name, style = MaterialTheme.typography.labelMedium, color = if (on) DjColors.onAccent else DjColors.text) }
 }
 
 /** Many choices in two rows that scroll sideways together, so most of them show at once. */
@@ -547,17 +560,20 @@ private fun PadsPanel(mixer: DjMixer) {
     var volume by rememberSaveable { mutableStateOf(0.92f) }
     val haptic = LocalHapticFeedback.current
     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PartySfxBoard.Pad.entries.chunked(4).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { pad ->
-                    val c = PadColors[pad.ordinal % PadColors.size]
-                    TouchButton(
-                        { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); mixer.pads.trigger(pad, volume) }, {},
-                        Modifier.weight(1f).height(76.dp), pad.label, { if (it) c else c.copy(alpha = 0.18f) },
-                    ) { on ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(pad.tag, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black, color = if (on) DjColors.onAccent else c, maxLines = 1)
-                            Text(pad.label, style = MaterialTheme.typography.labelSmall, color = if (on) DjColors.onAccent else DjColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        PartySfxBoard.Group.entries.forEach { group ->
+            PanelLabel(stringResource(group.label))
+            PartySfxBoard.Pad.entries.filter { it.group == group }.chunked(4).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { pad ->
+                        val c = PadColors[pad.ordinal % PadColors.size]
+                        TouchButton(
+                            { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); mixer.pads.trigger(pad, volume) }, {},
+                            Modifier.weight(1f).height(64.dp), pad.label, { if (it) c else c.copy(alpha = 0.18f) },
+                        ) { on ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(pad.tag, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black, color = if (on) DjColors.onAccent else c, maxLines = 1)
+                                Text(pad.label, style = MaterialTheme.typography.labelSmall, color = if (on) DjColors.onAccent else DjColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -568,23 +584,23 @@ private fun PadsPanel(mixer: DjMixer) {
 }
 
 @Composable
-private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, accent: Color, range: ClosedFloatingPointRange<Float> = 0f..1f) {
+private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, accent: Color, range: ClosedFloatingPointRange<Float> = 0f..1f, shown: String = "${(value * 100).toInt()}%") {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, Modifier.width(92.dp), style = MaterialTheme.typography.labelMedium, maxLines = 2)
         DjSlider(value, onChange, accent, label, range, modifier = Modifier.weight(1f))
-        Text("${(value * 100).toInt()}%", Modifier.width(42.dp), style = MaterialTheme.typography.labelSmall, color = DjColors.quiet)
+        Text(shown, Modifier.width(42.dp), style = MaterialTheme.typography.labelSmall, color = DjColors.quiet)
     }
 }
 
 // ---- Auto DJ ----
 
-/** A mood to start a set with one tap: what is searched for, and the [DjPresets] sound that goes with it. */
-private class Mood(val name: String, val words: String, val preset: String = name)
+/** A mood to start a set with one tap: what is searched for, in the words of the internet. */
+private class Mood(val name: String, val words: String)
 
 private val Moods = listOf(
-    Mood("Budots", "budots remix"), Mood("OPM", "OPM hits", "Pop"), Mood("Hip-hop", "hip hop party"), Mood("Pop", "pop hits"),
+    Mood("Budots", "budots remix"), Mood("OPM", "OPM hits"), Mood("Hip-hop", "hip hop party"), Mood("Pop", "pop hits"),
     Mood("EDM", "EDM festival"), Mood("Jazz", "smooth jazz"), Mood("R&B", "r&b hits"),
-    Mood("K-pop", "kpop dance"), Mood("80s", "80s disco", "Club"), Mood("Rock", "rock hits"), Mood("Reggae", "reggae remix"),
+    Mood("K-pop", "kpop dance"), Mood("80s", "80s disco"), Mood("Rock", "rock hits"), Mood("Reggae", "reggae remix"),
     Mood("House", "house music"), Mood("Acoustic", "acoustic covers"), Mood("Chill", "chill lofi"),
 )
 
@@ -604,12 +620,14 @@ private fun LiveDj(mixer: DjMixer, online: DjOnline) {
             Column(Modifier.weight(1f)) {
                 Text(playing, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    stringResource(if (online.starting) R.string.dj_live_finding else mixer.doing ?: R.string.dj_live_on),
+                    stringResource(if (online.starting) R.string.dj_live_finding else if (online.waiting) R.string.dj_live_next else mixer.doing ?: R.string.dj_live_on),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = accent,
                 )
+                if (mixer.autoSound && !online.starting) mixer.leading().preset?.let { Text(stringResource(R.string.dj_sound_is, it), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet) }
             }
             DjButton(online::stop, Modifier.width(88.dp), stringResource(R.string.dj_live_stop))
         }
+        online.problem?.let { Text(stringResource(R.string.dj_live_retry, it), style = MaterialTheme.typography.bodySmall, color = Color(0xFFFF9C94)) }
     } else {
         OutlinedTextField(
             wish, { wish = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape,
@@ -620,7 +638,6 @@ private fun LiveDj(mixer: DjMixer, online: DjOnline) {
         )
         TwoRows(Moods) { m ->
             DjButton({
-                DjPresets.firstOrNull { it.name == m.preset }?.let { p -> mixer.editFx(mixer.decks, p.name) { p.fx } }
                 wish = m.words
                 start(m.words)
             }, Modifier.width(84.dp), m.name)
@@ -654,6 +671,7 @@ private fun AutoDjPanel(mixer: DjMixer, online: DjOnline, actions: DjActions) {
             if (!mixer.switchAutoDj(on)) actions.say(R.string.dj_auto_nothing)
         }
         SwitchRow(stringResource(R.string.dj_remix), stringResource(R.string.dj_remix_desc), mixer.remix) { mixer.remix = it }
+        if (mixer.remix) SwitchRow(stringResource(R.string.dj_jokes), stringResource(R.string.dj_jokes_desc), mixer.jokes) { mixer.jokes = it }
         if (mixer.remix) {
             PanelLabel(stringResource(R.string.dj_length))
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -707,6 +725,10 @@ private fun MicPanel(mixer: DjMixer, actions: DjActions) {
     val speaking by mic.speaking.collectAsState()
     var gain by remember { mutableStateOf(mic.micGain) }
     var echo by remember { mutableStateOf(mic.micEcho) }
+    var hall by remember { mutableStateOf(mic.micHall) }
+    var style by remember { mutableStateOf(mic.style) }
+    var pitch by remember { mutableStateOf(mic.micPitch) }
+    var size by remember { mutableStateOf(mic.micSize) }
     val accent = MaterialTheme.colorScheme.primary
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -719,8 +741,16 @@ private fun MicPanel(mixer: DjMixer, actions: DjActions) {
                 LinearProgressIndicator({ level }, Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = if (level > 0.75f) DjColors.live else accent, trackColor = DjColors.line, drawStopIndicator = {})
             }
         }
+        Text(stringResource(R.string.dj_voices), style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MicStyle.entries.forEach { s -> Chip(stringResource(s.label), style == s, accent) { mic.choose(s); style = s; echo = s.echo; hall = s.hall } }
+        }
         LabeledSlider(stringResource(R.string.dj_mic_gain), gain, { gain = it; mic.micGain = it }, accent, 0.2f..2.8f)
-        LabeledSlider(stringResource(R.string.dj_mic_echo), echo, { echo = it; mic.micEcho = it }, accent, 0f..0.65f)
+        LabeledSlider(stringResource(R.string.dj_mic_pitch), pitch, { pitch = it.roundToInt().toFloat(); mic.micPitch = pitch }, accent, -12f..12f, if (pitch > 0) "+${pitch.toInt()}" else "${pitch.toInt()}")
+        LabeledSlider(stringResource(R.string.dj_mic_size), size, { size = if (kotlin.math.abs(it) < 0.06f) 0f else it; mic.micSize = size }, accent, -1f..1f)
+        LabeledSlider(stringResource(R.string.dj_mic_echo), echo, { echo = it; mic.micEcho = it }, accent, 0f..0.75f)
+        LabeledSlider(stringResource(R.string.dj_mic_hall), hall, { hall = it; mic.micHall = it }, accent, 0f..1f)
+        Text(stringResource(if (outputs.firstOrNull()?.isBluetooth == true) R.string.dj_mic_late else R.string.dj_mic_how), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
         Row(Modifier.fillMaxWidth().toggleable(mixer.autoDuck, role = Role.Switch) { mixer.autoDuck = it }, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.dj_duck), style = MaterialTheme.typography.bodyMedium)
@@ -747,34 +777,62 @@ private fun MicPanel(mixer: DjMixer, actions: DjActions) {
                 if (picked) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(20.dp), tint = accent)
             }
         }
-        if (outputs.isNotEmpty()) {
-            PanelLabel(stringResource(R.string.dj_outputs))
-            outputs.forEach { out ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(if (out.isBluetooth) Icons.Rounded.BluetoothAudio else Icons.Rounded.Speaker, null, Modifier.size(18.dp), tint = DjColors.quiet)
-                    Text(out.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+        Text(stringResource(R.string.dj_outputs), style = MaterialTheme.typography.titleSmall)
+        Speakers(mixer, outputs, actions)
+    }
+}
+
+/** Where the music comes out. Android plays it on the first; the others can play along. */
+@Composable
+private fun Speakers(mixer: DjMixer, outputs: List<AudioEndpoint>, actions: DjActions) {
+    val speaker = mixer.speaker
+    // A headset shows up twice: once for calls.
+    val all = outputs.filter { it.deviceInfo.type != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+    LaunchedEffect(all) { if (speaker.playing != null && (all.size < 2 || all.drop(1).none { it.id == speaker.playing })) speaker.stop() }
+    all.forEachIndexed { i, out ->
+        val icon = @Composable { Icon(if (out.isBluetooth) Icons.Rounded.BluetoothAudio else Icons.Rounded.Speaker, null, Modifier.size(18.dp), tint = DjColors.quiet) }
+        if (i == 0) Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            icon()
+            Text(out.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else SwitchRow(out.name, stringResource(R.string.dj_second_speaker), speaker.playing == out.id) { on ->
+            if (!on) speaker.stop() else if (!speaker.start(out.deviceInfo)) actions.say(R.string.dj_second_failed)
         }
     }
+    if (speaker.playing != null) {
+        var later by remember { mutableStateOf(speaker.later) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.dj_second_timing), Modifier.width(92.dp), style = MaterialTheme.typography.labelMedium, maxLines = 2)
+            DjSlider(later.toFloat(), { later = (it / 10).roundToInt() * 10; speaker.later = later }, MaterialTheme.colorScheme.primary, stringResource(R.string.dj_second_timing), -300f..300f, modifier = Modifier.weight(1f))
+            Text("$later ms", Modifier.width(54.dp), style = MaterialTheme.typography.labelSmall, color = DjColors.quiet)
+        }
+    }
+    Text(stringResource(if (speaker.playing != null) R.string.dj_second_hint else R.string.dj_two_bluetooth), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
 }
 
 // ---- Party TV ----
 
-/** The videos of both decks full screen, faded by the crossfader. */
+/**
+ * The videos of both decks full screen, faded by the crossfader. The whole picture always shows; tap it to hide the
+ * buttons. [onTurn] turns the screen sideways or back, for phones that don't turn by themselves.
+ */
 @Composable
-fun PartyStage(mixer: DjMixer, onClose: () -> Unit) {
+fun PartyStage(mixer: DjMixer, onTurn: () -> Unit, onClose: () -> Unit) {
     val playing = mixer.a.isPlaying || mixer.b.isPlaying
+    var controls by rememberSaveable { mutableStateOf(true) }
     KeepMoving(mixer, playing)
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    LaunchedEffect(controls, playing) { if (controls && playing) { delay(5_000); controls = false } }
+    val hide = stringResource(R.string.dj_stage_controls)
+    Box(Modifier.fillMaxSize().background(Color.Black).clickable(remember { MutableInteractionSource() }, null, onClickLabel = hide) { controls = !controls }) {
         val a = mixer.a.track?.isVideo == true
         val b = mixer.b.track?.isVideo == true
-        if (a) DeckVideo(mixer.a, Modifier.fillMaxSize().alpha(if (b) 1f - mixer.crossfader else 1f))
-        if (b) DeckVideo(mixer.b, Modifier.fillMaxSize().alpha(if (a) mixer.crossfader else 1f))
-        IconButton(
-            onClose,
-            Modifier.align(Alignment.TopEnd).statusBarsPadding().displayCutoutPadding().padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)),
-        ) { Icon(Icons.Rounded.FullscreenExit, stringResource(R.string.exit_fullscreen), tint = Color.White) }
+        if (a) DeckVideo(mixer.a, Modifier.fillMaxSize().alpha(if (b) 1f - mixer.crossfader else 1f), whole = true)
+        if (b) DeckVideo(mixer.b, Modifier.fillMaxSize().alpha(if (a) mixer.crossfader else 1f), whole = true)
+        if (!controls) return@Box
+        Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().displayCutoutPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val round = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
+            IconButton(onTurn, round) { Icon(Icons.Rounded.ScreenRotation, stringResource(R.string.dj_stage_turn), tint = Color.White) }
+            IconButton(onClose, round) { Icon(Icons.Rounded.FullscreenExit, stringResource(R.string.exit_fullscreen), tint = Color.White) }
+        }
         CrossfaderSlider(
             mixer.crossfader, mixer::moveCrossfader, stringResource(R.string.dj_crossfader),
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().displayCutoutPadding().padding(16.dp).clip(CircleShape)
