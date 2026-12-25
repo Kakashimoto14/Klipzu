@@ -33,7 +33,10 @@
       <p class="facts"><span>Version <span data-version>1.5.1</span></span><span data-size="arm64-v8a">79 MB</span><span>Android 7 or newer</span></p>
       <p class="notice" id="notice" role="status" hidden></p>
     </div>
-    <div class="phone hero-phone"><img src="assets/app-home.webp" width="432" height="960" alt="Klipzu's home screen: a box for pasting a link, a Paste link button, and shortcuts to sites such as TikTok, Instagram and Facebook." fetchpriority="high"></div>
+    <div class="pair hero-pair">
+      <div class="phone"><img src="assets/app-home.webp" width="432" height="960" alt="Klipzu's home screen: a box for pasting a link, a Paste link button, and shortcuts to sites such as TikTok, Instagram and Facebook." fetchpriority="high"></div>
+      <div class="phone"><img src="assets/app-dj-tricks.webp" width="640" height="1388" alt="DJ Party Studio playing two songs, with one-tap tricks such as Bass drop, Build-up and Backspin."></div>
+    </div>
   </main>
 </div>
 
@@ -46,18 +49,49 @@
   </ol>
 </section>
 
-<section class="more" aria-labelledby="more">
+<section class="dark" aria-labelledby="dj">
   <div class="wrap split">
-    <div class="phone"><img src="assets/app-dj.webp" width="432" height="960" alt="DJ Party Studio with two decks, a crossfader, and equalizer and effect sliders." loading="lazy"></div>
+    <div class="pair">
+      <div class="phone"><img src="assets/app-dj-sound.webp" width="640" height="1388" alt="The Sound tab: presets such as Party Boost, Hip-hop, Pop and Jazz above equalizer knobs." loading="lazy"></div>
+      <div class="phone"><img src="assets/app-dj-tricks.webp" width="640" height="1388" alt="The Tricks tab: Bass drop, Build-up, Stutter, Brake, Backspin and Echo out." loading="lazy"></div>
+    </div>
     <div>
-      <h2 id="more">Then play it, mix it or edit it</h2>
+      <h2 id="dj">A DJ booth in your pocket</h2>
+      <p class="lead">Tell Live DJ what you want to hear. It finds the songs and mixes one into the next, on the beat.</p>
       <dl>
-        <div><dt>DJ Party Studio</dt><dd>Two decks, crossfader, effects, party pads and a live mic.</dd></div>
-        <div><dt>Music and video player</dt><dd>Plays in the background, with playlists, a 10-band equalizer and bass boost.</dd></div>
+        <div><dt>Tricks on one tap</dt><dd>Bass drop, build-up, backspin and more. Turn a record to scratch it.</dd></div>
+        <div><dt>Sound for your music</dt><dd>Presets for hip-hop, pop, jazz, house and others, with knobs to tune them.</dd></div>
+        <div><dt>Two songs that fit</dt><dd>Klipzu finds each song's beat and key, so you can match them in one tap.</dd></div>
+        <div><dt>Record your mix</dt><dd>It saves to your music folder, ready to share.</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<section class="wrap split studio" aria-labelledby="studio">
+  <div>
+    <h2 id="studio">Take your old logo off your videos</h2>
+    <p class="lead">Draw a box around your mark in Watermark Studio. Klipzu finds its shape and refills just that part.</p>
+    <div class="compare">
+      <figure><img src="assets/mark-before.webp" width="1000" height="340" alt="A grassy field with a see-through @my.brand logo across it." loading="lazy"><figcaption>Before</figcaption></figure>
+      <figure><img src="assets/mark-after.webp" width="1000" height="340" alt="The same field with the logo gone and the grass slightly soft where it was." loading="lazy"><figcaption>After</figcaption></figure>
+    </div>
+    <p class="note">It remembers your usual spot for the next video, and your original is always kept. Detailed backgrounds can look a little soft. Use it only on marks that are yours or that you're allowed to change.</p>
+  </div>
+  <div class="phone"><img src="assets/app-watermark.webp" width="640" height="1387" alt="Watermark Studio with a box around a logo, and saved spots under Your spots." loading="lazy"></div>
+</section>
+
+<section class="mint" aria-labelledby="browse">
+  <div class="wrap split">
+    <div class="phone cut"><img src="assets/app-browser.webp" width="432" height="960" alt="Klipzu's browser start page with Facebook, YouTube, TikTok, Instagram, X and other sites." loading="lazy"></div>
+    <div>
+      <h2 id="browse">Browse, play, save</h2>
+      <p class="lead">Open a site inside Klipzu and play a video. The Download button lights up when it's ready to save.</p>
+      <dl>
+        <div><dt>No account for public posts</dt><dd>You only sign in for posts that are private or age-restricted.</dd></div>
+        <div><dt>Shields</dt><dd>Block ads, pop-ups and trackers while you browse.</dd></div>
         <div><dt>Whole playlists</dt><dd>Preview a playlist or channel, tick what you want and save it all at once.</dd></div>
-        <div><dt>Browser with Shields</dt><dd>Open a site inside Klipzu with ads, pop-ups and trackers blocked.</dd></div>
-        <div><dt>Trim and Watermark Studio</dt><dd>Cut a clip, or change your own logo on your own photos and videos.</dd></div>
-        <div><dt>English and Filipino</dt><dd>Switch the whole app's language in Settings.</dd></div>
+        <div><dt>Music and video player</dt><dd>Plays in the background, with playlists and a 10-band equalizer.</dd></div>
       </dl>
     </div>
   </div>
@@ -80,9 +114,9 @@
     <details><summary>My phone says "App not installed"</summary>
       <p>Your phone is probably an older 32-bit one. Try this file instead: <a href="/download/armeabi-v7a" data-abi="armeabi-v7a">Klipzu for 32-bit phones</a> (<span data-size="armeabi-v7a">72 MB</span>). Also check that your phone has free space left.</p></details>
     <details><summary>Which sites does it work with?</summary>
-      <p>TikTok, Instagram, Facebook, X, SoundCloud, Reddit, Vimeo and many more. YouTube sometimes refuses with a sign-in check. When that happens, wait a bit or try a different network. Paid services with copy protection, such as Netflix and Disney+, don't work.</p></details>
+      <p>TikTok, Instagram, Facebook, X, SoundCloud, Reddit, Vimeo and many more. YouTube sometimes checks for bots and refuses a download. When that happens, open the video in Klipzu's Browser, let it play for a few seconds and tap Download again, or try a different network. Paid services with copy protection, such as Netflix and Disney+, don't work.</p></details>
     <details><summary>Does it cost anything?</summary>
-      <p>No. Klipzu is free and shows no ads of its own. You don't need a Klipzu account. Some private or age-restricted posts need you to sign in to the site they're on.</p></details>
+      <p>No. Klipzu is free and shows no ads of its own. You don't need an account for public posts. Some private or age-restricted posts need you to sign in to the site they're on.</p></details>
     <details><summary>Is there an iPhone version?</summary>
       <p>No, Klipzu is only for Android.</p></details>
     <details><summary>How do I check that the file is genuine?</summary>
@@ -99,7 +133,7 @@
   <div class="wrap">
     <p class="brand"><img src="assets/icon.svg" alt="" width="32" height="32">Klipzu</p>
     <p>Only save content you own or have permission to use. Klipzu isn't affiliated with TikTok, Instagram, Facebook, X, YouTube or any other site.</p>
-    <p>Built with yt-dlp, youtubedl-android (GPL-3.0), FFmpeg and aria2.</p>
+    <p>Built with yt-dlp, youtubedl-android (GPL-3.0), FFmpeg and aria2. Sample video: Big Buck Bunny, © Blender Foundation, CC BY 3.0.</p>
   </div>
 </footer>
 
