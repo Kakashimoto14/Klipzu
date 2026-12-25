@@ -490,7 +490,7 @@ mix_a_hiphop	Strong bass and kick, clear vocals.	Malakas na bass at kick, malina
 mix_a_treble	More detail and sparkle up top.	Mas maraming detalye at kinang sa taas.
 studio_title	Watermark Studio	Watermark Studio
 studio_open	Watermark Studio	Watermark Studio
-studio_intro	Change a watermark that's yours on your own photo or video: blur it, cover it, swap in your new logo, or reframe the picture. Klipzu saves a new file and keeps the original.	Baguhin ang sarili mong watermark sa sarili mong litrato o video: i-blur, takpan, palitan ng bagong logo, o i-reframe ang larawan. Gagawa ang Klipzu ng bagong file at itatago ang orihinal.
+studio_intro	Change a watermark that's yours on your own photo or video: remove it, blur it, cover it, swap in your new logo, or reframe the picture. Klipzu saves a new file and keeps the original.	Baguhin ang sarili mong watermark sa sarili mong litrato o video: tanggalin, i-blur, takpan, palitan ng bagong logo, o i-reframe ang larawan. Gagawa ang Klipzu ng bagong file at itatago ang orihinal.
 studio_on_device	Everything happens on your phone. Nothing is uploaded.	Sa telepono mo lang ginagawa ang lahat. Walang ina-upload.
 studio_pick	Choose a photo or video	Pumili ng litrato o video
 studio_pick_other	Choose another file	Pumili ng ibang file
@@ -522,13 +522,25 @@ studio_action	What to do	Gagawin
 studio_op_blur	Blur	I-blur
 studio_op_cover	Cover	Takpan
 studio_op_replace	My image	Sariling larawan
-studio_op_smooth	Smooth fill	Smooth fill
+studio_op_smooth	Remove	Tanggalin
 studio_op_crop	Crop	I-crop
 studio_about_blur	Blurs the area so your old mark can't be read.	Bina-blur ang lugar para hindi na mabasa ang luma mong marka.
 studio_about_cover	Fills the area with a solid colour.	Pinupuno ang lugar ng iisang kulay.
 studio_about_replace	Puts your own image (your new logo, say) over the area.	Inilalagay ang sarili mong larawan (gaya ng bagong logo) sa lugar.
-studio_about_smooth	Fills the area from the pixels around it. What was under an opaque mark can't be recovered, so this is a best guess and may look smudged.	Pinupuno ang lugar mula sa mga pixel sa paligid nito. Hindi na maibabalik ang nasa ilalim ng solidong marka, kaya hula lang ito at puwedeng magmukhang malabo.
+studio_about_smooth	Takes your mark out and refills it from the picture around it. What was under an opaque mark can't be recovered, so this is a best guess.	Tinatanggal ang marka mo at pinupuno mula sa larawan sa paligid nito. Hindi na maibabalik ang nasa ilalim ng solidong marka, kaya hula lang ito.
 studio_about_crop	Keeps only the area, to reframe the picture. Don't use it to cut off someone else's credit.	Ang lugar lang ang itinatago, para i-reframe ang larawan. Huwag itong gamitin para putulin ang credit ng iba.
+studio_spots	Your spots	Mga lugar mo
+studio_spots_empty	When you save, Klipzu remembers the area and what you did, and starts there next time.	Kapag nag-save ka, tatandaan ng Klipzu ang lugar at ang ginawa mo, at doon magsisimula sa susunod.
+studio_forget_spot	Forget %1$s	Kalimutan ang %1$s
+studio_pos_top	Top	Itaas
+studio_pos_bottom	Bottom	Ibaba
+studio_pos_left	Left	Kaliwa
+studio_pos_right	Right	Kanan
+studio_fill_mark	Just the mark	Ang marka lang
+studio_fill_area	Whole area	Buong lugar
+studio_about_fill_mark	Refills only the letters and lines of the mark. Draw the area a little larger than the mark.	Ang mga letra at linya lang ng marka ang pinupuno. Gawing mas malaki nang kaunti ang lugar kaysa sa marka.
+studio_about_fill_area	Refills everything in the area. Use it if traces of the mark are left.	Pinupuno ang lahat ng nasa lugar. Gamitin ito kung may natitirang bakas ng marka.
+studio_no_shape	Klipzu couldn't make out the mark's shape here, so the whole area is refilled. A closer-fitting area may help.	Hindi makita ng Klipzu ang hugis ng marka rito, kaya buong lugar ang pinupuno. Baka makatulong ang mas sakto na lugar.
 studio_black	Black	Itim
 studio_white	White	Puti
 studio_grey	Grey	Abo

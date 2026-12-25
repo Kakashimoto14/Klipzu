@@ -33,11 +33,12 @@ Status key: ✅ confirmed by you on the phone · ⬜ not tested yet.
 | 16 | Max all sliders with Prevent clipping off: no crackling | ⬜ |
 | 17 | Videos in the video player are **not** affected (by design) | ⬜ |
 | **Watermark Studio** | | |
-| 18 | Your own video with your own mark: Blur, Cover, My image, Smooth fill, Crop; Preview result; Save | ⬜ |
+| 18 | Your own video with your own mark: Remove (just the mark, whole area), Blur, Cover, My image, Crop; Preview result; Save | ⬜ |
 | 19 | The new video plays, sound in sync, right way up, original still there | ⬜ |
-| 20 | Your own photo: Blur and Cover; the new photo is the original's size | ⬜ |
+| 20 | Your own photo: Remove, Blur and Cover; the new photo is the original's size | ⬜ |
 | 21 | Cancel during a long video; the screen returns to editing, no stray file | ⬜ |
 | 22 | "Save a copy somewhere else" | ⬜ |
+| 22b | Save, then open another video of the same shape: the area and action are already set, and Your spots lists it | ⬜ |
 | **Updater** | | |
 | 23 | When 1.2.0 is released: Settings shows it, it downloads, the checksum passes, it installs | ⬜ |
 

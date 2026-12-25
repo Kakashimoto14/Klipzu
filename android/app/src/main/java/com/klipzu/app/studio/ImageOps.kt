@@ -263,8 +263,15 @@ object ImageOps {
         out.takeIf { it.exists() && it.length() > 0L }
     }.getOrNull()
 
-    /** Returns a NEW bitmap with [op] applied; [src] is left as it is. */
-    fun apply(src: Bitmap, op: StudioOp, region: Region, coverRgb: Int, overlay: Bitmap?, blurStrength: Int = 20): Bitmap {
+    /**
+     * Returns a NEW bitmap with [op] applied; [src] is left as it is. For [StudioOp.SMOOTH],
+     * [wholeArea] refills all of it instead of the mark's shape, and [onNoShape] is called when no
+     * shape could be made out and the whole area was refilled for that reason.
+     */
+    fun apply(
+        src: Bitmap, op: StudioOp, region: Region, coverRgb: Int, overlay: Bitmap?, blurStrength: Int = 20,
+        wholeArea: Boolean = false, onNoShape: () -> Unit = {},
+    ): Bitmap {
         val r = StudioOps.pixels(region, src.width, src.height, op)
         val rect = Rect(r.x, r.y, r.x + r.w, r.y + r.h)
         if (op == StudioOp.CROP) return Bitmap.createBitmap(src, r.x, r.y, r.w, r.h)
@@ -273,7 +280,8 @@ object ImageOps {
         when (op) {
             StudioOp.COVER -> canvas.drawRect(rect, Paint().apply { color = 0xFF000000.toInt() or (coverRgb and 0xFFFFFF) })
             StudioOp.REPLACE -> overlay?.let { canvas.drawBitmap(it, null, rect, Paint(Paint.FILTER_BITMAP_FLAG)) }
-            StudioOp.BLUR, StudioOp.SMOOTH -> {
+            StudioOp.SMOOTH -> refill(out, r, wholeArea, onNoShape)
+            StudioOp.BLUR -> {
                 // Shrink the area a lot, then stretch it back with smoothing: a strong, even blur.
                 val piece = Bitmap.createBitmap(src, r.x, r.y, r.w, r.h)
                 val factor = blurStrength.coerceIn(4, 64)
@@ -285,5 +293,19 @@ object ImageOps {
             StudioOp.CROP -> Unit
         }
         return out
+    }
+
+    private fun refill(bmp: Bitmap, box: PixelRect, wholeArea: Boolean, onNoShape: () -> Unit) {
+        val area = PhotoFill.window(box, bmp.width, bmp.height)
+        val px = IntArray(area.w * area.h)
+        bmp.getPixels(px, 0, area.w, area.x, area.y, area.w, area.h)
+        val inner = PixelRect(box.x - area.x, box.y - area.y, box.w, box.h)
+        val mark = if (wholeArea) null else MarkFinder.find(listOf(px), area.w, area.h, inner).also { if (it == null) onNoShape() }
+        val hole = mark ?: BooleanArray(px.size) {
+            val x = it % area.w - inner.x; val y = it / area.w - inner.y
+            x in 0 until inner.w && y in 0 until inner.h
+        }
+        PhotoFill.fill(px, area.w, area.h, hole)
+        bmp.setPixels(px, 0, area.w, area.x, area.y, area.w, area.h)
     }
 }
