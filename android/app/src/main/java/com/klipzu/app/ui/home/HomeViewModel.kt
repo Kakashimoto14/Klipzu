@@ -82,6 +82,9 @@ data class HomeState(
     val watchingVideoId: String? = null,
 )
 
+/** Errors only an account can fix. */
+private val NEEDS_ACCOUNT = setOf(ErrorKind.PRIVATE, ErrorKind.AGE)
+
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = Settings(app)
     private val _state = MutableStateFlow(HomeState())
@@ -231,13 +234,18 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (link == dismissedClip || link == lastSucceededClip || link == _state.value.media?.url ||
             (link == _state.value.input && _state.value.loading)
         ) return
+        // It just failed, and its error may still be showing: only "Get download" or Retry asks again.
+        if (Engine.backoff.shouldWait(link)) {
+            if (_state.value.error == null && _state.value.input.isBlank()) _state.update { it.copy(input = link) }
+            return
+        }
         viewModelScope.launch {
             val s = settings.current()
             if (!s.clipboardSuggest && !s.clipboardAutoAnalyze && !s.clipboardAutoDownload) return@launch
             settings.update { it.copy(lastClipboardLink = link) }
             when {
                 s.clipboardAutoDownload -> {
-                    analyze(link) { media ->
+                    analyze(link, auto = true) { media ->
                         lastSucceededClip = link
                         if (!media.isOnlyCollection) {
                             downloadWith(media, pickKind(media, s.defaultKind), s.defaultProfile)
@@ -246,7 +254,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 s.clipboardAutoAnalyze -> {
-                    analyze(link) {
+                    analyze(link, auto = true) {
                         lastSucceededClip = link
                     }
                 }
@@ -298,7 +306,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    fun analyze(raw: String = _state.value.input, keepTrail: Boolean = false, then: ((Media) -> Unit)? = null) {
+    /** [auto]: Klipzu started this by itself (a copied link), so it never opens another screen. */
+    fun analyze(raw: String = _state.value.input, keepTrail: Boolean = false, auto: Boolean = false, then: ((Media) -> Unit)? = null) {
         val extracted = Format.findLink(raw)
         if (raw.isBlank()) { _state.update { it.copy(error = str(R.string.err_paste_first), errorKind = ErrorKind.INVALID_URL) }; return }
         if (extracted == null) { _state.update { it.copy(error = str(R.string.err_not_a_link), errorKind = ErrorKind.INVALID_URL) }; return }
@@ -347,7 +356,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                                     signInSite = if (!SiteCookies.isSignedIn(targetUrl)) "facebook.com" else null,
                                 )
                             }
-                            _openBrowser.tryEmit(targetUrl)
+                            Engine.backoff.failed(link, ErrorKind.AUTH)
+                            if (!auto) _openBrowser.tryEmit(targetUrl)
                             return@launch
                         }
                     }
@@ -358,7 +368,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     Engine.analyze(targetUrl, s.allowHdr, s.preferH264, s.secureDns)
                 } catch (e: EngineException) {
                     // The site may have changed: get the newest engine (at most hourly) and try once more.
-                    if (!Errors.looksOutdated(e.raw) || System.currentTimeMillis() - s.lastEngineUpdate < 60 * 60 * 1000L) throw e
+                    // yt-dlp's answers to YouTube's bot check change often, so that's worth an update too, but less often.
+                    val updateEvery = when {
+                        Errors.isBotCheck(e.raw) -> 12 * 60 * 60 * 1000L
+                        Errors.looksOutdated(e.raw) -> 60 * 60 * 1000L
+                        else -> throw e
+                    }
+                    if (System.currentTimeMillis() - s.lastEngineUpdate < updateEvery) throw e
                     _state.update { it.copy(loadingNote = str(R.string.loading_updating_engine)) }
                     val updated = runCatching { Engine.updateEngine(getApplication(), s.nightlyEngine) }.getOrDefault(false)
                     settings.update { it.copy(lastEngineUpdate = System.currentTimeMillis()) }
@@ -381,20 +397,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 val raw = (t as? EngineException)?.raw
+                val note = (t as? EngineException)?.note
                 val kind = Errors.classify(raw)
                 val browserHelps = Errors.browserMayHelp(raw)
-                Diagnostics.log("lookup", "${Redact.link(link)} — ${Errors.detail(raw) ?: t.message}")
+                Engine.backoff.failed(link, kind)
+                Diagnostics.log("lookup", "${Redact.link(link)} — ${Errors.detail(raw, note) ?: t.message}")
                 _state.update {
                     it.copy(
                         loading = false, loadingNote = null, error = t.message ?: str(R.string.err_generic), errorKind = kind,
-                        errorDetail = Errors.detail(raw)?.let(Redact::text), canTryBrowser = kind != ErrorKind.DRM && (browserHelps || raw != null),
+                        errorDetail = Errors.detail(raw, note)?.let(Redact::text), canTryBrowser = kind != ErrorKind.DRM && (browserHelps || raw != null),
                         signInSite = Engine.siteKey(link)?.takeIf { Errors.signInMayHelp(raw) && !SiteCookies.isSignedIn(link) },
                     )
                 }
                 // Sites that refuse apps but work in a browser: go straight to browser mode, like Snaptube.
+                // That includes "log in" answers, because most of those posts are public and open there
+                // without an account. Private and age-restricted ones don't.
                 // Facebook has a native yt-dlp extractor and should stay in the normal download flow.
                 // Keep Browser Mode available through the error card, but never launch it automatically.
-                if (browserHelps && kind != ErrorKind.DRM && _state.value.signInSite == null && Engine.siteKey(link) != "facebook.com") {
+                if (!auto && browserHelps && kind !in NEEDS_ACCOUNT && kind != ErrorKind.DRM && Engine.siteKey(link) != "facebook.com") {
                     _openBrowser.tryEmit(link)
                 }
             }

@@ -40,6 +40,7 @@ object Engine {
 
     fun start(context: Context) {
         appContext = context.applicationContext
+        infoDir = File(context.cacheDir, "lookups")
         if (_state.value == State.Ready) return
         scope.launch {
             try {
@@ -48,7 +49,7 @@ object Engine {
                 runCatching { Aria2c.init(context) }.onFailure { Log.w(TAG, "aria2c unavailable", it) }
                 installPlugins(context)
                 cacheDir = File(context.filesDir, "ytdlp-cache").apply { mkdirs() }
-                infoDir = File(context.cacheDir, "lookups").apply {
+                infoDir.apply {
                     mkdirs()
                     listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 6 * 3600_000L }?.forEach { it.delete() }
                 }
@@ -83,10 +84,55 @@ object Engine {
             request.addOption("--progress-delta", "0.5")
         }
         try {
-            return execInner(request, processId, onProgress)
+            val target = request.buildCommand().lastOrNull().orEmpty()
+            if (!BotCheck.isYouTube(target)) return execInner(request, processId, onProgress)
+            return execYouTube(request, processId, onProgress)
         } finally {
             // The signed-in site's cookies were decrypted to a temporary file for this run only.
             tempCookies.remove(request)?.delete()
+        }
+    }
+
+    @Volatile private var otherWayUntil = 0L
+
+    /** Runs a YouTube request, and once more in yt-dlp's other ways if YouTube asks "are you a bot?" (see [BotCheck]). */
+    private suspend fun execYouTube(request: YoutubeDLRequest, processId: String?, onProgress: ((Tick) -> Unit)?): Run {
+        if (System.currentTimeMillis() < otherWayUntil) {
+            askTheOtherWay(request)
+            return try {
+                execInner(request, processId, onProgress).also { if (Errors.isBotCheck(it.err)) otherWayUntil = 0L }
+            } catch (e: EngineException) {
+                if (Errors.isBotCheck(e.raw)) otherWayUntil = 0L
+                throw e
+            }
+        }
+        // With --ignore-no-formats-error the refusal is only a warning, so look there too.
+        val first = try {
+            execInner(request, processId, onProgress).takeUnless { Errors.isBotCheck(it.err) }
+        } catch (e: EngineException) {
+            if (!Errors.isBotCheck(e.raw)) throw e
+            null
+        }
+        if (first != null) return first
+        Log.i(TAG, "YouTube asked for a bot check; asking once more the other way")
+        askTheOtherWay(request)
+        return execInner(request, processId, onProgress).also {
+            if (!Errors.isBotCheck(it.err)) otherWayUntil = System.currentTimeMillis() + BotCheck.REMEMBER_MS
+        }
+    }
+
+    private fun askTheOtherWay(request: YoutubeDLRequest) {
+        request.addOption("--js-runtimes", "quickjs:${File(appContext.applicationInfo.nativeLibraryDir, "libqjs.so").absolutePath}")
+        request.addOption("--extractor-args", BotCheck.CLIENTS)
+        if (request.hasOption("--cookies")) return
+        val header = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.youtube.com/") }.getOrNull()
+        val guest = BotCheck.guestCookies(header, System.currentTimeMillis()) ?: return
+        val file = File(appContext.cacheDir, "cookies/guest-${System.nanoTime()}.txt")
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(com.klipzu.app.data.Netscape.render(guest))
+            tempCookies[request] = file
+            request.addOption("--cookies", file.absolutePath)
         }
     }
 
@@ -264,7 +310,15 @@ object Engine {
             lookups.remove(key)
         }
         val running = inFlight[key] ?: scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            analyzeFresh(url, allowHdr, preferH264, secureDns, null).also { lookups[key] = System.currentTimeMillis() to it }
+            try {
+                analyzeFresh(url, allowHdr, preferH264, secureDns, null).also {
+                    lookups[key] = System.currentTimeMillis() to it
+                    backoff.worked(url)
+                }
+            } catch (e: EngineException) {
+                backoff.failed(url, Errors.classify(e.raw))
+                throw if (YouTubeQuick.videoId(url) != null) e.withQuickReason(url) else e
+            }
         }.let { d ->
             val other = inFlight.putIfAbsent(key, d)
             if (other != null) { d.cancel(); other } else {
@@ -276,8 +330,12 @@ object Engine {
         return running.await()
     }
 
+    /** Links that just failed, so automatic lookups don't keep asking for them. */
+    val backoff = LookupBackoff()
+
     /** Starts looking a link up in the background (a link on the clipboard), so the tap is instant. */
     fun prefetch(url: String, allowHdr: Boolean, preferH264: Boolean, secureDns: Boolean) {
+        if (backoff.shouldWait(url)) return
         scope.launch { runCatching { analyze(url, allowHdr, preferH264, secureDns) } }
     }
 
@@ -286,6 +344,7 @@ object Engine {
 
     /** Forget a lookup (for "Retry", which should really ask the site again). */
     fun forget(url: String) {
+        if (BotCheck.isYouTube(url)) quick.resume()
         lookups.keys.removeAll { it.url == url }
     }
 
@@ -312,6 +371,8 @@ object Engine {
                 }
             }
 
+            if (extras == null) quickYouTube(url, secureDns)?.let { return@withContext toMedia(url, it, it.toString(), allowHdr, preferH264, null) }
+
             ready()
             val mode = dnsFor(url, secureDns)
             clearDnsLogs()
@@ -337,6 +398,46 @@ object Engine {
             if (mode == Dns.FALLBACK && secureDnsWasUsed()) rememberSecureDns(url)
             result
         }
+
+    private val quick by lazy {
+        val prefs = appContext.getSharedPreferences("youtube_visit", Context.MODE_PRIVATE)
+        val visits = object : YouTubeQuick.Visits {
+            override var visitor: String?
+                get() = prefs.getString("visitor", null)
+                set(value) { if (value != visitor) prefs.edit().putString("visitor", value).apply() }
+            override var manifests: Boolean
+                get() = prefs.getBoolean("manifests", false)
+                set(value) { if (value != manifests) prefs.edit().putBoolean("manifests", value).apply() }
+        }
+        YouTubeQuick(visits, later = { check -> scope.launch { check() } })
+    }
+
+    /** Klipzu came to the front: get ready for the link that is probably on the clipboard. */
+    fun warmUp() {
+        if (!::appContext.isInitialized) return
+        scope.launch {
+            val site = "https://www.youtube.com/"
+            if (dnsFor(site, true) != Dns.ALWAYS && !com.klipzu.app.data.SiteCookies.isSignedIn(site)) runCatching { quick.warmUp() }
+        }
+    }
+
+    /** See [YouTubeQuick]. Null when yt-dlp should do it: an account to use, a blocked site, or no plain answer. */
+    private fun quickYouTube(url: String, secureDns: Boolean): JsonObject? {
+        if (YouTubeQuick.videoId(url) == null || dnsFor(url, secureDns) == Dns.ALWAYS) return null
+        if (com.klipzu.app.data.SiteCookies.cookieHeaderFor(url) != null) return null
+        val started = System.currentTimeMillis()
+        return quick.lookup(url).also {
+            val how = "quick YouTube lookup: ${if (it != null) "ok" else "left to yt-dlp (${quick.reason(url)})"} in ${System.currentTimeMillis() - started} ms"
+            Log.i(TAG, how)
+            com.klipzu.app.data.Diagnostics.log("lookup", how)
+        }
+    }
+
+    /** Adds what the quick lookup ran into, so the error's Details tell the whole story. */
+    private fun EngineException.withQuickReason(url: String): EngineException {
+        val why = quick.reason(url) ?: return this
+        return EngineException(message.orEmpty(), raw, this, note = why)
+    }
 
     private fun readNetscapeCookieHeader(path: String): String? = runCatching {
         val f = File(path)
@@ -377,11 +478,17 @@ object Engine {
             val err = response.err.ifBlank { "No media found" }
             throw EngineException(Errors.friendly(err), err, t)
         }
+        return toMedia(url, root, line!!, allowHdr, preferH264, extras, response.err)
+    }
+
+    private fun toMedia(
+        url: String, root: JsonObject, line: String, allowHdr: Boolean, preferH264: Boolean, extras: RequestExtras?, log: String = "",
+    ): Media {
         // Saved so the download can start from it instead of asking the site again,
         // except for browser-mode or signed CDN links whose URLs expire quickly.
         val cacheableInfo = extras == null && !FacebookUrl.hasSignedUrlParams(url)
         val infoFile = if (cacheableInfo && (root.str("_type") == null || root.str("_type") == "video")) runCatching {
-            File(infoDir, "${(url + System.nanoTime()).hashCode().toUInt()}.json").apply { writeText(line!!) }.absolutePath
+            saveInfo(url, line).absolutePath
         }.getOrNull() else null
         val media = Media.fromJson(url, root, allowHdr, preferH264).copy(infoFile = infoFile).let { m ->
             if (extras == null) m
@@ -393,10 +500,15 @@ object Engine {
         }
         Log.i(TAG, "${media.site}: ${media.qualities.joinToString { "${it.label}=${it.formatId}" }} note=${media.skippedNote} collection=${media.collection?.entries?.size}")
         if (!media.hasVideo && !media.hasAudio && media.photos.isEmpty() && media.collection == null) {
-            val err = response.err.ifBlank { "No video formats found" }
+            val err = log.ifBlank { "No video formats found" }
             throw EngineException(Errors.friendly(err), err)
         }
         return media
+    }
+
+    private fun saveInfo(url: String, line: String): File {
+        infoDir.mkdirs()
+        return File(infoDir, "${(url + System.nanoTime()).hashCode().toUInt()}.json").apply { writeText(line) }
     }
 
     /** Most items a playlist or channel lists at once (Settings); more come with [collectionPage]. */
@@ -464,7 +576,10 @@ object Engine {
                 !FacebookUrl.isExpiredSignedUrl(url) &&
                 it.exists() &&
                 System.currentTimeMillis() - it.lastModified() < ttl
-        }
+        } ?: if (extras == null && playlistIndex == null) {
+            // Queued a while ago, or never looked up (batch links).
+            quickYouTube(url, secureDns)?.let { runCatching { saveInfo(url, it.toString()) }.getOrNull() }
+        } else null
 
         suspend fun runAndVerify(
             attemptFormatId: String?,
@@ -499,6 +614,17 @@ object Engine {
                 Log.i(TAG, "download from saved lookup failed, asking the site again: ${e.raw?.take(200)}")
                 outDir.listFiles()?.forEach { it.deleteRecursively() }
                 forget(url)
+                if (Errors.isExpiredCdn(e.raw) && YouTubeQuick.videoId(url) != null) {
+                    // YouTube stopped trusting this visit: one more quick lookup with a new one.
+                    quick.distrust()
+                    val again = quickYouTube(url, secureDns)?.let { runCatching { saveInfo(url, it.toString()) }.getOrNull() }
+                    if (again != null) try {
+                        return@withContext runAndVerify(formatId, formatHasAudio, options, mode, again)
+                    } catch (e2: EngineException) {
+                        if (Partials.keep(outDir, e2, isOnline())) throw e2.asNetworkError()
+                        outDir.listFiles()?.forEach { it.deleteRecursively() }
+                    }
+                }
             }
         }
         try {
@@ -625,19 +751,22 @@ object Engine {
     }
 
     /** Downloads just the sound of a post (a photo post's music), as the site has it. Null if there's none. */
-    suspend fun downloadSound(url: String, secureDns: Boolean, extras: RequestExtras?, infoFile: String?, outDir: File): File? =
+    suspend fun downloadSound(
+        url: String, secureDns: Boolean, extras: RequestExtras?, infoFile: String?, outDir: File,
+        format: String = "ba/b", processId: String? = null, onProgress: ((Tick) -> Unit)? = null,
+    ): File? =
         withContext(Dispatchers.IO) {
             ready()
             val mode = dnsFor(url, secureDns)
             val info = infoFile?.let(::File)?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() < infoTtlFor(url) }
             suspend fun attempt(useInfo: File?): File? {
                 val request = (if (useInfo != null) baseRequest(url, mode, extras, loadInfo = useInfo) else baseRequest(url, mode, extras)).apply {
-                    addOption("-f", "ba/b")
+                    addOption("-f", format)
                     addOption("-o", File(outDir, "sound.%(ext)s").absolutePath)
                     addOption("--no-mtime")
                 }
                 return try {
-                    exec(request)
+                    exec(request, processId, onProgress)
                     outDir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("sound.") && !it.name.endsWith(".part") }
                 } catch (e: EngineException) {
                     Log.i(TAG, "no sound: ${e.raw?.take(200)}")
@@ -666,12 +795,21 @@ object Engine {
      * so users can browse videos directly on Home like YouTube without a single ad.
      */
     suspend fun searchVideos(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
+        search("ytsearch", "https://www.youtube.com/", query, limit, secureDns) { "https://www.youtube.com/watch?v=$it" }
+
+    /** Songs on SoundCloud, which needs no account either. */
+    suspend fun searchSoundCloud(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
+        search("scsearch", "https://soundcloud.com/", query, limit, secureDns) { "https://api.soundcloud.com/tracks/$it" }
+
+    private suspend fun search(
+        prefix: String, site: String, query: String, limit: Int, secureDns: Boolean, urlOf: (id: String) -> String,
+    ): List<SearchVideo> =
         withContext(Dispatchers.IO) {
             ready()
             val cleaned = query.trim()
             if (cleaned.isEmpty()) return@withContext emptyList()
-            val target = "ytsearch${limit.coerceIn(5, 40)}:$cleaned"
-            val mode = dnsFor("https://www.youtube.com/", secureDns)
+            val target = "$prefix${limit.coerceIn(5, 40)}:$cleaned"
+            val mode = dnsFor(site, secureDns)
             val req = YoutubeDLRequest(target).apply {
                 addOption("--dump-single-json")
                 addOption("--flat-playlist")
@@ -695,7 +833,7 @@ object Engine {
                     ?: (obj["webpage_url"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 val fullUrl = when {
                     rawUrl != null && rawUrl.startsWith("http", ignoreCase = true) -> rawUrl
-                    else -> "https://www.youtube.com/watch?v=$id"
+                    else -> urlOf(id)
                 }
                 val channel = (obj["channel"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                     ?: (obj["uploader"] as? kotlinx.serialization.json.JsonPrimitive)?.content
@@ -704,7 +842,7 @@ object Engine {
                 val thumbFromArr = (obj["thumbnails"] as? kotlinx.serialization.json.JsonArray)
                     ?.mapNotNull { (it as? JsonObject)?.get("url")?.let { u -> (u as? kotlinx.serialization.json.JsonPrimitive)?.content } }
                     ?.lastOrNull { it.startsWith("http", ignoreCase = true) }
-                val thumb = thumbFromArr ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+                val thumb = thumbFromArr ?: if (prefix == "ytsearch") "https://i.ytimg.com/vi/$id/hqdefault.jpg" else ""
                 SearchVideo(
                     id = id,
                     title = title,
@@ -728,6 +866,10 @@ object Engine {
         preferH264: Boolean = true,
         secureDns: Boolean = true,
     ): WatchStreamData = withContext(Dispatchers.IO) {
+        quickYouTube(videoUrl, secureDns)?.let { root ->
+            val quickData = SearchSuggest.parseWatchStreams(videoUrl, root, allowHdr, preferH264)
+            if (quickData.streams.isNotEmpty()) return@withContext quickData
+        }
         ready()
         val mode = dnsFor(videoUrl, secureDns)
         val req = baseRequest(videoUrl, mode).apply {
@@ -925,5 +1067,6 @@ object Formats {
 }
 
 /** [raw] is yt-dlp's own error text, kept to decide on retries. */
-class EngineException(message: String, val raw: String? = null, cause: Throwable? = null) : Exception(message, cause)
+/** [note]: more for the error's Details, next to [raw]. */
+class EngineException(message: String, val raw: String? = null, cause: Throwable? = null, val note: String? = null) : Exception(message, cause)
 class CancelledException : Exception("Cancelled")

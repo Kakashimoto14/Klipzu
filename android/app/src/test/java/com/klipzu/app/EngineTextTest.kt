@@ -24,7 +24,7 @@ class EngineTextTest {
 
     @Test fun classifiesCommonErrors() {
         assertEquals(ErrorKind.PRIVATE, Errors.classify("ERROR: [TikTok] 123: This video is private"))
-        assertEquals(ErrorKind.AUTH, Errors.classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot"))
+        assertEquals(ErrorKind.BOT_CHECK, Errors.classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot"))
         assertEquals(ErrorKind.RATE_LIMIT, Errors.classify("ERROR: Unable to download: HTTP Error 429: Too Many Requests"))
         assertEquals(ErrorKind.SERVER, Errors.classify("ERROR: HTTP Error 503: Service Unavailable"))
         assertEquals(ErrorKind.UNSUPPORTED, Errors.classify("ERROR: Unsupported URL: https://example.com/"))

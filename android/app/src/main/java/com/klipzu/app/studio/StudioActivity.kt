@@ -44,6 +44,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -51,6 +52,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -59,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +105,7 @@ import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.ui.theme.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -111,7 +115,8 @@ import kotlin.math.roundToInt
  * Watermark Studio: change a mark that is yours (or that you may change) on your own photo or
  * video, and save the result as a NEW file. Everything runs on the phone; nothing is uploaded.
  *
- * It does not detect or target anyone else's marks, and it can't touch invisible provenance data
+ * It never looks for marks by itself: you choose the area, and Remove only works out the mark's shape
+ * inside it. It remembers the areas you used, not whose marks they were, and it can't touch invisible provenance data
  * (SynthID, C2PA): it only changes the pixels in the area you choose.
  */
 class StudioActivity : ComponentActivity() {
@@ -144,7 +149,15 @@ class StudioActivity : ComponentActivity() {
     private var before by mutableStateOf<ImageBitmap?>(null)
     private var after by mutableStateOf<ImageBitmap?>(null)
     private var showAfter by mutableStateOf(false)
-    private var op by mutableStateOf(StudioOp.BLUR)
+    private var op by mutableStateOf(StudioOp.SMOOTH)
+    /** Remove: refill the whole area rather than only the mark's shape. */
+    private var wholeArea by mutableStateOf(false)
+    /** Remove looked for the mark's shape but couldn't make one out. */
+    private var noShape by mutableStateOf(false)
+    private var spots by mutableStateOf<List<StudioSpot>>(emptyList())
+    /** The mark's shape found in the current video, for the area it was found in (null: none found). */
+    private var foundMark: Pair<PixelRect, File?>? = null
+    private val settings by lazy { Settings(applicationContext) }
     private var region by mutableStateOf(Region.BOTTOM_RIGHT)
     private var cover by mutableStateOf(0x000000)
     private var overlayUri by mutableStateOf<Uri?>(null)
@@ -153,7 +166,8 @@ class StudioActivity : ComponentActivity() {
     private var error by mutableStateOf<String?>(null)
     private var note by mutableStateOf<String?>(null)
     private var saved by mutableStateOf<SavedFile?>(null)
-    private var smoothAvailable by mutableStateOf(false)
+    private var smoothAvailable by mutableStateOf(true)
+    private var shapeAvailable by mutableStateOf(true)
     private var previewing by mutableStateOf(false)
     private var job: Job? = null
     private var handle: Ffmpeg.Handle? = null
@@ -163,9 +177,13 @@ class StudioActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val settings = Settings(applicationContext)
+        lifecycleScope.launch { settings.studioSpots.collect { spots = StudioSpots.parse(it) } }
         intent.data?.let { load(it, intent.getStringExtra(EXTRA_MIME), intent.getStringExtra(EXTRA_TITLE), intent.getStringExtra(EXTRA_SITE)) }
-        lifecycleScope.launch(Dispatchers.IO) { smoothAvailable = "delogo" in Ffmpeg.filters(this@StudioActivity) }
+        lifecycleScope.launch(Dispatchers.IO) { 
+            val filters = Ffmpeg.filters(this@StudioActivity)
+            smoothAvailable = "delogo" in filters
+            shapeAvailable = "removelogo" in filters
+        }
         setContent {
             val s by settings.flow.collectAsState(initial = AppSettings())
             KlipzuTheme(s.theme, s.dynamicColor, s.accent) {
@@ -194,6 +212,7 @@ class StudioActivity : ComponentActivity() {
     private fun load(uri: Uri, givenMime: String?, givenTitle: String?, site: String?) {
         phase = Phase.PREPARING
         error = null; after = null; showAfter = false; saved = null; confirmed = false; note = null
+        foundMark = null; noShape = false
         job = lifecycleScope.launch {
             try {
                 val display = name(uri)
@@ -251,6 +270,9 @@ class StudioActivity : ComponentActivity() {
                 }
                 source = src
                 before = previewBitmap?.asImageBitmap()
+                // Start on the area you usually change on a picture of this shape.
+                val known = StudioSpots.parse(settings.studioSpots.first())
+                StudioSpots.suggest(known, StudioSpots.shapeOf(src.width, src.height)).firstOrNull()?.let(::use)
                 phase = Phase.EDIT
             } catch (e: Exception) {
                 Diagnostics.log("studio", e.message ?: e.javaClass.simpleName)
@@ -286,6 +308,55 @@ class StudioActivity : ComponentActivity() {
         }
     }
 
+    private fun clearPreview() { after = null; showAfter = false; noShape = false }
+
+    private fun use(spot: StudioSpot) {
+        region = spot.region.clamped()
+        op = spot.op; cover = spot.coverRgb; wholeArea = spot.wholeArea
+        clearPreview()
+    }
+
+    /** Keeps the area for next time. A crop is a framing choice, not a mark's place, so it isn't kept. */
+    private suspend fun rememberSpot(src: Source) {
+        if (op == StudioOp.CROP) return
+        val r = region
+        val spot = StudioSpot(r.x, r.y, r.w, r.h, StudioSpots.shapeOf(src.width, src.height), op, cover, wholeArea, lastUsed = System.currentTimeMillis())
+        settings.updateStudioSpots { StudioSpots.format(StudioSpots.remember(StudioSpots.parse(it), spot)) }
+    }
+
+    private fun forget(spot: StudioSpot) {
+        lifecycleScope.launch { settings.updateStudioSpots { StudioSpots.format(StudioSpots.forget(StudioSpots.parse(it), spot)) } }
+    }
+
+    /**
+     * For Remove on a video: a picture of the mark's shape, found by comparing frames from the whole
+     * video (the scene changes, the mark doesn't). Null when the whole area is to be refilled.
+     */
+    private fun markFile(src: Source, rect: PixelRect, handle: Ffmpeg.Handle? = null): File? {
+        if (op != StudioOp.SMOOTH || wholeArea || !shapeAvailable) return null
+        foundMark?.let { (at, file) -> if (at == rect) return file.also { noShape = it == null } }
+        val area = MarkFinder.withSurroundings(rect, src.width, src.height)
+        val scale = StudioOps.sampleScale(area)
+        val raw = File(dir, "sample.rgb")
+        val frames = StudioOps.sampleTimes(src.durationMs / 1000.0).mapNotNull { sec ->
+            raw.delete()
+            try {
+                Ffmpeg.run(this, StudioOps.sampleArgs(src.localFile.absolutePath, raw.absolutePath, sec, area, scale), 60, handle)
+            } catch (e: Ffmpeg.Failed) {
+                if (handle?.cancelled == true) throw e
+                return@mapNotNull null
+            }
+            // A moment past the last frame gives an empty file.
+            raw.takeIf { it.length() == 3L * (area.w / scale) * (area.h / scale) }?.readBytes()?.let(MarkFinder::fromRgb24)
+        }
+        raw.delete()
+        val mark = MarkFinder.findScaled(frames, area, rect, scale)
+        val file = mark?.let { m -> File(dir, "mark.pgm").apply { writeBytes(MarkFinder.pgm(src.width, src.height, m, area)) } }
+        foundMark = rect to file
+        noShape = file == null
+        return file
+    }
+
     private fun preview() {
         val src = source ?: return
         previewing = true
@@ -295,12 +366,12 @@ class StudioActivity : ComponentActivity() {
                     if (!src.isVideo) {
                         val base = previewBitmap ?: return@withContext null
                         val mark = overlayUri?.let { ImageOps.decode(this@StudioActivity, it, 1024) }
-                        ImageOps.apply(base, op, region, cover, mark)
+                        ImageOps.apply(base, op, region, cover, mark, wholeArea = wholeArea, onNoShape = { noShape = true })
                     } else {
                         val frame = File(dir, "frame.jpg")
                         val out = File(dir, "after.jpg").apply { delete() }
                         val rect = StudioOps.pixels(region, src.width, src.height, op)
-                        Ffmpeg.run(this@StudioActivity, StudioOps.previewArgs(frame.absolutePath, out.absolutePath, op, rect, overlayFile()?.absolutePath, cover), 60)
+                        Ffmpeg.run(this@StudioActivity, StudioOps.previewArgs(frame.absolutePath, out.absolutePath, op, rect, overlayFile()?.absolutePath, cover, markFile = markFile(src, rect)?.absolutePath), 60)
                         decodeScaled(out, 1600)
                     }
                 }
@@ -334,6 +405,7 @@ class StudioActivity : ComponentActivity() {
                     MediaSaver.save(this@StudioActivity, out, name, MediaSaver.Options.from(settings).copy(duplicate = DuplicateMode.KEEP_BOTH))
                 }
                 saved = result.file
+                rememberSpot(src)
                 note = listOfNotNull(note, result.note).joinToString(" ").ifBlank { null }
                 phase = Phase.DONE
             } catch (e: Exception) {
@@ -355,13 +427,14 @@ class StudioActivity : ComponentActivity() {
         checkSpace(src.size)
         val rect = StudioOps.pixels(region, src.width, src.height, op)
         val overlay = if (op == StudioOp.REPLACE) overlayFile()?.absolutePath ?: throw Ffmpeg.Failed(getString(R.string.studio_pick_image_first)) else null
+        val mark = markFile(src, rect, h)?.absolutePath
         val total = (src.durationMs / 1000.0).coerceAtLeast(0.1)
         val onProgress: (Double) -> Unit = { sec -> progress = (sec / total).toFloat().coerceIn(0f, 1f) }
         // Copy the sound as it is; only if this container can't hold it, re-encode it as AAC.
         for (reencode in listOf(false, true)) {
             try {
                 Ffmpeg.encode(this, 3600, h, onProgress) { codec ->
-                    StudioOps.videoArgs(input.absolutePath, out.absolutePath, op, rect, codec, overlay, cover, reencodeAudio = reencode)
+                    StudioOps.videoArgs(input.absolutePath, out.absolutePath, op, rect, codec, overlay, cover, reencodeAudio = reencode, markFile = mark)
                 }
                 if (reencode) note = getString(R.string.studio_audio_reencoded)
                 return
@@ -383,7 +456,7 @@ class StudioActivity : ComponentActivity() {
         } ?: throw Ffmpeg.Failed(getString(R.string.studio_err_read))
         val mark = overlayUri?.let { ImageOps.decode(this, it, 2048) }
         if (op == StudioOp.REPLACE && mark == null) throw Ffmpeg.Failed(getString(R.string.studio_pick_image_first))
-        val edited = ImageOps.apply(full, op, region, cover, mark)
+        val edited = ImageOps.apply(full, op, region, cover, mark, wholeArea = wholeArea)
         out.outputStream().use { s ->
             if (out.extension == "png") edited.compress(Bitmap.CompressFormat.PNG, 100, s)
             else edited.compress(Bitmap.CompressFormat.JPEG, 95, s)
@@ -567,6 +640,8 @@ class StudioActivity : ComponentActivity() {
             }
         }
 
+        YourSpots(StudioSpots.suggest(spots, StudioSpots.shapeOf(src.width, src.height)))
+
         Heading(stringResource(R.string.studio_area))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             listOf(
@@ -574,7 +649,7 @@ class StudioActivity : ComponentActivity() {
                 R.string.studio_pos_bl to Region.BOTTOM_LEFT, R.string.studio_pos_br to Region.BOTTOM_RIGHT,
                 R.string.studio_pos_center to Region.CENTER,
             ).forEach { (label, r) ->
-                FilterChip(selected = region == r, onClick = { region = r; after = null; showAfter = false }, label = { Text(stringResource(label)) })
+                FilterChip(selected = region == r, onClick = { region = r; clearPreview() }, label = { Text(stringResource(label)) })
             }
         }
         val pct = { v: Float -> "${(v * 100).roundToInt()}%" }
@@ -585,16 +660,27 @@ class StudioActivity : ComponentActivity() {
 
         Heading(stringResource(R.string.studio_action))
         val ops = buildList {
-            add(StudioOp.BLUR); add(StudioOp.COVER); add(StudioOp.REPLACE)
-            if (src.isVideo && smoothAvailable) add(StudioOp.SMOOTH)
-            add(StudioOp.CROP)
+            if (!src.isVideo || smoothAvailable) add(StudioOp.SMOOTH)
+            add(StudioOp.BLUR); add(StudioOp.COVER); add(StudioOp.REPLACE); add(StudioOp.CROP)
         }
+        LaunchedEffect(ops, op) { if (op !in ops) op = StudioOp.BLUR }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             ops.forEach { o ->
-                FilterChip(selected = op == o, onClick = { op = o; after = null; showAfter = false }, label = { Text(stringResource(opLabel(o))) })
+                FilterChip(selected = op == o, onClick = { op = o; clearPreview() }, label = { Text(stringResource(opLabel(o))) })
             }
         }
         Text(stringResource(opAbout(op)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (op == StudioOp.SMOOTH && (!src.isVideo || shapeAvailable)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                listOf(false to R.string.studio_fill_mark, true to R.string.studio_fill_area).forEach { (whole, label) ->
+                    FilterChip(selected = wholeArea == whole, onClick = { wholeArea = whole; clearPreview() }, label = { Text(stringResource(label)) })
+                }
+            }
+            Text(
+                stringResource(if (noShape) R.string.studio_no_shape else if (wholeArea) R.string.studio_about_fill_area else R.string.studio_about_fill_mark),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (op == StudioOp.COVER) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 listOf(0x000000 to R.string.studio_black, 0xFFFFFF to R.string.studio_white, 0x808080 to R.string.studio_grey).forEach { (rgb, label) ->
@@ -633,6 +719,36 @@ class StudioActivity : ComponentActivity() {
         TextButton(onClick = onPickAnother) { Text(stringResource(R.string.studio_pick_other)) }
     }
 
+    /** The areas you changed before on pictures of this shape: tap to use one again. */
+    @Composable
+    private fun YourSpots(mine: List<StudioSpot>) {
+        Heading(stringResource(R.string.studio_spots))
+        if (mine.isEmpty()) {
+            Text(stringResource(R.string.studio_spots_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            mine.forEach { spot ->
+                val label = "${stringResource(placeLabel(StudioSpots.place(spot.region)))} · ${stringResource(opLabel(spot.op))}"
+                val used = spot.region.clamped() == region && spot.op == op
+                InputChip(
+                    selected = used, onClick = { use(spot) }, label = { Text(label) },
+                    trailingIcon = {
+                        IconButton(onClick = { forget(spot) }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Rounded.Close, stringResource(R.string.studio_forget_spot, label), Modifier.size(18.dp))
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun placeLabel(p: SpotPlace) = when (p) {
+        SpotPlace.TOP_LEFT -> R.string.studio_pos_tl; SpotPlace.TOP -> R.string.studio_pos_top; SpotPlace.TOP_RIGHT -> R.string.studio_pos_tr
+        SpotPlace.LEFT -> R.string.studio_pos_left; SpotPlace.CENTER -> R.string.studio_pos_center; SpotPlace.RIGHT -> R.string.studio_pos_right
+        SpotPlace.BOTTOM_LEFT -> R.string.studio_pos_bl; SpotPlace.BOTTOM -> R.string.studio_pos_bottom; SpotPlace.BOTTOM_RIGHT -> R.string.studio_pos_br
+    }
+
     @Composable
     private fun Heading(text: String) {
         Text(text, Modifier.padding(top = Space.m).semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -653,7 +769,7 @@ class StudioActivity : ComponentActivity() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.padding(end = Space.s), style = MaterialTheme.typography.bodyMedium)
             Slider(
-                value = value, onValueChange = { onChange(it); after = null; showAfter = false }, valueRange = 0f..1f,
+                value = value, onValueChange = { onChange(it); clearPreview() }, valueRange = 0f..1f,
                 modifier = Modifier.weight(1f).semantics { contentDescription = label; stateDescription = text },
             )
             Text(text, style = MaterialTheme.typography.labelLarge)
@@ -673,9 +789,10 @@ class StudioActivity : ComponentActivity() {
         val pickerMod = if (maxHeightFraction) {
             Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = aspect < 1.3f)
         } else {
-            Modifier.fillMaxWidth().heightIn(max = 420.dp).aspectRatio(aspect, matchHeightConstraintsFirst = aspect < 0.75f)
+            Modifier.heightIn(max = 420.dp).aspectRatio(aspect, matchHeightConstraintsFirst = aspect < 1f)
         }
-        Box(
+        // Centred at its own size: stretched to the full width, a tall picture ran into the buttons below it.
+        Box(if (maxHeightFraction) Modifier else Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Box(
             pickerMod.onSizeChanged { box = it }
                 .semantics { contentDescription = description },
         ) {
@@ -695,7 +812,7 @@ class StudioActivity : ComponentActivity() {
                             val dx = drag.x / box.width.coerceAtLeast(1); val dy = drag.y / box.height.coerceAtLeast(1)
                             region = if (resizing) region.copy(w = region.w + dx, h = region.h + dy).clamped()
                             else region.copy(x = region.x + dx, y = region.y + dy).clamped()
-                            after = null
+                            clearPreview()
                         }
                     },
                 ) {
@@ -707,7 +824,7 @@ class StudioActivity : ComponentActivity() {
                     drawCircle(accent, radius = 8.dp.toPx(), center = Offset(tl.x + sz.width, tl.y + sz.height))
                 }
             }
-        }
+        } }
     }
 
     @Composable

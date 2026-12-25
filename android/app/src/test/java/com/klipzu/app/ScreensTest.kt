@@ -80,6 +80,7 @@ class ScreensTest {
         visit<PlayerActivity>(intentFrom { PlayerActivity.start(app, file("a.mp4"), "A video") })
         visit<MediaViewerActivity>(intentFrom { MediaViewerActivity.start(app, file("a.jpg"), "image/jpeg", "A photo") })
         visit<BrowserActivity>(Intent(app, BrowserActivity::class.java))
+        visit<BrowserActivity>(Intent(app, BrowserActivity::class.java).putExtra("url", "https://example.com/watch"))
     }
 
     @Test fun everyScreenOpensLeavesAndComesBack() = openAll()

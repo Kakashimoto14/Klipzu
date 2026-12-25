@@ -136,11 +136,19 @@ class Settings(private val context: Context) {
         val browserStripTrackers = booleanPreferencesKey("browser_strip_trackers")
         val browserShieldsAllowlist = stringSetPreferencesKey("browser_shields_allowlist")
         val lastClip = stringPreferencesKey("last_clipboard_link")
+        val studioSpots = stringPreferencesKey("studio_spots")
     }
 
     val flow: Flow<AppSettings> = context.store.data.map { p -> p.toSettings() }
 
     suspend fun current(): AppSettings = flow.first()
+
+    /** Watermark Studio's remembered areas, as [com.klipzu.app.studio.StudioSpots] writes them. */
+    val studioSpots: Flow<String?> = context.store.data.map { it[K.studioSpots] }
+
+    suspend fun updateStudioSpots(block: (String?) -> String) {
+        context.store.edit { it[K.studioSpots] = block(it[K.studioSpots]) }
+    }
 
     private inline fun <reified T : Enum<T>> String?.toEnum(default: T): T =
         this?.let { v -> enumValues<T>().firstOrNull { it.name == v } } ?: default
