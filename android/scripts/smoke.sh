@@ -74,6 +74,13 @@ adb root >/dev/null; sleep 3; adb wait-for-device
 open_screen() {
   local name=$1 expect=$2; shift 2
   adb shell am start -W "$@"
+  # The player hides its buttons after a moment. One tap brings them back, a second one pauses, and then they stay.
+  if [ "$name" = player ]; then
+    for i in 1 2 3 4 5; do
+      $UI wait "$expect" 1 && break
+      adb shell input tap 1200 540; sleep 0.7; adb shell input tap 1200 540; sleep 1
+    done
+  fi
   if $UI wait "$expect" 40; then echo "--- $name:"; t=$($UI texts); echo "$t"; $UI shot "$name"
     if echo "$t" | grep -qE "can't open this photo|Can't play"; then echo "$name couldn't show the file"; fail=1; fi
   else echo "$name didn't open"; $UI texts; $UI shot "$name"; fail=1; fi
