@@ -9,6 +9,8 @@ UI="python3 android/scripts/ui.py"
 fail=0
 
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+# Android's own tip about full screen would cover the video player.
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 adb install -r dist/klipzu-*-x86_64.apk || exit 1
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
@@ -189,6 +191,7 @@ adb shell ls -la /sdcard/Movies/Klipzu /sdcard/Music/Klipzu /sdcard/Pictures/Kli
 
 echo "--- app log:"
 adb logcat -d | grep -iE "klipzu|youtubedl|AndroidRuntime|FATAL" | tail -150
-if adb logcat -d | grep -q "FATAL EXCEPTION"; then echo "App crashed"; fail=1; fi
+# Only Klipzu's own crashes: the tool that reads the screen crashes now and then too.
+if adb logcat -d | grep -A3 "FATAL EXCEPTION" | grep -q "Process: $PKG"; then echo "App crashed"; fail=1; fi
 adb shell pidof $PKG >/dev/null || { echo "App is not running"; fail=1; }
 exit $fail
