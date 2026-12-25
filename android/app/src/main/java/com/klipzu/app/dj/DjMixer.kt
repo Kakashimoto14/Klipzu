@@ -1228,7 +1228,7 @@ class DjMixer(
             val i = info(t)
             DjBrain.step(
                 tempo = if (i != null && i.bpm > 0f && now.bpm > 0f) DjMath.syncSpeed(now.bpm, i.bpm) - 1f else null,
-                keyFits = DjKey.fit(now.ownKey, i?.key ?: DjKey.UNKNOWN),
+                keyFits = DjKey.fit(now.key, i?.key ?: DjKey.UNKNOWN),
                 style = DjStyle.of(t.title, t.artist, wish.takeIf { t.fromSet }, null).step(now.style),
                 sameArtist = t.artist != null && t.artist.equals(now.track?.artist, true),
                 lift = if (i != null && before != null) lively(i) - before else 0f, wantLift = up,
