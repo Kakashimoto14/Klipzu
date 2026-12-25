@@ -66,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -118,6 +119,8 @@ fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () 
     var tab by rememberSaveable { mutableStateOf(DjTab.AUTO) }
     val playing = mixer.a.isPlaying || mixer.b.isPlaying
     KeepMoving(mixer, playing)
+    // Every tab starts at its top, however far another one was scrolled.
+    val scroll = key(tab) { rememberScrollState() }
     val wide = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
 
     Surface(Modifier.fillMaxSize(), color = DjColors.background, contentColor = DjColors.text) {
@@ -131,7 +134,7 @@ fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () 
                         DeckPanel(mixer.a, mixer, actions, Modifier.weight(0.82f).fillMaxHeight(), DeckSize.FILL)
                         Column(Modifier.weight(1.36f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Tabs(tab) { tab = it }
-                            Column(Modifier.fillMaxWidth().weight(1f).panel().verticalScroll(rememberScrollState())) { TabContent(tab, mixer, online, actions) }
+                            Column(Modifier.fillMaxWidth().weight(1f).panel().verticalScroll(scroll)) { TabContent(tab, mixer, online, actions) }
                             MixRow(mixer, actions)
                         }
                         DeckPanel(mixer.b, mixer, actions, Modifier.weight(0.82f).fillMaxHeight(), DeckSize.FILL)
@@ -157,7 +160,7 @@ fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () 
                     Tabs(tab) { tab = it }
                     Column(
                         Modifier.fillMaxWidth().then(if (tiny) Modifier else Modifier.weight(1f)).padding(bottom = Space.s).panel()
-                            .then(if (tiny) Modifier else Modifier.verticalScroll(rememberScrollState())),
+                            .then(if (tiny) Modifier else Modifier.verticalScroll(scroll)),
                     ) { TabContent(tab, mixer, online, actions) }
                 }
             }
