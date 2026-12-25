@@ -75,6 +75,68 @@ open_screen() {
 open_screen browser "Bookmark this page" -n $PKG/.ui.browser.BrowserActivity
 open_screen browser-page "Example Domain" -n $PKG/.ui.browser.BrowserActivity --es url https://example.com/
 open_screen dj "Auto-Mix" -n $PKG/.dj.DjStudioActivity
+
+# DJ Studio for real: two made-up songs at 128 and 120 BPM, mixed together in time and recorded.
+dj_mix() {
+  local dj="python3 android/scripts/dj_check.py"
+  $dj make /tmp/dj || return 1
+  adb shell mkdir -p /sdcard/Music
+  adb push /tmp/dj/smoke-a.wav /tmp/dj/smoke-b.wav /sdcard/Music/ >/dev/null
+  adb shell pm grant $PKG android.permission.READ_MEDIA_AUDIO
+  adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null; sleep 3
+  local id; id=$(adb shell content query --uri content://media/external/audio/media --projection _id:_display_name | sed -n 's/.*_id=\([0-9]*\), _display_name=smoke-a.*/\1/p' | tail -1)
+  adb shell am start -W -n $PKG/.dj.DjStudioActivity -d "content://media/external/audio/media/$id" --es mime audio/wav --es title "Smoke\ A"
+  $UI wait "128.0" 60 || { $UI texts; return 1; }
+  $UI tap "Tap to choose" && $UI wait "smoke-b" 20 && $UI tap "smoke-b" && $UI wait "120.0" 60 || { $UI texts; $UI shot dj-pick; return 1; }
+  $UI tap "Auto DJ" && $UI tap "64" || return 1
+  $UI tap "REC" && $UI tap "Play" && sleep 5 && $UI tap "Auto-Mix" || { $UI texts; return 1; }
+  sleep 12; $UI shot dj-mixing; sleep 24
+  adb exec-out screencap -p >/dev/null
+  echo "--- after the mix:"; $UI texts
+  $UI tap "Stop recording" || $UI tap "0:" || return 1
+  sleep 6
+  local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
+  adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/mix.m4a || return 1
+  adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
+  $dj check /tmp/dj/mix.m4a
+}
+if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
+adb shell am force-stop $PKG; sleep 2
+
+# The live DJ: finds real songs (SoundCloud; YouTube blocks GitHub's servers), plays them and mixes to the next.
+live_dj() {
+  adb logcat -c
+  adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
+  $UI tap "Tap to choose" && $UI wait "Online" 20 && $UI tap "Online" && $UI tap "Search songs and videos online" || { $UI texts; $UI shot dj-online; return 1; }
+  adb shell input text "house%smusic"; adb shell input keyevent KEYCODE_ENTER
+  $UI wait "House" 90 || echo "no results"; echo "--- found online:"; $UI texts; $UI shot dj-online
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+  $UI texts | grep -q "Live DJ" || adb shell input keyevent KEYCODE_BACK
+  $UI wait "House" 20 || { $UI texts; adb shell input swipe 900 1430 200 1430 300; sleep 1; }
+  $UI tap "What should I play" && adb shell input text "house%smusic" && adb shell input keyevent KEYCODE_ENTER || { $UI texts; return 1; }
+  for i in $(seq 1 60); do
+    t=$($UI texts)
+    echo "$t" | grep -q "Finding songs" || break
+    sleep 4
+  done
+  $UI shot dj-live
+  # The sites may refuse a server; that says nothing about the app.
+  if ! echo "$t" | grep -q "Stop"; then echo "no songs for the live DJ: $t"; return 0; fi
+  $UI tap "1 min"; $UI tap "REC"
+  for i in $(seq 1 45); do adb logcat -d -s KlipzuDj | grep -q "KlipzuDj: mix" && break; sleep 4; done
+  $UI shot dj-live-mix; sleep 25
+  echo "--- live:"; $UI texts; $UI tap "Stop recording"; sleep 6
+  adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
+  adb logcat -d -s KlipzuDj | grep -q "KlipzuDj: mix" || { echo "the live DJ never mixed"; return 1; }
+  # Your own hands: a trick, and a record pulled back so the next song starts.
+  $UI tap "Tricks" && $UI tap "Bass drop" && sleep 1 && $UI shot dj-tricks && sleep 6 && $UI tap "Backspin" || { $UI texts; return 1; }
+  sleep 5; $UI tap "Sound" && $UI shot dj-sound || return 1
+  adb logcat -d -s KlipzuDj | grep -q "ending SPIN" || { echo "the backspin did nothing"; return 1; }
+  local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
+  adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/live.m4a && python3 android/scripts/dj_check.py sound /tmp/dj/live.m4a
+}
+if live_dj; then echo "live DJ is fine"; else echo "live DJ failed"; $UI shot dj-live-failed; fail=1; fi
+adb shell am force-stop $PKG; sleep 2
 open_screen watch "Smoke video" -n $PKG/.watch.WatchActivity --es watch_item \
   "'{\"id\":\"aqz-KE-bpKQ\",\"title\":\"Smoke video\",\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"thumbnail\":\"\"}'"
 # The video downloaded above, and a photo (a screenshot of the phone), opened the way another app would.
