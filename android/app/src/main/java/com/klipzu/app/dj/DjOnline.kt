@@ -2,6 +2,7 @@ package com.klipzu.app.dj
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -83,8 +84,8 @@ object DjChoice {
 
 /** Searches for songs and gets their files. Replaced by a fake one in tests. */
 interface SongSource {
-    /** Songs from every site that answers. Throws when none does. */
-    suspend fun search(words: String, video: Boolean, limit: Int): List<DjSong>
+    /** Songs from every site that answers. Throws when none does. [early] gets those of each site as soon as they're there. */
+    suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit = {}): List<DjSong>
     /** Gets the song into [dir]. [onProgress] gets 0..100. */
     suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): Got
 
@@ -95,13 +96,15 @@ interface SongSource {
 class EngineSongs(private val context: Context) : SongSource {
     private val settings = Settings(context)
 
-    override suspend fun search(words: String, video: Boolean, limit: Int): List<DjSong> = coroutineScope {
+    override suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit): List<DjSong> = coroutineScope {
         if (words.startsWith("http", true)) return@coroutineScope listOf(DjSong(words, words, null, 0, "", DjSong.Site.LINK))
         val dns = settings.current().secureDns
+        suspend fun ask(site: DjSong.Site, search: suspend () -> List<SearchVideo>) =
+            runCatching { search().map { it.song(site) } }.onFailure { if (it is CancellationException) throw it }.onSuccess(early)
         val searches = buildList {
-            add(async { runCatching { Engine.searchVideos(words, limit, dns).map { it.song(DjSong.Site.YOUTUBE) } } })
+            add(async { ask(DjSong.Site.YOUTUBE) { Engine.searchVideos(words, limit, dns) } })
             // SoundCloud has no videos.
-            if (!video) add(async { runCatching { Engine.searchSoundCloud(words, limit, dns).map { it.song(DjSong.Site.SOUNDCLOUD) } } })
+            if (!video) add(async { ask(DjSong.Site.SOUNDCLOUD) { Engine.searchSoundCloud(words, limit, dns) } })
         }.map { it.await() }
         if (searches.none { it.isSuccess }) throw searches.first().exceptionOrNull()!!
         DjChoice.mixed(searches.map { it.getOrDefault(emptyList()) })
@@ -124,17 +127,24 @@ class EngineSongs(private val context: Context) : SongSource {
     }
 
     private suspend fun get(song: DjSong, video: Boolean, dir: File, dns: Boolean, onProgress: (Int) -> Unit): SongSource.Got {
-        val media = Engine.analyze(song.url, secureDns = dns)
         val id = "dj-${song.url.hashCode()}-${System.nanoTime()}"
         val part = File(dir, id).apply { mkdirs() }
-        try {
-            val format = if (video) "b[height<=720][ext=mp4]/bv*[height<=720][vcodec^=avc]+ba[ext=m4a]/b[height<=720]/b" else "ba[ext=m4a]/ba/b"
-            val file = Engine.downloadSound(song.url, dns, null, media.infoFile, part, format, id) { t -> t.percent?.let { onProgress(it.toInt()) } }
-                ?: error(context.getString(R.string.dj_song_failed))
+        fun keep(file: File, title: String, artist: String?): SongSource.Got {
             val done = File(dir, "${name(song.url, video)}.${file.extension}")
             done.delete()
             if (!file.renameTo(done)) error(context.getString(R.string.dj_song_failed))
-            return SongSource.Got(done, if (song.site == DjSong.Site.LINK) media.title else song.title, song.artist ?: media.uploader)
+            return SongSource.Got(done, title, artist)
+        }
+        try {
+            if (song.site == DjSong.Site.SOUNDCLOUD) Engine.quickSound(song.url, null, part, dns, onProgress)?.let { return keep(it, song.title, song.artist) }
+            val media = Engine.analyze(song.url, secureDns = dns)
+            if (song.site == DjSong.Site.YOUTUBE && !video) media.infoFile?.let { info ->
+                Engine.quickSound(song.url, info, part, dns, onProgress)?.let { return keep(it, song.title, song.artist ?: media.uploader) }
+            }
+            val format = if (video) "b[height<=720][ext=mp4]/bv*[height<=720][vcodec^=avc]+ba[ext=m4a]/b[height<=720]/b" else "ba[ext=m4a]/ba/b"
+            val file = Engine.downloadSound(song.url, dns, null, media.infoFile, part, format, id) { t -> t.percent?.let { onProgress(it.toInt()) } }
+                ?: error(context.getString(R.string.dj_song_failed))
+            return keep(file, if (song.site == DjSong.Site.LINK) media.title else song.title, song.artist ?: media.uploader)
         } finally {
             // Also when you no longer want it: stops the download itself.
             Engine.cancel(id)
@@ -165,10 +175,12 @@ class DjOnline(
     private val source: SongSource = EngineSongs(context.applicationContext),
     /** Finds the tempo and the parts of a song. Null when the file can't be played. */
     private val listen: suspend (Uri) -> TrackInfo? = mixer::listen,
+    /** The same, but only as far as the first song of a set needs. */
+    private val glance: suspend (Uri) -> Pair<TrackInfo, Boolean>? = mixer::glance,
 ) {
     private val app = context.applicationContext
     private val dir = File(app.cacheDir, "dj_songs")
-    private val gate = Semaphore(2)
+    private val gate = Semaphore(AT_START)
 
     /** Songs being fetched for Up next. */
     val coming = mutableStateListOf<Coming>()
@@ -187,25 +199,32 @@ class DjOnline(
     suspend fun search(words: String, video: Boolean): List<DjSong> = source.search(words.trim(), video, 20)
 
     private suspend fun fetch(song: DjSong, video: Boolean, onProgress: (Int) -> Unit, fromSet: Boolean): DjTrack = gate.withPermit {
+        val began = SystemClock.elapsedRealtime()
         val saved = withContext(Dispatchers.IO) {
             dir.mkdirs()
-            dir.listFiles()?.firstOrNull { it.isFile && it.nameWithoutExtension == EngineSongs.name(song.url, video) }
+            savedFile(song, video)
                 ?.also { it.setLastModified(System.currentTimeMillis()) }
         }
         val got = saved?.let { SongSource.Got(it, song.title, song.artist) } ?: source.fetch(song, video, dir) { p -> scope.launch { onProgress(p) } }
         val uri = Uri.fromFile(got.file)
-        val info = listen(uri) ?: run {
+        val there = SystemClock.elapsedRealtime()
+        val first = if (fromSet && starting) glance(uri) else null
+        val info = first?.first ?: listen(uri) ?: run {
             withContext(Dispatchers.IO) { got.file.delete() }
             error(app.getString(R.string.dj_song_failed))
         }
         // Some sites only hand out the first half minute.
-        if (song.seconds > 60 && info.peaks.size / TrackInfo.PEAKS_PER_SECOND < song.seconds * 0.6) {
+        if (first?.second != false && song.seconds > 60 && info.peaks.size / TrackInfo.PEAKS_PER_SECOND < song.seconds * 0.6) {
             withContext(Dispatchers.IO) { got.file.delete() }
             error(app.getString(R.string.dj_song_failed))
         }
+        Log.i("KlipzuDj", "got a song from ${song.site} in ${there - began} ms${if (saved != null) " (saved before)" else ""}, listened for ${SystemClock.elapsedRealtime() - there} ms")
         tidy()
-        DjTrack(uri, got.title, got.artist, video, info, fromSet)
+        DjTrack(uri, got.title, got.artist, video, info, fromSet, glance = first?.second == false)
     }
+
+    private fun savedFile(song: DjSong, video: Boolean): File? =
+        EngineSongs.name(song.url, video).let { name -> dir.listFiles()?.firstOrNull { it.isFile && it.nameWithoutExtension == name } }
 
     /** Gets [song] and puts it on deck [d]. Another choice for that deck replaces it. */
     fun load(d: Deck, song: DjSong, video: Boolean, onFailed: (String) -> Unit) {
@@ -278,31 +297,54 @@ class DjOnline(
 
     /** Returns why there are no more songs. */
     private suspend fun keepGoing(wish: String, video: Boolean): String = coroutineScope {
+        val began = SystemClock.elapsedRealtime()
         val seen = ArrayList<DjSong>()
         var lastProblem = app.getString(R.string.dj_set_nothing, wish)
         // When a search is used up, a slightly different one finds more of the same.
         for (more in listOf("", " remix", " party", " club mix")) {
-            val found = try { source.search(wish + more, video, 30) } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                lastProblem = e.message ?: lastProblem
-                emptyList()
+            val pool = ArrayDeque<DjSong>()
+            fun add(found: List<DjSong>) = found.forEach { s ->
+                if ((s.site == DjSong.Site.LINK || DjChoice.fitsSet(s, wish)) && seen.none { DjChoice.same(it, s) }) { pool += s; seen += s }
             }
-            val pool = ArrayDeque(found.filter { s -> (s.site == DjSong.Site.LINK || DjChoice.fitsSet(s, wish)) && seen.none { DjChoice.same(it, s) } })
-            seen += pool
+            val words = wish + more
+            val known = searches[words to video]?.takeIf { SystemClock.elapsedRealtime() - it.first < KEEP_SEARCH_MS }?.second
+            val searching = async {
+                if (known != null) add(known) else try {
+                    add(source.search(words, video, 30, ::add).also { if (it.isNotEmpty()) searches[words to video] = began to it })
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    lastProblem = e.message ?: lastProblem
+                }
+            }
+            while (pool.isEmpty() && searching.isActive) delay(20)
+            if (starting && pool.isNotEmpty()) {
+                Log.i("KlipzuDj", "songs found after ${SystemClock.elapsedRealtime() - began} ms")
+                // A song that's still on the phone starts at once. Not the same one twice in a row, though.
+                val here = withContext(Dispatchers.IO) { pool.filter { savedFile(it, video) != null } }
+                here.filter { it.url != lastFirst }.randomOrNull()?.let { pool.remove(it); pool.addFirst(it) }
+            }
             val getting = ArrayList<Deferred<Unit>>()
             var failed = 0
-            while (isActive && (pool.isNotEmpty() || getting.any { it.isActive })) {
+            while (isActive && (searching.isActive || pool.isNotEmpty() || getting.any { it.isActive })) {
                 getting.removeAll { !it.isActive }
-                // A few ahead, so there's a choice of tempo, but not so many that they waste your data.
-                while (pool.isNotEmpty() && getting.size < 2 && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
-                    val c = Coming(pool.removeFirst(), true)
+                // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
+                while (pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
+                    // Not all from one site: it may be slow today, or refuse.
+                    val next = if (!starting) 0 else pool.indexOfFirst { s -> coming.count { it.forSet && it.song.site == s.site } < 2 }
+                    if (next < 0) break
+                    val c = Coming(pool.removeAt(next), true)
                     coming += c
                     getting += async {
                         try {
                             val track = fetch(c.song, video, { c.percent = it }, true)
                             mixer.queue += track
                             failed = 0
-                            if (starting) { starting = false; mixer.startSet() }
+                            if (starting) {
+                                starting = false
+                                lastFirst = c.song.url
+                                mixer.startSet()
+                                Log.i("KlipzuDj", "first song after ${SystemClock.elapsedRealtime() - began} ms")
+                            }
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
                             Log.i("KlipzuDj", "skipped ${c.song.site}: ${e.message}")
@@ -315,7 +357,7 @@ class DjOnline(
                     }
                 }
                 if (failed >= GIVE_UP) return@coroutineScope lastProblem
-                delay(300)
+                delay(100)
             }
             if (wish.startsWith("http", true)) break
         }
@@ -333,6 +375,14 @@ class DjOnline(
     }
 
     private companion object {
+        /** What was found for the last wishes, and when, so tapping a mood again needs no search. */
+        val searches = object : LinkedHashMap<Pair<String, Boolean>, Pair<Long, List<DjSong>>>() {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Boolean>, Pair<Long, List<DjSong>>>?) = size > 30
+        }
+        const val KEEP_SEARCH_MS = 3 * 3_600_000L
+        /** The song the last set began with. */
+        var lastFirst: String? = null
+        const val AT_START = 3
         const val AHEAD = 3
         const val GIVE_UP = 6
         const val KEEP_BYTES = 600L * 1024 * 1024

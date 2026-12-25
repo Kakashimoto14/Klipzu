@@ -303,7 +303,7 @@ class DjRemixTest {
     private inner class FakeSongs(val songs: Map<String, List<DjSong>>, val broken: Set<String> = emptySet()) : SongSource {
         val searched = ArrayList<String>()
         val fetched = ArrayList<String>()
-        override suspend fun search(words: String, video: Boolean, limit: Int): List<DjSong> { searched += words; return songs[words].orEmpty() }
+        override suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit): List<DjSong> { searched += words; return songs[words].orEmpty() }
         override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
             fetched += song.title
             onProgress(50)
@@ -317,7 +317,7 @@ class DjRemixTest {
     @Test fun aSetStartsByItselfAndStaysAFewSongsAhead() {
         mayPlay = false // the test player would rush through the song
         val source = FakeSongs(mapOf("party" to (1..12).map { song("Song $it") }), broken = setOf("Song 1"))
-        val online = DjOnline(app, mixer, scope, source) { info(124f, 40) }
+        val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { null })
         online.start(" party ", false)
         settle()
         assertNotNull(mixer.a.track)
@@ -332,11 +332,43 @@ class DjRemixTest {
         assertTrue("Auto DJ goes on with what's there", mixer.autoDj)
     }
 
+    /** One slow site, or one slow song, must not keep you waiting; and what was found and saved is used again. */
+    @Test fun theQuickestSongStartsTheSet() {
+        mayPlay = false
+        val asked = ArrayList<String>()
+        val source = object : SongSource {
+            var searches = 0
+            override suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit): List<DjSong> {
+                searches++
+                val quick = (1..6).map { song("Tube $it") }
+                early(quick)
+                kotlinx.coroutines.delay(400)
+                val more = (1..6).map { song("Cloud $it", site = DjSong.Site.SOUNDCLOUD) }
+                early(more)
+                kotlinx.coroutines.delay(60_000) // a third site that never gets there
+                return quick + more
+            }
+            override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
+                asked += song.title
+                if (song.site == DjSong.Site.YOUTUBE) kotlinx.coroutines.delay(30_000)
+                return SongSource.Got(File(dir, "${com.klipzu.app.dj.EngineSongs.name(song.url, video)}.wav").apply { writeBytes(silence) }, song.title, song.artist)
+            }
+        }
+        val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { info(124f, 20, seconds = 48) to false })
+        online.start("quick", false)
+        settle()
+        assertEquals(setOf("Tube 1", "Tube 2", "Cloud 1"), asked.take(3).toSet())
+        assertEquals("Cloud 1", mixer.a.track?.title)
+        assertTrue("the rest is listened to while it plays", mixer.a.track!!.glance)
+        assertEquals(124f, mixer.a.bpm, 0f)
+        online.stop()
+    }
+
     @Test fun aSetThatCantGetSongsSaysWhy() {
         val names = (1..12).map { "Song $it" }
-        val source = FakeSongs(mapOf("party" to names.map { song(it) }), broken = names.toSet())
-        val online = DjOnline(app, mixer, scope, source) { info(124f, 40) }
-        online.start("party", false)
+        val source = FakeSongs(mapOf("fiesta" to names.map { song(it) }), broken = names.toSet())
+        val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { null })
+        online.start("fiesta", false)
         settle()
         assertEquals("blocked", online.problem)
         assertNull(online.playing)
@@ -344,7 +376,7 @@ class DjRemixTest {
     }
 
     @Test fun aHalfMinutePreviewIsNotASong() {
-        val online = DjOnline(app, mixer, scope, FakeSongs(emptyMap())) { info(124f, 5, seconds = 30) }
+        val online = DjOnline(app, mixer, scope, FakeSongs(emptyMap()), { info(124f, 5, seconds = 30) })
         var problem: String? = null
         online.load(mixer.a, song("Preview", 200), false) { problem = it }
         settle()
@@ -354,7 +386,7 @@ class DjRemixTest {
     }
 
     @Test fun anOnlineSongGoesToTheDeckYouChose() {
-        val online = DjOnline(app, mixer, scope, FakeSongs(emptyMap())) { info(124f, 40) }
+        val online = DjOnline(app, mixer, scope, FakeSongs(emptyMap()), { info(124f, 40) })
         online.load(mixer.b, song("Mine"), false) { throw AssertionError(it) }
         settle()
         assertEquals("Mine", mixer.b.track?.title)

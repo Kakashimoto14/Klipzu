@@ -795,11 +795,63 @@ object Engine {
      * so users can browse videos directly on Home like YouTube without a single ad.
      */
     suspend fun searchVideos(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
-        search("ytsearch", "https://www.youtube.com/", query, limit, secureDns) { "https://www.youtube.com/watch?v=$it" }
+        quickly("YouTube search", "https://www.youtube.com/", secureDns) { songs.searchYouTube(query.trim(), limit) } ?: search("ytsearch", "https://www.youtube.com/", query, limit, secureDns) { "https://www.youtube.com/watch?v=$it" }
 
     /** Songs on SoundCloud, which needs no account either. */
     suspend fun searchSoundCloud(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
-        search("scsearch", "https://soundcloud.com/", query, limit, secureDns) { "https://api.soundcloud.com/tracks/$it" }
+        quickly("SoundCloud search", "https://soundcloud.com/", secureDns) { songs.searchSoundCloud(query.trim(), limit) } ?: search("scsearch", "https://soundcloud.com/", query, limit, secureDns) { "https://api.soundcloud.com/tracks/$it" }
+
+    private val songs by lazy {
+        val prefs = appContext.getSharedPreferences("song_search", Context.MODE_PRIVATE)
+        SongQuick(object : SongQuick.Keys {
+            override var soundcloud: String?
+                get() = prefs.getString("soundcloud", null)
+                set(value) = prefs.edit().putString("soundcloud", value).apply()
+        })
+    }
+
+    /** Does it with the app's own requests, or gives null when yt-dlp should do it. */
+    private suspend fun <T> quickly(what: String, site: String, secureDns: Boolean, how: suspend () -> T): T? {
+        if (!::appContext.isInitialized || !::pluginRoots.isInitialized || dnsFor(site, secureDns) == Dns.ALWAYS) return null
+        val started = System.currentTimeMillis()
+        fun note(result: String) = "quick $what: $result in ${System.currentTimeMillis() - started} ms".let {
+            Log.i(TAG, it)
+            com.klipzu.app.data.Diagnostics.log("songs", it)
+        }
+        return try {
+            how().also { note("ok") }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            note("left to yt-dlp (${e.message ?: e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    /** DJ Studio opened: opens connections early, like [warmUp]. */
+    fun warmUpSongs() {
+        warmUp()
+        scope.launch { if (dnsFor("https://soundcloud.com/", true) != Dns.ALWAYS) runCatching { songs.warmUp() } }
+    }
+
+    /**
+     * Saves a song's sound into [dir] without yt-dlp. [infoFile] is the lookup of a YouTube video, null for a song
+     * from [searchSoundCloud]. Null when yt-dlp should do it.
+     */
+    suspend fun quickSound(url: String, infoFile: String?, dir: File, secureDns: Boolean, onProgress: (Int) -> Unit): File? {
+        val soundcloud = infoFile == null
+        return quickly(if (soundcloud) "SoundCloud song" else "YouTube song", url, secureDns) {
+            val sound = if (soundcloud) songs.soundCloudSound(url) else withContext(Dispatchers.IO) {
+                SongQuick.soundOf(json.parseToJsonElement(File(infoFile!!).readText()).jsonObject)
+            } ?: throw java.io.IOException("no sound on its own")
+            val raw = File(dir, "raw.${sound.ext}")
+            songs.save(sound, raw, onProgress)
+            if (!sound.pieces || sound.ext == "mp3") raw else withContext(Dispatchers.IO) {
+                // Pieces put together play, but can't be moved through: one proper file, with the same sound.
+                File(dir, "song.m4a").also { com.klipzu.app.media.Ffmpeg.run(appContext, listOf("-i", raw.path, "-vn", "-c", "copy", "-movflags", "+faststart", it.path), 60) }
+            }
+        }
+    }
 
     private suspend fun search(
         prefix: String, site: String, query: String, limit: Int, secureDns: Boolean, urlOf: (id: String) -> String,

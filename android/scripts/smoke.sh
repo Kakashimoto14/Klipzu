@@ -126,7 +126,7 @@ live_dj() {
   for i in $(seq 1 45); do adb logcat -d -s KlipzuDj | grep -q "KlipzuDj: mix" && break; sleep 4; done
   $UI shot dj-live-mix; sleep 25
   echo "--- live:"; $UI texts; $UI tap "Stop recording"; sleep 6
-  adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
+  adb logcat -d -s KlipzuDj KlipzuEngine | sed 's/.*Klipzu[DE][a-z]*: //'
   adb logcat -d -s KlipzuDj | grep -q "KlipzuDj: mix" || { echo "the live DJ never mixed"; return 1; }
   # Your own hands: a trick, and a record pulled back so the next song starts.
   $UI tap "Tricks" && $UI tap "Bass drop" && sleep 1 && $UI shot dj-tricks && sleep 6 && $UI tap "Backspin" || { $UI texts; return 1; }

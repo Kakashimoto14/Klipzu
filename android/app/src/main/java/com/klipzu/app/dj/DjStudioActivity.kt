@@ -94,6 +94,7 @@ class DjStudioActivity : ComponentActivity() {
 
         mixer = DjMixer(this, lifecycleScope, ::requestFocus) { Toast.makeText(this, getString(R.string.dj_cant_play, it.title), Toast.LENGTH_LONG).show() }
         online = DjOnline(this, mixer, lifecycleScope)
+        com.klipzu.app.engine.Engine.warmUpSongs()
         session = MediaSession.Builder(this, mixer.a.player).setId("dj-studio")
             .setSessionActivity(
                 PendingIntent.getActivity(
