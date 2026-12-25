@@ -1,7 +1,7 @@
-Klipzu 1.5.1 is all fixes and polish:
+Klipzu 1.6.0 is a big one:
 
-- Interrupted downloads carry on where they stopped, and the progress bar moves steadily.
-- Wi-Fi only, background music and the DJ Studio's sound are fixed.
-- The Browser no longer crashes on some pages.
-- Filipino now covers the whole app.
-- A photo that can't be opened says so instead of showing a black screen.
+- YouTube links are looked up faster, without an account, and start as soon as you open Klipzu with a copied link.
+- DJ Studio is rebuilt: Live DJ finds and remixes songs for you, with beat sync, gapless loops, scratching, one-tap tricks, genre presets and mix recording.
+- Watermark Studio removes just the mark instead of blurring the whole box, on videos and photos, and remembers your usual spots.
+- The Browser has a start page with bookmarks and recent pages, and can save photos.
+- Errors say what really happened, and only ask you to sign in when a post is private or age-restricted.
