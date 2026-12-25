@@ -2,6 +2,7 @@
 
   dj_check.py make DIR     write smoke-a.wav (128 BPM, 1 kHz blips) and smoke-b.wav (120 BPM, 2.5 kHz blips)
   dj_check.py check FILE   both songs are in the recording, and their beats fall together while they overlap
+  dj_check.py sound FILE   the recording has no holes
 """
 import subprocess, sys, wave
 import numpy as np
@@ -35,10 +36,22 @@ def beats(x, tone):
     return starts[np.insert(np.diff(starts) > 0.2, 0, True)] if len(starts) else starts
 
 
-def check(path):
+def read(path):
     import imageio_ffmpeg
     raw = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-i", path, "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"], capture_output=True, check=True).stdout
-    x = np.frombuffer(raw, "<i2") / 32768
+    return np.frombuffer(raw, "<i2") / 32768
+
+
+def sound(path):
+    x = read(path)
+    loud = np.sqrt([np.mean(p ** 2) for p in np.array_split(x, max(1, len(x) // RATE))])
+    print(f"recorded {len(x) / RATE:.1f} s, loudness of each second:", " ".join(f"{20 * np.log10(v + 1e-6):.0f}" for v in loud))
+    if len(loud) < 20 or np.mean(loud[1:-1] < 0.003) > 0.1:
+        sys.exit("the recording has holes")
+
+
+def check(path):
+    x = read(path)
     a, b = beats(x, A), beats(x, B)
     print(f"recorded {len(x) / RATE:.1f} s, {len(a)} beats of A, {len(b)} beats of B, loudest {np.abs(x).max():.2f}")
     if len(x) < RATE * 25 or len(a) < 20 or len(b) < 20:
@@ -58,4 +71,4 @@ def check(path):
         sys.exit("the beats don't fall together")
 
 
-make(sys.argv[2]) if sys.argv[1] == "make" else check(sys.argv[2])
+{"make": make, "check": check, "sound": sound}[sys.argv[1]](sys.argv[2])

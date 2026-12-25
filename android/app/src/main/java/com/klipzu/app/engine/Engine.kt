@@ -625,19 +625,22 @@ object Engine {
     }
 
     /** Downloads just the sound of a post (a photo post's music), as the site has it. Null if there's none. */
-    suspend fun downloadSound(url: String, secureDns: Boolean, extras: RequestExtras?, infoFile: String?, outDir: File): File? =
+    suspend fun downloadSound(
+        url: String, secureDns: Boolean, extras: RequestExtras?, infoFile: String?, outDir: File,
+        format: String = "ba/b", processId: String? = null, onProgress: ((Tick) -> Unit)? = null,
+    ): File? =
         withContext(Dispatchers.IO) {
             ready()
             val mode = dnsFor(url, secureDns)
             val info = infoFile?.let(::File)?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() < infoTtlFor(url) }
             suspend fun attempt(useInfo: File?): File? {
                 val request = (if (useInfo != null) baseRequest(url, mode, extras, loadInfo = useInfo) else baseRequest(url, mode, extras)).apply {
-                    addOption("-f", "ba/b")
+                    addOption("-f", format)
                     addOption("-o", File(outDir, "sound.%(ext)s").absolutePath)
                     addOption("--no-mtime")
                 }
                 return try {
-                    exec(request)
+                    exec(request, processId, onProgress)
                     outDir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("sound.") && !it.name.endsWith(".part") }
                 } catch (e: EngineException) {
                     Log.i(TAG, "no sound: ${e.raw?.take(200)}")
@@ -666,12 +669,21 @@ object Engine {
      * so users can browse videos directly on Home like YouTube without a single ad.
      */
     suspend fun searchVideos(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
+        search("ytsearch", "https://www.youtube.com/", query, limit, secureDns) { "https://www.youtube.com/watch?v=$it" }
+
+    /** Songs on SoundCloud, which needs no account either. */
+    suspend fun searchSoundCloud(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
+        search("scsearch", "https://soundcloud.com/", query, limit, secureDns) { "https://api.soundcloud.com/tracks/$it" }
+
+    private suspend fun search(
+        prefix: String, site: String, query: String, limit: Int, secureDns: Boolean, urlOf: (id: String) -> String,
+    ): List<SearchVideo> =
         withContext(Dispatchers.IO) {
             ready()
             val cleaned = query.trim()
             if (cleaned.isEmpty()) return@withContext emptyList()
-            val target = "ytsearch${limit.coerceIn(5, 40)}:$cleaned"
-            val mode = dnsFor("https://www.youtube.com/", secureDns)
+            val target = "$prefix${limit.coerceIn(5, 40)}:$cleaned"
+            val mode = dnsFor(site, secureDns)
             val req = YoutubeDLRequest(target).apply {
                 addOption("--dump-single-json")
                 addOption("--flat-playlist")
@@ -695,7 +707,7 @@ object Engine {
                     ?: (obj["webpage_url"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 val fullUrl = when {
                     rawUrl != null && rawUrl.startsWith("http", ignoreCase = true) -> rawUrl
-                    else -> "https://www.youtube.com/watch?v=$id"
+                    else -> urlOf(id)
                 }
                 val channel = (obj["channel"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                     ?: (obj["uploader"] as? kotlinx.serialization.json.JsonPrimitive)?.content
@@ -704,7 +716,7 @@ object Engine {
                 val thumbFromArr = (obj["thumbnails"] as? kotlinx.serialization.json.JsonArray)
                     ?.mapNotNull { (it as? JsonObject)?.get("url")?.let { u -> (u as? kotlinx.serialization.json.JsonPrimitive)?.content } }
                     ?.lastOrNull { it.startsWith("http", ignoreCase = true) }
-                val thumb = thumbFromArr ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+                val thumb = thumbFromArr ?: if (prefix == "ytsearch") "https://i.ytimg.com/vi/$id/hqdefault.jpg" else ""
                 SearchVideo(
                     id = id,
                     title = title,

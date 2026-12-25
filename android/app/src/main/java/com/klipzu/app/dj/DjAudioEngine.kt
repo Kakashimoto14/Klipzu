@@ -127,12 +127,14 @@ data class DjFxParams(
     val bpm: Int = 124,
     /** Takes the bass out for a while (0f..1f): two bass lines at once sound muddy during an automatic mix. */
     val bassOut: Float = 0f,
+    /** Silences the song itself (0f..1f) while its echo rings on. */
+    val cut: Float = 0f,
 ) {
     val isBypass: Boolean
         get() = !killLow && !killMid && !killHigh &&
             abs(low) < 0.01f && abs(mid) < 0.01f && abs(high) < 0.01f &&
             bassBoost < 0.01f && spatialWidth < 0.01f && abs(filterSweep) < 0.02f &&
-            echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f
+            echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f && cut < 0.01f
 }
 
 /**
@@ -190,6 +192,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private var curFlanger = 0f
     private var curReverb = 0f
     private var curWidth = 0f
+    private var curCut = 0f
     private val smoothAlpha = (1.0 - exp(-1.0 / (0.012 * sampleRate))).toFloat()
 
     fun configure(p: DjFxParams) {
@@ -247,6 +250,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         val targetFlanger = p.flangerWet.coerceIn(0f, 0.85f)
         val targetReverb = p.reverbWet.coerceIn(0f, 0.85f)
         val targetWidth = p.spatialWidth.coerceIn(0f, 1f)
+        val targetCut = p.cut.coerceIn(0f, 1f)
 
         var idx = 0
         for (f in 0 until frames) {
@@ -254,10 +258,11 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             curFlanger += (targetFlanger - curFlanger) * smoothAlpha
             curReverb += (targetReverb - curReverb) * smoothAlpha
             curWidth += (targetWidth - curWidth) * smoothAlpha
+            curCut += (targetCut - curCut) * smoothAlpha
 
             // 1. Per-channel 3-band EQ, Sub-Bass, and DJ Filter Sweep
             for (c in 0 until ch) {
-                var x = buf[idx + c].toDouble()
+                var x = buf[idx + c].toDouble() * (1f - curCut)
                 x = eqLow.step(x, c)
                 x = eqMid.step(x, c)
                 x = eqHigh.step(x, c)

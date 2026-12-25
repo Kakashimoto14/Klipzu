@@ -834,3 +834,35 @@ dj_leave_text_rec	Closing DJ Studio stops both decks and saves your recording.	T
 dj_leave_stop	Stop and close	Ihinto at isara
 dj_leave_stay	Keep playing	Ituloy
 dj_mic	Mic	Mic
+dj_online	Online	Online
+dj_search_online	Search songs and videos online	Maghanap ng kanta at video online
+dj_online_hint	Type a song, an artist or a link, then tap Search on your keyboard. Songs come from YouTube and SoundCloud.	I-type ang kanta, artist o link, saka i-tap ang Search sa keyboard. Galing sa YouTube at SoundCloud ang mga kanta.
+dj_searching	Searching…	Naghahanap…
+dj_getting	Getting %1$s · %2$d%%	Kinukuha ang %1$s · %2$d%%
+dj_song_failed	This song can't be downloaded. Try another one.	Hindi ma-download ang kantang ito. Subukan ang iba.
+dj_wifi_only	You're not on Wi-Fi, and Klipzu is set to download on Wi-Fi only.	Wala ka sa Wi-Fi, at nakatakda ang Klipzu na mag-download lang sa Wi-Fi.
+dj_live	Live DJ	Live DJ
+dj_live_hint	What should I play?	Ano ang patutugtugin ko?
+dj_live_start	Start the DJ	Simulan ang DJ
+dj_live_stop	Stop	Ihinto
+dj_live_finding	Finding songs for you…	Naghahanap ng mga kanta para sa iyo…
+dj_live_on	On air	Naka-ere
+dj_live_video	Play music videos	Magpatugtog ng music video
+dj_live_video_desc	For the party stage. Uses more data.	Para sa party stage. Mas maraming data ang gamit.
+dj_set_nothing	Nothing found for "%1$s".	Walang nakita para sa "%1$s".
+dj_set_over	That was the last song I could find. Ask for something else.	Iyon na ang huling kantang nakita ko. Humiling ng iba.
+dj_remix	Remix	Remix
+dj_remix_desc	Starts at the best part of each song and adds loops, filters, echoes and drops.	Nagsisimula sa pinakamagandang parte ng bawat kanta at nagdadagdag ng loop, filter, echo at drop.
+dj_length	Play each song for	Tagal ng bawat kanta
+dj_length_short	1 min	1 min
+dj_length_medium	2 min	2 min
+dj_length_whole	Whole song	Buong kanta
+dj_now_blend	Blending two songs	Pinaghahalo ang dalawang kanta
+dj_now_filter	Filter mix	Filter mix
+dj_now_build	Building up to the drop	Papunta sa drop
+dj_now_echo_out	Echo out	Echo out
+dj_now_bass	Taking the bass out	Inaalis ang bass
+dj_now_sweep	Filter sweep	Filter sweep
+dj_now_jet	Jet sweep	Jet sweep
+dj_now_echo	Echo	Echo
+dj_now_stutter	Stutter	Stutter

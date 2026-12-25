@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -43,13 +45,17 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -73,21 +79,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.klipzu.app.R
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.theme.Space
-import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** What the console needs from its screen. */
 class DjActions(
@@ -104,8 +114,8 @@ private enum class DjTab(val label: Int) {
 }
 
 @Composable
-fun DjConsole(mixer: DjMixer, actions: DjActions, onStage: () -> Unit) {
-    var tab by rememberSaveable { mutableStateOf(DjTab.LOOPS) }
+fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () -> Unit) {
+    var tab by rememberSaveable { mutableStateOf(DjTab.AUTO) }
     val playing = mixer.a.isPlaying || mixer.b.isPlaying
     KeepMoving(mixer, playing)
     val wide = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
@@ -121,7 +131,7 @@ fun DjConsole(mixer: DjMixer, actions: DjActions, onStage: () -> Unit) {
                         DeckPanel(mixer.a, mixer, actions, Modifier.weight(0.82f).fillMaxHeight(), DeckSize.FILL)
                         Column(Modifier.weight(1.36f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Tabs(tab) { tab = it }
-                            Column(Modifier.fillMaxWidth().weight(1f).panel().verticalScroll(rememberScrollState())) { TabContent(tab, mixer, actions) }
+                            Column(Modifier.fillMaxWidth().weight(1f).panel().verticalScroll(rememberScrollState())) { TabContent(tab, mixer, online, actions) }
                             MixRow(mixer, actions)
                         }
                         DeckPanel(mixer.b, mixer, actions, Modifier.weight(0.82f).fillMaxHeight(), DeckSize.FILL)
@@ -148,7 +158,7 @@ fun DjConsole(mixer: DjMixer, actions: DjActions, onStage: () -> Unit) {
                     Column(
                         Modifier.fillMaxWidth().then(if (tiny) Modifier else Modifier.weight(1f)).padding(bottom = Space.s).panel()
                             .then(if (tiny) Modifier else Modifier.verticalScroll(rememberScrollState())),
-                    ) { TabContent(tab, mixer, actions) }
+                    ) { TabContent(tab, mixer, online, actions) }
                 }
             }
         }
@@ -244,8 +254,10 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
         ) {
             Text(d.id, style = MaterialTheme.typography.titleSmall, color = d.accent, fontWeight = FontWeight.Black)
             Column(Modifier.weight(1f)) {
-                Text(d.track?.title ?: stringResource(R.string.dj_tap_load), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!fill) d.track?.artist?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                val coming = d.coming
+                Text(coming?.let { stringResource(R.string.dj_getting, it.song.title, it.percent) } ?: d.track?.title ?: stringResource(R.string.dj_tap_load), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (coming != null) LinearProgressIndicator({ coming.percent / 100f }, Modifier.fillMaxWidth().padding(top = 3.dp).height(3.dp), color = d.accent, trackColor = DjColors.line, drawStopIndicator = {})
+                else if (!fill) d.track?.artist?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.dj_load_deck, d.id), Modifier.size(18.dp), tint = DjColors.quiet)
         }
@@ -329,13 +341,13 @@ private fun Tabs(selected: DjTab, onSelect: (DjTab) -> Unit) {
 }
 
 @Composable
-private fun TabContent(tab: DjTab, mixer: DjMixer, actions: DjActions) = when (tab) {
+private fun TabContent(tab: DjTab, mixer: DjMixer, online: DjOnline, actions: DjActions) = when (tab) {
     DjTab.LOOPS -> Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         for (d in mixer.decks) LoopsPanel(d, mixer, Modifier.weight(1f))
     }
     DjTab.FX -> FxPanel(mixer)
     DjTab.PADS -> PadsPanel(mixer)
-    DjTab.AUTO -> AutoDjPanel(mixer, actions)
+    DjTab.AUTO -> AutoDjPanel(mixer, online, actions)
     DjTab.MIC -> MicPanel(mixer, actions)
 }
 
@@ -504,19 +516,79 @@ private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit
 
 // ---- Auto DJ ----
 
+/** Moods to start a set with one tap: their name, and what is searched for. */
+private val Moods = listOf(
+    "Budots" to "budots remix", "OPM" to "OPM hits", "EDM" to "EDM festival", "Hip-hop" to "hip hop party", "K-pop" to "kpop dance",
+    "80s" to "80s disco", "Reggae" to "reggae remix", "House" to "house music", "Chill" to "chill lofi",
+)
+
+/** Say what you want to hear; the DJ finds the songs online and mixes them. */
 @Composable
-private fun AutoDjPanel(mixer: DjMixer, actions: DjActions) {
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        fun turn(on: Boolean) { if (!mixer.switchAutoDj(on)) actions.say(R.string.dj_auto_nothing) }
-        Row(
-            Modifier.fillMaxWidth().toggleable(mixer.autoDj, role = Role.Switch, onValueChange = ::turn),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
-        ) {
+private fun LiveDj(mixer: DjMixer, online: DjOnline) {
+    var wish by rememberSaveable { mutableStateOf("") }
+    var video by rememberSaveable { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val accent = MaterialTheme.colorScheme.primary
+    fun start(words: String) { keyboard?.hide(); online.start(words, video) }
+    Text(stringResource(R.string.dj_live), style = MaterialTheme.typography.titleMedium)
+    val playing = online.playing
+    if (playing != null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Rounded.AutoAwesome, null, tint = accent)
             Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.dj_tab_auto), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.dj_auto_desc), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+                Text(playing, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    stringResource(if (online.starting) R.string.dj_live_finding else mixer.doing ?: R.string.dj_live_on),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = accent,
+                )
             }
-            Switch(mixer.autoDj, null)
+            DjButton(online::stop, Modifier.width(88.dp), stringResource(R.string.dj_live_stop))
+        }
+    } else {
+        OutlinedTextField(
+            wish, { wish = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape,
+            placeholder = { Text(stringResource(R.string.dj_live_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            trailingIcon = { if (wish.isNotBlank()) IconButton({ start(wish) }) { Icon(Icons.Rounded.PlayArrow, stringResource(R.string.dj_live_start), tint = accent) } },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { start(wish) }),
+        )
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((name, words) in Moods) DjButton({ wish = words; start(words) }, Modifier.width(84.dp), name)
+        }
+        online.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFF9C94)) }
+        SwitchRow(stringResource(R.string.dj_live_video), stringResource(R.string.dj_live_video_desc), video) { video = it }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, about: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(about, style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+        }
+        Switch(on, null)
+    }
+}
+
+@Composable
+private fun AutoDjPanel(mixer: DjMixer, online: DjOnline, actions: DjActions) {
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LiveDj(mixer, online)
+        HorizontalDivider(color = DjColors.line)
+        SwitchRow(stringResource(R.string.dj_tab_auto), stringResource(R.string.dj_auto_desc), mixer.autoDj) { on ->
+            if (!on) online.stop()
+            if (!mixer.switchAutoDj(on)) actions.say(R.string.dj_auto_nothing)
+        }
+        SwitchRow(stringResource(R.string.dj_remix), stringResource(R.string.dj_remix_desc), mixer.remix) { mixer.remix = it }
+        if (mixer.remix) {
+            PanelLabel(stringResource(R.string.dj_length))
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                SongLength.entries.forEach { l -> DjButton({ mixer.songLength = l }, Modifier.weight(1f), stringResource(l.label), on = mixer.songLength == l, accent = MaterialTheme.colorScheme.primary) }
+            }
         }
         PanelLabel(stringResource(R.string.dj_mix_length))
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -532,7 +604,13 @@ private fun AutoDjPanel(mixer: DjMixer, actions: DjActions) {
                 Text(stringResource(R.string.dj_add_songs), style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (mixer.queue.isEmpty()) Text(stringResource(R.string.dj_up_next_empty), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+        online.coming.forEach { c ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.dj_getting, c.song.title, c.percent), style = MaterialTheme.typography.bodyMedium, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (mixer.queue.isEmpty() && online.coming.isEmpty()) Text(stringResource(R.string.dj_up_next_empty), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
         mixer.queue.forEachIndexed { i, t ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("${i + 1}", Modifier.width(20.dp), style = MaterialTheme.typography.labelMedium, color = DjColors.quiet)

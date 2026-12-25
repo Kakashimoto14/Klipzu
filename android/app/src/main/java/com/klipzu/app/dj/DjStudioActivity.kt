@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 @OptIn(UnstableApi::class)
 class DjStudioActivity : ComponentActivity() {
     private lateinit var mixer: DjMixer
+    private lateinit var online: DjOnline
     private var session: MediaSession? = null
 
     private val audioManager by lazy { getSystemService(AudioManager::class.java) }
@@ -92,6 +93,7 @@ class DjStudioActivity : ComponentActivity() {
         runCatching { if (MusicPlayer.state.value.isPlaying) MusicPlayer.toggle() }
 
         mixer = DjMixer(this, lifecycleScope, ::requestFocus) { Toast.makeText(this, getString(R.string.dj_cant_play, it.title), Toast.LENGTH_LONG).show() }
+        online = DjOnline(this, mixer, lifecycleScope)
         session = MediaSession.Builder(this, mixer.a.player).setId("dj-studio")
             .setSessionActivity(
                 PendingIntent.getActivity(
@@ -127,7 +129,7 @@ class DjStudioActivity : ComponentActivity() {
         BackHandler(stage || playing || mixer.recording) { if (stage) stage = false else leaving = true }
         if (stage) PartyStage(mixer) { stage = false }
         else DjConsole(
-            mixer,
+            mixer, online,
             DjActions(
                 back = { if (playing || mixer.recording) leaving = true else finish() },
                 pick = { picking = Picking(it) },
@@ -148,6 +150,11 @@ class DjStudioActivity : ComponentActivity() {
                     val track = DjTrack(m)
                     if (p.deck != null) { mixer.load(p.deck, track); picking = null }
                     else if (!mixer.queue.removeAll { it.uri == m.uri }) mixer.queue += track
+                },
+                online = online,
+                onPickOnline = { song, video ->
+                    val failed = { why: String -> Toast.makeText(this, "${song.title}: $why", Toast.LENGTH_LONG).show() }
+                    if (p.deck != null) { online.load(p.deck, song, video, failed); picking = null } else online.toggleNext(song, video, failed)
                 },
                 onDismiss = { picking = null },
             )
