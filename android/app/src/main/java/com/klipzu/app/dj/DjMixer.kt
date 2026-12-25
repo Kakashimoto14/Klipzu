@@ -308,6 +308,9 @@ class DjMixer(
     var output by mutableStateOf<Int?>(null)
         private set
     private var outputDevice: AudioDeviceInfo? = null
+    /** Where the music is sent now, or null for where Android wants it. */
+    private var sentTo: AudioDeviceInfo? = null
+    private val hold = SpeakerHold()
     private var inCall = false
     private var afterCall: Job? = null
 
@@ -339,6 +342,7 @@ class DjMixer(
             if (d.player.audioAttributes != sound) d.player.setAudioAttributes(sound, false)
             d.player.setPreferredAudioDevice(device)
         }
+        sentTo = device
         pads.device = device
         pads.inCall = join
         mic.voiceOn = voiceDevice ?: device
@@ -361,8 +365,10 @@ class DjMixer(
 
     /** A speaker you chose is gone. */
     private fun checkSpeakers(all: List<AudioEndpoint>) {
-        if (output != null && all.none { it.id == output }) playOn(null)
-        if (voiceOutput != null && all.none { it.id == voiceOutput }) voiceOn(null)
+        // Android may give the same speaker a new number while it plays.
+        fun find(id: Int, was: AudioDeviceInfo?) = all.firstOrNull { it.id == id } ?: all.firstOrNull { it.deviceInfo.type == was?.type && it.deviceInfo.productName?.toString() == was.productName?.toString() }
+        output?.let { id -> find(id, outputDevice).let { if (it?.id != id && (it != null || outputDevice?.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)) playOn(it) } }
+        voiceOutput?.let { id -> find(id, voiceDevice).let { if (it?.id != id && (it != null || voiceDevice?.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)) voiceOn(it) } }
     }
 
     /** 0f = only A, 1f = only B. */
@@ -1338,6 +1344,7 @@ class DjMixer(
                 d.loopBase = back - done
             }
         }
+        hold.keep(sentTo?.takeIf { decks.any { it.player.playWhenReady } })
         decks.forEach(::keepBeat)
         decks.forEach(::stepEnding)
         stepTrick()
@@ -1355,6 +1362,7 @@ class DjMixer(
         fade = null
         speaker.stop()
         recorder.stop()
+        hold.keep(null)
         decks.forEach { it.analysis?.cancel(); it.fetching?.cancel(); it.player.release() }
         mic.stopMonitoringDevices()
         pads.release()

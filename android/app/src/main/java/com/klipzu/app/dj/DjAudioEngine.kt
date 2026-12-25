@@ -966,6 +966,8 @@ class PartyMicRouter(
         val rawOut = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         _outputs.value = rawOut
             .filter { it.type in SUPPORTED_OUTPUT_TYPES }
+            // The phone call side of a headset is not a second speaker, and music doesn't play there.
+            .filter { out -> out.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO || rawOut.none { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP } }
             .distinctBy { it.id }
             .map { info ->
                 AudioEndpoint(

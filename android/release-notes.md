@@ -17,3 +17,4 @@ Klipzu 1.7.1 gives you a much better DJ:
 - Go back to the rest of Klipzu while DJ Studio keeps playing. A bar at the bottom brings you back.
 - Full screen videos show the whole picture, and a button turns the screen.
 - With a Bluetooth speaker connected, the phone or a wired speaker can play too (under Mic).
+- The speaker you choose stays chosen: the music no longer hops between the phone and your earbuds.
