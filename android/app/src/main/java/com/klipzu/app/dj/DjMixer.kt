@@ -225,6 +225,9 @@ internal class BeatJump {
     fun forget() { jumped = false }
 }
 
+/** The most a song's speed changes to catch the beat while nobody hears it. */
+private const val HURRY = 0.4f
+
 /**
  * How much faster (or slower, below 0) a song plays to make up for being [off] ms behind the beat, and for how many ms.
  * It may hurry while nobody hears it, which is for [silent] ms more. After that it takes its time, so the change isn't heard.
@@ -232,7 +235,7 @@ internal class BeatJump {
 internal fun beatNudge(off: Float, silent: Long): Pair<Float, Long> {
     val hurry = silent > 500
     // In silence it's quick, so there is time to look again before the song is heard.
-    val by = if (hurry) (abs(off) / 800f).coerceIn(0.02f, 0.4f) else (abs(off) / 1_500f).coerceIn(0.02f, 0.04f)
+    val by = if (hurry) (abs(off) / 800f).coerceIn(0.02f, HURRY) else (abs(off) / 1_500f).coerceIn(0.02f, 0.04f)
     val ms = (abs(off) / by).toLong()
     return (if (off > 0) by else -by) to if (hurry) min(ms, silent) else ms
 }
@@ -847,7 +850,7 @@ class DjMixer(
         when {
             abs(off) < 15f -> d.settleAt = t + 2_000
             // A jump stops the sound for a moment, and how long nobody knows: only when a change of speed would take too long.
-            abs(off) > (if (anchor != null) FAR_OFF else 90f) && d.jumpsLeft > 0 -> {
+            abs(off) > (if (anchor != null) max(FAR_OFF, silent * HURRY) else 90f) && d.jumpsLeft > 0 -> {
                 d.jumpsLeft--
                 d.jumping = true
                 d.player.seekTo((d.player.currentPosition + d.jump.aim(off) * d.speed).toLong().coerceAtLeast(0))
@@ -1078,7 +1081,7 @@ class DjMixer(
         // Still loading: rather mix a little later than into silence.
         if (!f.checked && pos >= f.at - 1.5f * f.beat) {
             f.checked = true
-            if (!f.to.isPlaying && f.from.durMs - pos > 20_000) { cancelFade(); return }
+            if (!f.to.isPlaying && !f.to.jumping && f.from.durMs - pos > 20_000) { cancelFade(); return }
         }
         val x = ((pos - f.at) / (f.end - f.at)).coerceIn(0f, 1f)
         share(f.started && x > 0f && x < 1f && f.mix?.apart != true)

@@ -177,6 +177,19 @@ class DjMixerTest {
         assertFalse("singing doesn't lower the music by itself", mixer.autoDuck)
     }
 
+    /** The next song started so late that it jumped, and the moment of the jump called the whole mix off. */
+    @Test fun aJumpToTheBeatDoesntCallOffTheMix() {
+        mixer.a.with("a", 128f); mixer.b.with("b", 120f)
+        mixer.b.isPlaying = false
+        mixer.a.durMs = 200_000
+        mixer.mixNow()
+        assertTrue(mixer.mixing)
+        // It's jumping for the whole time until it should be heard.
+        mixer.b.jumping = true
+        repeat(300) { if (mixer.crossfader == 0f) pass(50) }
+        assertTrue("the mix went on", mixer.mixing && mixer.crossfader > 0f)
+    }
+
     @Test
     fun aSongHurriesToTheBeatOnlyWhileNobodyHearsIt() {
         val (fast, ms) = beatNudge(415f, 3_000)
