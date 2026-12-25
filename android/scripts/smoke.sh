@@ -126,7 +126,6 @@ if part mix; then
     $UI tap "What should I play" && adb shell input text "palayo%ssa%smundo" && adb shell input keyevent KEYCODE_ENTER || return
     for i in $(seq 1 20); do [ "$(adb logcat -d -s KlipzuDj | grep -c 'got a song')" -ge 3 ] && break; sleep 3; done
     adb shell input swipe 500 1900 500 1300 300; sleep 1
-    adb shell input swipe 500 1900 500 1300 300; sleep 1
     echo "--- after one song:"; $UI texts; $UI shot dj-one-song
     # Another order, by hand. There may be no songs to move here, so this is only shown too.
     if $UI drag "Move " 0 170; then sleep 2; echo "--- after moving the first song down:"; $UI texts; $UI shot dj-queue; fi

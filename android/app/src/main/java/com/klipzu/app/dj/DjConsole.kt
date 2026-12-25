@@ -717,6 +717,29 @@ private fun AutoDjPanel(mixer: DjMixer, online: DjOnline, actions: DjActions) {
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         LiveDj(mixer, online)
         HorizontalDivider(color = DjColors.line)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.dj_up_next), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Row(
+                Modifier.heightIn(min = 44.dp).clip(ControlShape).background(DjColors.control).clickable(role = Role.Button, onClick = actions.addToQueue).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                Text(stringResource(R.string.dj_add_songs), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        val songs = mixer.coming
+        if (songs.isEmpty() && online.coming.isEmpty()) Text(stringResource(R.string.dj_up_next_empty), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+        if (songs.isNotEmpty()) {
+            Text(stringResource(R.string.dj_up_next_how), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+            UpNext(mixer, songs)
+        }
+        online.coming.forEach { c ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.dj_getting, c.song.title, c.percent), style = MaterialTheme.typography.bodyMedium, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        HorizontalDivider(color = DjColors.line)
         SwitchRow(stringResource(R.string.dj_tab_auto), stringResource(R.string.dj_auto_desc), mixer.autoDj) { on ->
             if (!on) online.stop()
             if (!mixer.switchAutoDj(on)) actions.say(R.string.dj_auto_nothing)
@@ -732,28 +755,6 @@ private fun AutoDjPanel(mixer: DjMixer, online: DjOnline, actions: DjActions) {
         PanelLabel(stringResource(R.string.dj_mix_length))
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             listOf(8, 16, 32, 64).forEach { n -> DjButton({ mixer.mixBeats = n }, Modifier.weight(1f), "$n", on = mixer.mixBeats == n, accent = MaterialTheme.colorScheme.primary) }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.dj_up_next), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            Row(
-                Modifier.heightIn(min = 44.dp).clip(ControlShape).background(DjColors.control).clickable(role = Role.Button, onClick = actions.addToQueue).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
-                Text(stringResource(R.string.dj_add_songs), style = MaterialTheme.typography.labelMedium)
-            }
-        }
-        online.coming.forEach { c ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text(stringResource(R.string.dj_getting, c.song.title, c.percent), style = MaterialTheme.typography.bodyMedium, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        val songs = mixer.coming
-        if (songs.isEmpty() && online.coming.isEmpty()) Text(stringResource(R.string.dj_up_next_empty), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
-        if (songs.isNotEmpty()) {
-            Text(stringResource(R.string.dj_up_next_how), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
-            UpNext(mixer, songs)
         }
     }
 }
