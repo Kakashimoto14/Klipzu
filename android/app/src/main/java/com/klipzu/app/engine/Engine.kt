@@ -401,11 +401,24 @@ object Engine {
 
     private val quick by lazy {
         val prefs = appContext.getSharedPreferences("youtube_visit", Context.MODE_PRIVATE)
-        YouTubeQuick(object : YouTubeQuick.Visits {
+        val visits = object : YouTubeQuick.Visits {
             override var visitor: String?
                 get() = prefs.getString("visitor", null)
-                set(value) = prefs.edit().putString("visitor", value).apply()
-        })
+                set(value) { if (value != visitor) prefs.edit().putString("visitor", value).apply() }
+            override var manifests: Boolean
+                get() = prefs.getBoolean("manifests", false)
+                set(value) { if (value != manifests) prefs.edit().putBoolean("manifests", value).apply() }
+        }
+        YouTubeQuick(visits, later = { check -> scope.launch { check() } })
+    }
+
+    /** Klipzu came to the front: get ready for the link that is probably on the clipboard. */
+    fun warmUp() {
+        if (!::appContext.isInitialized) return
+        scope.launch {
+            val site = "https://www.youtube.com/"
+            if (dnsFor(site, true) != Dns.ALWAYS && !com.klipzu.app.data.SiteCookies.isSignedIn(site)) runCatching { quick.warmUp() }
+        }
     }
 
     /** See [YouTubeQuick]. Null when yt-dlp should do it: an account to use, a blocked site, or no plain answer. */
@@ -414,7 +427,9 @@ object Engine {
         if (com.klipzu.app.data.SiteCookies.cookieHeaderFor(url) != null) return null
         val started = System.currentTimeMillis()
         return quick.lookup(url).also {
-            Log.i(TAG, "quick YouTube lookup: ${if (it != null) "ok" else "left to yt-dlp (${quick.reason(url)})"} in ${System.currentTimeMillis() - started} ms")
+            val how = "quick YouTube lookup: ${if (it != null) "ok" else "left to yt-dlp (${quick.reason(url)})"} in ${System.currentTimeMillis() - started} ms"
+            Log.i(TAG, how)
+            com.klipzu.app.data.Diagnostics.log("lookup", how)
         }
     }
 
@@ -599,6 +614,17 @@ object Engine {
                 Log.i(TAG, "download from saved lookup failed, asking the site again: ${e.raw?.take(200)}")
                 outDir.listFiles()?.forEach { it.deleteRecursively() }
                 forget(url)
+                if (Errors.isExpiredCdn(e.raw) && YouTubeQuick.videoId(url) != null) {
+                    // YouTube stopped trusting this visit: one more quick lookup with a new one.
+                    quick.distrust()
+                    val again = quickYouTube(url, secureDns)?.let { runCatching { saveInfo(url, it.toString()) }.getOrNull() }
+                    if (again != null) try {
+                        return@withContext runAndVerify(formatId, formatHasAudio, options, mode, again)
+                    } catch (e2: EngineException) {
+                        if (Partials.keep(outDir, e2, isOnline())) throw e2.asNetworkError()
+                        outDir.listFiles()?.forEach { it.deleteRecursively() }
+                    }
+                }
             }
         }
         try {

@@ -31,17 +31,42 @@ import java.util.concurrent.TimeUnit
 class YouTubeQuick(
     private val visits: Visits,
     private val site: String = "https://www.youtube.com",
+    private val manifestSite: String = "https://manifest.googlevideo.com",
+    /** Runs a check that needn't hold the answer up. */
+    private val later: (() -> Unit) -> Unit = { it() },
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     /** Where the visitor id that worked is kept between runs. */
     interface Visits {
         var visitor: String?
+        /** YouTube answered with a streaming manifest last time, so [warmUp] greets that server too. */
+        var manifests: Boolean
     }
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build()
 
     @Volatile private var pausedUntil = 0L
+    @Volatile private var warmedAt = Long.MIN_VALUE
+
+    /**
+     * Opens the connections a lookup needs, so a link found a moment later skips that wait. Only
+     * when YouTube was used in Klipzu before: opening the app shouldn't contact it otherwise.
+     */
+    fun warmUp() {
+        if (visits.visitor == null || (warmedAt != Long.MIN_VALUE && now() - warmedAt < WARM_MS)) return
+        warmedAt = now()
+        val quiet = object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = Unit
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) = response.close()
+        }
+        for (url in listOfNotNull("$site/generate_204", "$manifestSite/generate_204".takeIf { visits.manifests })) {
+            http.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).enqueue(quiet)
+        }
+    }
+
+    /** The streams of a lookup turned out to be refused: the next one begins another visit. */
+    fun distrust() { visits.visitor = null }
 
     /** Why the last lookup of a video was left to yt-dlp, for the error's Details. */
     private val reasons = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -67,7 +92,8 @@ class YouTubeQuick(
         var turnedDown = ""
         repeat(VISITS) {
             val current = visitor ?: newVisitor()
-            val answer = player(id, current)
+            val text = player(id, current)
+            val answer = Json.parseToJsonElement(text) as JsonObject
             val status = answer.obj("playabilityStatus")
             val why = listOfNotNull(status?.str("status"), status?.str("reason")).joinToString(": ")
             if (status?.str("status") != "OK") {
@@ -75,8 +101,15 @@ class YouTubeQuick(
                 turnedDown = why
             } else {
                 // yt-dlp knows how long to hold back when an advert plays first.
-                if (answer.toString().contains("\"instreamVideoAdRenderer\"")) return leave(id, "an advert plays first")
-                val info = toInfo(id, answer) ?: return leave(id, "no plain streams (live or protected)")
+                if (text.contains("\"instreamVideoAdRenderer\"")) return leave(id, "an advert plays first")
+                val manifest = manifestFor(answer)
+                visits.manifests = manifest != null
+                val info = toInfo(id, answer, manifest.orEmpty()) ?: return leave(id, missing(answer))
+                if (current != null && current == visits.visitor) {
+                    // This visit's streams worked before, and that doesn't change by video: answer now, check after.
+                    later { if (runCatching { tryStream(info) }.getOrNull() == 403 && visits.visitor == current) distrust() }
+                    return info
+                }
                 val code = tryStream(info)
                 if (code in 200..299) {
                     visits.visitor = current ?: answer.obj("responseContext")?.str("visitorData")
@@ -104,7 +137,26 @@ class YouTubeQuick(
             VISITOR.find(it.body?.string().orEmpty())?.groupValues?.get(1)
         }
 
-    private fun player(id: String, visitor: String?): JsonObject {
+    /** The streams in YouTube's manifest, when the answer itself doesn't list the video as plain files. */
+    private fun manifestFor(answer: JsonObject): List<JsonObject>? {
+        val streaming = answer.obj("streamingData") ?: return null
+        if (streaming.list("adaptiveFormats").mapNotNull { format(it) }.any { it.str("vcodec") != "none" }) return null
+        // "/n/" is a riddle only YouTube's player script answers; unanswered, the streams crawl.
+        val url = streaming.str("hlsManifestUrl")?.takeIf { it.startsWith("http") && "/n/" !in it } ?: return null
+        return http.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use {
+            if (it.isSuccessful) manifestFormats(it.body?.string().orEmpty()) else null
+        }
+    }
+
+    /** What the answer did have, for the error's Details and the log. */
+    private fun missing(answer: JsonObject): String {
+        val s = answer.obj("streamingData")
+        val adaptive = s?.list("adaptiveFormats").orEmpty()
+        return "no usable streams (live: ${answer.obj("videoDetails")?.bool("isLive") == true}, " +
+            "files: ${adaptive.count { it.str("url") != null }} of ${adaptive.size}, manifest: ${s?.str("hlsManifestUrl") != null})"
+    }
+
+    private fun player(id: String, visitor: String?): String {
         val body = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") {
@@ -131,7 +183,7 @@ class YouTubeQuick(
         return http.newCall(request).execute().use { r ->
             val text = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
-            Json.parseToJsonElement(text) as JsonObject
+            text
         }
     }
 
@@ -146,6 +198,8 @@ class YouTubeQuick(
     companion object {
         private const val VISITS = 3
         private const val PAUSE_MS = 10 * 60 * 1000L
+        /** OkHttp keeps an idle connection for five minutes. */
+        private const val WARM_MS = 4 * 60 * 1000L
         private const val CHUNK = 10 shl 20
 
         /** The same player yt-dlp asks as when it has no JavaScript engine; its streams need nothing more. */
@@ -172,13 +226,16 @@ class YouTubeQuick(
             return id?.takeIf { ID.matches(it) }
         }
 
+        /** The video's picture, known from the link alone, so it can show before the answer does. */
+        fun thumbnail(url: String): String? = videoId(url)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+
         /** YouTube's player answer as yt-dlp's info JSON; null if it has no plain streams for sound and video. */
-        fun toInfo(id: String, answer: JsonObject): JsonObject? {
+        fun toInfo(id: String, answer: JsonObject, manifest: List<JsonObject> = emptyList()): JsonObject? {
             val details = answer.obj("videoDetails") ?: return null
             if (details.bool("isLive") == true || details.bool("isUpcoming") == true || details.bool("isPostLiveDvr") == true) return null
             val duration = details.dbl("lengthSeconds")?.takeIf { it > 0 } ?: return null
             val streaming = answer.obj("streamingData") ?: return null
-            val streams = listOf("formats", "adaptiveFormats").flatMap { streaming.list(it) }.mapNotNull { format(it) }
+            val streams = listOf("formats", "adaptiveFormats").flatMap { streaming.list(it) }.mapNotNull { format(it) } + manifest
             val sameId = streams.groupingBy { it.str("format_id") }.eachCount()
             val seen = HashMap<String?, Int>()
             val formats = streams
@@ -201,6 +258,8 @@ class YouTubeQuick(
                 put("uploader", details.str("author"))
                 put("channel", details.str("author"))
                 put("channel_id", details.str("channelId"))
+                answer.obj("microformat")?.obj("playerMicroformatRenderer")?.str("uploadDate")?.take(10)?.replace("-", "")
+                    ?.takeIf { it.length == 8 }?.let { put("upload_date", it) }
                 put("duration", duration)
                 put("view_count", details.str("viewCount")?.toLongOrNull())
                 put("thumbnail", "https://i.ytimg.com/vi/$id/hqdefault.jpg".let { usual ->
@@ -221,14 +280,92 @@ class YouTubeQuick(
             }
         }
 
+        /**
+         * The streams of an HLS master manifest, the way yt-dlp lists them: each height once as picture
+         * only, and the sound (233 low, 234 high) on its own.
+         */
+        internal fun manifestFormats(text: String): List<JsonObject> {
+            val lines = text.lines().map { it.trim() }
+            val out = LinkedHashMap<String, JsonObject>()
+            fun add(key: String, url: String, kbps: Double?, more: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) {
+                if (key in out || !url.startsWith("http")) return
+                out[key] = buildJsonObject {
+                    put("url", url)
+                    put("ext", "mp4")
+                    put("protocol", "m3u8_native")
+                    put("tbr", kbps)
+                    putJsonObject("http_headers") { put("User-Agent", UA) }
+                    more()
+                }
+            }
+            lines.forEachIndexed { i, line ->
+                if (line.startsWith("#EXT-X-MEDIA:")) {
+                    val a = attributes(line)
+                    val url = a["URI"] ?: return@forEachIndexed
+                    if (a["TYPE"] != "AUDIO") return@forEachIndexed
+                    val itag = ITAG.find(url)?.groupValues?.get(1) ?: return@forEachIndexed
+                    val low = itag == "233"
+                    val kbps = if (low) 48.0 else 128.0
+                    val name = a["NAME"].orEmpty()
+                    add("$itag ${a["LANGUAGE"]} $name", url, kbps) {
+                        put("format_id", itag)
+                        put("vcodec", "none")
+                        put("acodec", if (low) "mp4a.40.5" else "mp4a.40.2")
+                        put("abr", kbps)
+                        put("quality", if (low) 2 else 3)
+                        put("format_note", name)
+                        a["LANGUAGE"]?.let { put("language", it) }
+                        put("language_preference", when {
+                            "descriptive" in name.lowercase() -> -10
+                            "original" in name.lowercase() -> 10
+                            a["DEFAULT"] == "YES" -> 5
+                            else -> -1
+                        })
+                    }
+                } else if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                    val a = attributes(line)
+                    val url = lines.drop(i + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return@forEachIndexed
+                    val itag = ITAG.find(url)?.groupValues?.get(1) ?: return@forEachIndexed
+                    val codecs = a["CODECS"].orEmpty().split(",").map { it.trim() }
+                    val sound = codecs.firstOrNull { it.startsWith("mp4a") || it.startsWith("ac-3") || it.startsWith("ec-3") || it == "opus" }
+                    val picture = codecs.firstOrNull { it.isNotEmpty() && it != sound } ?: return@forEachIndexed
+                    val (w, h) = SIZE.find(a["RESOLUTION"].orEmpty())?.destructured ?: return@forEachIndexed
+                    val kbps = (a["AVERAGE-BANDWIDTH"] ?: a["BANDWIDTH"])?.toDoubleOrNull()?.div(1000)
+                    add(itag, url, kbps) {
+                        put("format_id", itag)
+                        put("vcodec", picture)
+                        // With a sound group, the sound is in the list above and not in this stream.
+                        put("acodec", if (a["AUDIO"] != null) "none" else sound ?: "none")
+                        put("width", w.toInt())
+                        put("height", h.toInt())
+                        put("resolution", "${w}x$h")
+                        put("fps", a["FRAME-RATE"]?.toDoubleOrNull())
+                        put("dynamic_range", when (a["VIDEO-RANGE"]) { "PQ" -> "HDR10"; "HLG" -> "HLG"; else -> "SDR" })
+                        put("quality", HEIGHTS.indexOfLast { minOf(w.toInt(), h.toInt()) >= it } + 5)
+                    }
+                }
+            }
+            return out.values.toList()
+        }
+
+        private val ITAG = Regex("/itag/(\\d+)")
+        private val SIZE = Regex("(\\d+)x(\\d+)")
+        private val HEIGHTS = listOf(0, 360, 480, 720, 1080, 1440, 2160)
+        private val ATTRIBUTE = Regex("([A-Z0-9-]+)=(?:\"([^\"]*)\"|([^\",]*))")
+        private fun attributes(line: String): Map<String, String> =
+            ATTRIBUTE.findAll(line.substringAfter(':')).associate { it.groupValues[1] to it.groupValues[2].ifEmpty { it.groupValues[3] } }
+
+        private val SLOWED = Regex("[?&]n=")
+        private val MIME = Regex("(\\w+)/([\\w-]+)(?:;\\s*codecs=\"([^\"]+)\")?")
+
         private fun format(f: JsonObject): JsonObject? {
             val url = f.str("url")?.takeIf { it.startsWith("http") } ?: return null
             // Left out as yt-dlp does: protected, piecewise, and slowed-down (?n=) streams.
             if (f["drmFamilies"] is JsonArray) return null
             if (f["targetDurationSec"] != null || f.str("type") == "FORMAT_STREAM_TYPE_OTF") return null
-            if (Regex("[?&]n=").containsMatchIn(url)) return null
+            if (SLOWED.containsMatchIn(url)) return null
             val itag = f.str("itag") ?: return null
-            val mime = Regex("(\\w+)/([\\w-]+)(?:;\\s*codecs=\"([^\"]+)\")?").find(f.str("mimeType").orEmpty()) ?: return null
+            val mime = MIME.find(f.str("mimeType").orEmpty()) ?: return null
             val (type, container, codecText) = mime.destructured
             val codecs = codecText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             val isAudio = type == "audio"

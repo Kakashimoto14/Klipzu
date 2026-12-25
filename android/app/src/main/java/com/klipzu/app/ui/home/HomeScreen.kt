@@ -343,7 +343,7 @@ fun HomeScreen(vm: HomeViewModel, onOpenUpdate: () -> Unit, onDownloadStarted: (
         s.error?.let { msg ->
             item("error") { ErrorCard(msg, s.errorKind, s.errorDetail, s.canTryBrowser, onRetry = { vm.analyze() }, onBrowser = { vm.openInBrowser() }, signInSite = s.signInSite) }
         }
-        if (s.loading) item("loading") { LoadingCard(s.loadingNote) }
+        if (s.loading) item("loading") { LoadingCard(s.loadingNote, com.klipzu.app.engine.YouTubeQuick.thumbnail(s.input)) }
 
         // Native Ad-Free Video Feed (clicking ANY video opens WatchActivity in-app — NEVER a browser!)
         if (hasSearch && s.media == null && !s.loading) {
@@ -1055,10 +1055,13 @@ private fun FlowRowEnd(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun LoadingCard(note: String?) {
+private fun LoadingCard(note: String?, thumbnail: String? = null) {
     KlipzuCard(modifier = Modifier.semantics { contentDescription = note ?: "" }) {
         Row(Modifier.padding(Space.l), horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
-            Skeleton(Modifier.width(88.dp).aspectRatio(3f / 4f))
+            Box(Modifier.width(88.dp).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium)) {
+                Skeleton(Modifier.fillMaxSize())
+                if (thumbnail != null) AsyncImage(model = thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Skeleton(Modifier.fillMaxWidth(0.35f).height(16.dp))
                 Skeleton(Modifier.fillMaxWidth(0.9f).height(14.dp))

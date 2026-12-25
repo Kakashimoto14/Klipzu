@@ -29,8 +29,8 @@ class YouTubeQuickTest {
     private val bot = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you’re not a bot"}}"""
 
     private val server = MockWebServer()
-    private val asked = mutableListOf<String>()
-    private val visits = object : YouTubeQuick.Visits { override var visitor: String? = null }
+    private val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+    private val visits = object : YouTubeQuick.Visits { override var visitor: String? = null; override var manifests = false }
     private var offered = ArrayDeque<String>()
     /** What the player answers for a visitor id; streams of [bad] visits are refused. */
     private var answer: (String?) -> String = { ok(it) }
@@ -59,13 +59,14 @@ class YouTubeQuickTest {
                 asked += path.substringBefore('?')
                 return when {
                     path.startsWith("/sw.js_data") -> MockResponse().setBody(")]}'\n[[\"yt.sw.adr\",null,[[[\"en\",\"PH\",\"${offered.removeFirstOrNull() ?: ""}\"]]]]]")
+                    path.startsWith("/hls/") -> MockResponse().setBody(manifest)
                     path.startsWith("/youtubei/") -> MockResponse().setBody(answer(request.getHeader("X-Goog-Visitor-Id")))
                     path.contains(bad) -> MockResponse().setResponseCode(403)
                     else -> MockResponse().setResponseCode(206).setBody("ab")
                 }
             }
         }
-        return YouTubeQuick(visits, server.url("/").toString().trimEnd('/'), now)
+        return YouTubeQuick(visits, server.url("/").toString().trimEnd('/'), server.url("/m").toString(), now = now)
     }
 
     @After fun stop() = server.shutdown()
@@ -91,6 +92,15 @@ class YouTubeQuickTest {
     @Test fun refusedStreamsCountAsTurnedDown() {
         visits.visitor = bad
         offered += good
+        val q = quick()
+        assertNotNull("a visit that worked before answers at once", q.lookup(url))
+        assertNull("the check afterwards drops it", visits.visitor)
+        assertNotNull(q.lookup(url))
+        assertEquals(good, visits.visitor)
+    }
+
+    @Test fun aNewVisitIsCheckedBeforeItCounts() {
+        offered += listOf(bad, good)
         assertNotNull(quick().lookup(url))
         assertEquals(good, visits.visitor)
     }
@@ -115,6 +125,47 @@ class YouTubeQuickTest {
         time = 11 * 60_000L
         answer = { ok(good) }
         assertNotNull(q.lookup(url))
+    }
+
+    private val manifest get() = """
+        #EXTM3U
+        #EXT-X-MEDIA:URI="${server.url("/pl/itag/233/file/index.m3u8")}",TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES,AUTOSELECT=YES
+        #EXT-X-MEDIA:URI="${server.url("/pl/itag/234/file/index.m3u8")}",TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,AUTOSELECT=YES
+        #EXT-X-STREAM-INF:BANDWIDTH=1155310,CODECS="avc1.4D401F,mp4a.40.5",RESOLUTION=720x1280,FRAME-RATE=60,VIDEO-RANGE=SDR,AUDIO="233",CLOSED-CAPTIONS=NONE
+        ${server.url("/pl/itag/311/file/index.m3u8")}
+        #EXT-X-STREAM-INF:BANDWIDTH=1255310,CODECS="avc1.4D401F,mp4a.40.2",RESOLUTION=720x1280,FRAME-RATE=60,VIDEO-RANGE=SDR,AUDIO="234",CLOSED-CAPTIONS=NONE
+        ${server.url("/pl/itag/311/file/index.m3u8")}
+        #EXT-X-STREAM-INF:BANDWIDTH=9888310,AVERAGE-BANDWIDTH=8000000,CODECS="vp09.00.50.08,mp4a.40.2",RESOLUTION=1440x2560,FRAME-RATE=60,VIDEO-RANGE=SDR,AUDIO="234",CLOSED-CAPTIONS=NONE
+        ${server.url("/pl/itag/623/file/index.m3u8")}
+    """.trimIndent()
+
+    @Test fun readsTheManifestWhenThereAreNoPlainFiles() {
+        offered += good
+        answer = {
+            """{"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"A clip","author":"Someone","lengthSeconds":"171"},
+               "streamingData":{"hlsManifestUrl":"${server.url("/hls/index.m3u8")}","adaptiveFormats":[{"itag":137,"mimeType":"video/mp4; codecs=\"avc1.640028\""}]}}"""
+        }
+        val q = quick()
+        val info = q.lookup(url)!!
+        assertEquals(listOf("233", "234", "311", "623"), (info["formats"] as JsonArray).map { it.jsonObject["format_id"]!!.jsonPrimitive.content })
+        val media = Media.fromJson(url, info)
+        assertEquals(listOf("1440p60", "720p60"), media.qualities.map { it.label })
+        assertTrue(media.qualities.all { it.needsMerge && (it.sizeBytes ?: 0) > 0 })
+        assertTrue(visits.manifests)
+        asked.clear()
+        q.warmUp()
+        repeat(50) { if (asked.size < 2) Thread.sleep(20) }
+        assertEquals("both servers", 2, asked.count { it.endsWith("generate_204") })
+        q.warmUp()
+        answer = { """{"playabilityStatus":{"status":"OK"},"videoDetails":{"lengthSeconds":"9"},"streamingData":{"hlsManifestUrl":"https://x/n/abc/index.m3u8"}}""" }
+        assertNull(q.lookup(url))
+        assertTrue(q.reason(url)!!.contains("manifest: true"))
+    }
+
+    @Test fun nothingIsContactedOnOpeningBeforeYouTubeWasUsed() {
+        quick().warmUp()
+        Thread.sleep(100)
+        assertTrue(asked.isEmpty())
     }
 
     @Test fun leavesOtherAnswersToYtDlp() {
