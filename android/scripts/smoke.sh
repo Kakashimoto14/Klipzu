@@ -143,13 +143,17 @@ if part mix; then
     adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
     adb logcat -d -s KlipzuDj | grep -qE "sound SAD_PIANO played for [0-9]{4,} ms" || { echo "the music for speeches didn't play"; return 1; }
     adb logcat -d -s KlipzuDj | grep -E "can't be (read|loaded)" && return 1
+    adb shell mkdir -p /sdcard/Download; adb push /tmp/dj/smoke-b.wav /sdcard/Download/my-meme.wav >/dev/null
     $UI tap "My sounds" && $UI tap "Add sounds" || { $UI texts; return 1; }
     sleep 4
     # Android's own file picker looks different from phone to phone.
-    if ! $UI tap "smoke-b"; then echo "--- the picker:"; $UI texts; $UI shot dj-picker; return 0; fi
-    sleep 1; $UI tap "Select" || $UI tap "Open"
-    for i in 1 2 3 4 5 6 7 8; do sleep 2; $UI texts | grep -q "smoke-b" && break; done
-    $UI shot dj-mine; $UI tap "smoke-b" && sleep 4 && $UI tap "Stop the sounds"; sleep 2
+    if ! $UI tap "my-meme"; then
+      echo "--- the picker:"; $UI texts; $UI shot dj-picker; adb shell input keyevent KEYCODE_BACK; adb shell am force-stop com.google.android.documentsui; return 0
+    fi
+    # One tap may already pick it.
+    sleep 2; if ! $UI wait "Hold a sound" 8; then $UI tap "Select" || $UI tap "Open"; fi
+    for i in 1 2 3 4 5 6 7 8; do sleep 2; $UI texts | grep -q "my-meme" && break; done
+    $UI shot dj-mine; $UI tap "my-meme" && sleep 4 && $UI tap "Stop the sounds"; sleep 2
     adb logcat -d -s KlipzuDj | grep -E "sound s[a-z0-9]+ played for [0-9]{4,} ms" || { $UI texts; echo "the imported sound didn't play"; return 1; }
   }
   if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi

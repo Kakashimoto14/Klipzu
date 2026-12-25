@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -62,7 +63,12 @@ class DjStudioActivity : ComponentActivity() {
         if (target.deck != null) { mixer.load(target.deck, track); picking = null } else mixer.enqueue(track)
     }
 
-    private val bringSounds = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    private val bringSounds = registerForActivityResult(object : ActivityResultContracts.OpenMultipleDocuments() {
+        // "Recent" has no sound files, so it begins where downloads are.
+        override fun createIntent(context: Context, input: Array<String>) = super.createIntent(context, input).apply {
+            if (Build.VERSION.SDK_INT >= 26) putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"))
+        }
+    }) { uris ->
         if (uris.isEmpty()) return@registerForActivityResult
         val mine = mixer.pads.mine
         val app = applicationContext

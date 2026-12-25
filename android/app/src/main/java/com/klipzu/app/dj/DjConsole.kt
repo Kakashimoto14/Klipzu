@@ -587,22 +587,18 @@ private fun PadsPanel(mixer: DjMixer, actions: DjActions) {
             PartySfxBoard.Group.entries.forEach { g -> Chip(stringResource(g.label), group == g, accent) { group = g } }
         }
         if (pads.anyOn) DjButton(pads::stopAll, Modifier.fillMaxWidth(), stringResource(R.string.dj_pads_stop), icon = Icons.Rounded.Stop, on = true, accent = Color(0xFFFF7B72))
-        when (group) {
-            PartySfxBoard.Group.MOMENT -> {
-                Text(stringResource(R.string.dj_pads_moment_desc), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
-                SwitchRow(stringResource(R.string.dj_pads_lower), stringResource(R.string.dj_pads_lower_desc), pads.lowerMusic) { pads.lowerMusic = it }
-            }
-            PartySfxBoard.Group.MINE -> {
-                Text(stringResource(if (pads.mine.all.isEmpty()) R.string.dj_mine_none else R.string.dj_mine_desc), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
-                DjButton(actions.bringSounds, Modifier.fillMaxWidth(), stringResource(if (actions.bringing) R.string.dj_mine_adding else R.string.dj_mine_add), icon = Icons.Rounded.Add)
-            }
-            else -> {}
+        if (group == PartySfxBoard.Group.MOMENT) Text(stringResource(R.string.dj_pads_moment_desc), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+        if (group == PartySfxBoard.Group.MINE) {
+            Text(stringResource(if (pads.mine.all.isEmpty()) R.string.dj_mine_none else R.string.dj_mine_desc), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+            DjButton(actions.bringSounds, Modifier.fillMaxWidth(), stringResource(if (actions.bringing) R.string.dj_mine_adding else R.string.dj_mine_add), icon = Icons.Rounded.Add)
         }
         if (group == PartySfxBoard.Group.MINE) PadGrid(pads.mine.all) { i, s, m ->
             PadButton({ pads.trigger(s) }, m, s.name, if (s.loops) "\uD83D\uDD01" else "\uD83C\uDFB5", PadColors[i % PadColors.size], pads.isOn(s), stringResource(R.string.dj_mine_change)) { changing = s }
         } else PadGrid(PartySfxBoard.Pad.entries.filter { it.group == group }) { i, pad, m ->
             PadButton({ pads.trigger(pad) }, m, pad.label, pad.icon, PadColors[i % PadColors.size], pads.isOn(pad))
         }
+        if (group == PartySfxBoard.Group.MOMENT || group == PartySfxBoard.Group.MINE)
+            SwitchRow(stringResource(R.string.dj_pads_lower), stringResource(R.string.dj_pads_lower_desc), pads.lowerMusic) { pads.lowerMusic = it }
         LabeledSlider(stringResource(R.string.dj_sfx), pads.volume, pads::setLoudness, accent)
     }
     changing?.let { s -> ChangeSound(pads, s) { changing = null } }

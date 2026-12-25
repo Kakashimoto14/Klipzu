@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -225,7 +226,7 @@ internal fun PadButton(
 private const val SCROLL_MS = 45L
 
 @Composable
-private fun ButtonFace(label: String?, icon: ImageVector?, tint: Color) {
+private fun ButtonFace(label: String?, icon: ImageVector?, tint: Color) = Row(verticalAlignment = Alignment.CenterVertically) {
     if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = tint)
     if (label != null) {
         Text(label, Modifier.padding(horizontal = 4.dp), color = tint, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
