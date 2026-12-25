@@ -134,6 +134,7 @@ class SongQuickTest {
             path == "/a.js" -> say("""x({client_id:"$key",y:1})""")
             "client_id=$key" !in path -> MockResponse().setResponseCode(401)
             path.startsWith("/search/tracks") -> say("""{"collection":[${songs.joinToString(",")}]}""")
+            path.startsWith("/tracks/1/related") -> say("""{"collection":[${songs.joinToString(",")}]}""")
             path.startsWith("/tracks/1") -> say(songs[0])
             path.startsWith("/media/mp3_1_0/progressive") -> say("""{"url":"$base/file.mp3"}""")
             else -> MockResponse().setResponseCode(404)
@@ -152,6 +153,7 @@ class SongQuickTest {
         assertEquals("$base/file.mp3", sound.url)
         assertEquals("mp3", sound.ext)
         assertEquals("the key is kept", 2, asked.size)
+        assertEquals("Song 1", quick.soundCloudLike(found[0].url).first().title)
     }
 
     private val song = Random(1).nextBytes(3_300_000)

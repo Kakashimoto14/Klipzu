@@ -4,6 +4,7 @@ Klipzu 1.7.0 gives you a much better DJ:
 - The next song plays along silently first, so it's already in time when you hear it. There are new ways to mix: looping, quick cuts back and forth and slamming in the next song.
 - Every song gets the sound and effects that suit its music.
 - Live DJ understands what you mean. Ask for "sexy dance", "inuman" or "road trip" and it plays the songs people really play for that, then more songs like them.
+- Ask Live DJ for one song and it plays that song first, then others with the same vibe, instead of more songs with the same name.
 - Tap a genre and the music starts right away: Klipzu keeps an opening song ready for each one (downloaded on Wi-Fi while DJ Studio is open).
 - Live DJ plays proper studio recordings and skips karaoke, concert, cover and phone videos, unless you ask for them.
 - Every song starts where the music gets going. Quiet intros and story scenes in music videos are skipped.

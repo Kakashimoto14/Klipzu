@@ -756,6 +756,28 @@ object DjVibes {
 
     fun isLiteral(wish: String) = literal.containsMatchIn(wish)
 
+    private fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Whether [wish] is the name of a well-known song, though it sounds like a mood: "Dancing Queen", "Take Five". */
+    fun isTitle(wish: String): Boolean {
+        if (wish.trim().count { it == ' ' } == 0) return false
+        val w = plain(wish)
+        return (moods + party).any { m -> m.songs.any { p -> plain(p.title).let { it == w || it + plain(p.artist) == w || plain(p.artist) + it == w } } }
+    }
+
+    private val filipino = Regex("\\b(ang|ng|mga|sa|ko|mo|ka|ikaw|ako|kung|hindi|di|na|pa|lang|naman|mahal|puso|mundo|sayo|kita|tayo|bakit|paano|aking|iyong)\\b", RegexOption.IGNORE_CASE)
+
+    /** Songs people play next to this one: from the moods it, or its artist, belongs to. None when it's unknown. */
+    fun like(title: String, artist: String): List<Pick> {
+        val by = plain(artist)
+        val exact = moods.filter { m -> m.songs.any { plain(it.title) == plain(title) && plain(it.artist) == by } }
+        val near = exact.ifEmpty { moods.filter { m -> by.length >= 3 && m.songs.any { plain(it.artist) == by } } }
+        // Two Filipino words at least: "sa" alone could be anything.
+        val from = near.ifEmpty { if (filipino.findAll(title).count() >= 2) moods.filter { m -> m.words.containsMatchIn("opm") } else emptyList() }
+        // Songs that share the most moods with it suit it best.
+        return from.flatMap { it.songs }.groupBy { plain(it.title) }.values.sortedByDescending { it.size }.map { it.first() }.filter { plain(it.title) != plain(title) }.take(24)
+    }
+
     /** Music that does carry its name in the titles, and changes too fast for a list. */
     private val literal = Regex("budots|bomb ?tek|tekno pinoy", RegexOption.IGNORE_CASE)
 }

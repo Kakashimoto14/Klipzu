@@ -124,6 +124,43 @@ object DjChoice {
         }
     }
 
+    /** Words that ask for many songs and not for one. */
+    private val many = Regex("\\b(songs?|music|hits?|playlist|mix|best|top|new|latest|trend\\w*|viral|tiktok|vibes?|non-?stop|kanta|tugtog|for)\\b", RegexOption.IGNORE_CASE)
+    private fun squash(s: String) = words(s).joinToString("")
+
+    /** Whether [wish] could be the name of one song, so it's worth finding out before anything plays. */
+    fun mayBeSong(wish: String) = words(wish).isNotEmpty() && !wish.startsWith("http", true) && !DjVibes.isLiteral(wish) && !many.containsMatchIn(wish) && (!DjVibes.isVibe(wish) || DjVibes.isTitle(wish))
+
+    /** Whether [found] says that [wish] is the name of an artist. */
+    fun isArtist(found: List<DjSong>, wish: String): Boolean {
+        val want = words(wish)
+        return want.isNotEmpty() && found.count { words(it.artist.orEmpty()).containsAll(want) } >= 2
+    }
+
+    /** Whether [title] is what [wish] says, give or take the artist and the way it's spelled. */
+    private fun called(song: DjSong, wish: String): Boolean {
+        val want = words(wish); val title = words(song.title)
+        if (title.isEmpty()) return false
+        if ((title + words(song.artist.orEmpty())).containsAll(want) && title.any { it in want }) return true
+        return squash(song.title).let { it.length >= 5 && it == squash(wish) }
+    }
+
+    /** The one song that is meant by [wish], if it's one. [sure] only takes a proper release that is called so. */
+    fun meant(found: List<DjSong>, wish: String, sure: Boolean): DjSong? {
+        val good = found.filter { fitsSet(it, wish) && quality(it, wish) >= 0f }
+        good.firstOrNull { it.studio && called(it, wish) }?.let { return it }
+        if (sure) return null
+        // YouTube Music also finds a song by a line from it.
+        return good.filter { called(it, wish) }.maxByOrNull { quality(it, wish) } ?: good.firstOrNull { it.studio }?.takeIf { words(wish).size >= 3 }
+    }
+
+    /** Another version, or another song with the same name: nobody wants to hear it again right after. */
+    fun sameName(a: DjSong, b: DjSong): Boolean {
+        fun name(s: DjSong) = words(s.title).filter { it !in common && it !in versions }.toSet() - words(s.artist.orEmpty())
+        val x = name(a); val y = words(b.title)
+        return same(a, b) || x.isNotEmpty() && (if (x.size > 1) y.containsAll(x) else name(b) == x)
+    }
+
     /** The order to play them in: what suits best, in a proper recording. */
     fun rank(song: DjSong, wish: String): Int = Math.round(quality(song, wish) + song.fit * 2)
 
@@ -236,7 +273,14 @@ class EngineSongs(private val context: Context) : SongSource {
         val dns = settings.current().secureDns
         val id = song.url.substringAfter("watch?v=", "").ifEmpty { Engine.searchMusic("${song.title} ${song.artist.orEmpty()}", 1, dns).firstOrNull()?.id }
         id?.let { Engine.songsLike(it, dns) }.orEmpty().map { it.song(DjSong.Site.YOUTUBE, true).copy(fit = 2) }
-    }.orEmpty()
+    }.orEmpty().ifEmpty {
+        withTimeoutOrNull(SEARCH_MS) {
+            val dns = settings.current().secureDns
+            val there = if (song.site == DjSong.Site.SOUNDCLOUD) song
+                else DjChoice.standIn(song, Engine.searchSoundCloud("${song.title} ${song.artist.orEmpty()}".trim(), 8, dns).map { it.song(DjSong.Site.SOUNDCLOUD) })
+            there?.let { Engine.soundCloudLike(it.url, dns) }.orEmpty().map { it.song(DjSong.Site.SOUNDCLOUD).copy(fit = 2) }
+        }.orEmpty()
+    }
 
     private fun SearchVideo.song(site: DjSong.Site, studio: Boolean = false) = DjSong(url, title.replace(Regex("\\.(mp3|m4a|wav|flac|mp4)$", RegexOption.IGNORE_CASE), ""), channel, durationSec?.toInt() ?: 0, thumbnail, site, viewCount, studio)
 
@@ -539,30 +583,69 @@ class DjOnline(
         /** Songs known by name that couldn't be had, since the last one that could. */
         var unnamed = 0
         var lastProblem = app.getString(R.string.dj_set_nothing, wish)
+        /** The one song you asked for, once it's known that you meant one. What follows is like it. */
+        var star: DjSong? = null
+        /** Not known yet whether you meant one song. */
+        var open = DjChoice.mayBeSong(wish)
+        val answers = ArrayList<DjSong>()
         fun add(found: List<DjSong>) {
             found.forEach { s ->
+                if (star?.let { DjChoice.sameName(it, s) } == true) return@forEach
                 if (s.site == DjSong.Site.LINK || DjChoice.fitsSet(s, wish) && DjChoice.quality(s, wish) >= 0f && seen.none { DjChoice.same(it, s) }) { pool += s; seen += s }
             }
             // The best recordings first, otherwise the way the sites put them.
             pool.sortByDescending { DjChoice.rank(it, wish) }
         }
         // Not in the same order every time, though the best known ones still come early.
-        add(starters.of(wish, video).filter { it.url != lastFirst && savedFile(it, video) != null })
+        val before = starters.of(wish, video)
+        add(before.filter { (it.url != lastFirst || open) && savedFile(it, video) != null })
         val known = source.suggest(wish)
         add(known.take(KNOWN_BEST).shuffled() + known.drop(KNOWN_BEST).shuffled())
+        val liked = HashSet<String>()
+        val looking = ArrayList<Job>()
+        /** Plays [song] first, and then what goes well with it instead of more songs that are called the same. */
+        fun begin(song: DjSong) {
+            open = false
+            star = song
+            pool.clear(); seen.clear(); words.clear()
+            pool += song.copy(fit = 9); seen += song
+            liked += song.url
+            Log.i("KlipzuDj", "one song was meant, from ${song.site}")
+            looking += launch {
+                add(source.like(song))
+                // Nobody knows: songs people play with this artist, and others by the artist.
+                if (pool.size < LOW) add(DjVibes.like(song.title, song.artist.orEmpty()).shuffled().map { DjSong.named(it.title, it.artist).copy(fit = 1) })
+                if (pool.size < LOW) song.artist?.let { words += listOf(it, "$it songs") }
+            }
+        }
+        fun decide(found: List<DjSong>, last: Boolean) {
+            if (!open) return
+            answers += found
+            if (DjChoice.isArtist(answers, wish) && !DjVibes.isTitle(wish)) { open = false; return }
+            val song = DjChoice.meant(answers, wish, !last)
+            if (song != null) begin(song) else if (last) open = false
+        }
+        // You asked for this before, and it's still on the phone: one song, or several when it wasn't the name of one.
+        if (open && pool.isNotEmpty()) DjChoice.meant(pool, wish, before.size > 1).let { if (it != null) begin(it) else open = false }
         suspend fun look(what: String) {
-            if (what.startsWith(PLAYLISTS)) return add(source.playlists(what.removePrefix(PLAYLISTS)))
+            if (what.startsWith(PLAYLISTS)) return source.playlists(what.removePrefix(PLAYLISTS)).let { if (star == null) add(it) }
+            // Songs with the same name aren't what should follow it.
+            if (star != null && what == wish) return
+            fun came(found: List<DjSong>, last: Boolean) {
+                if (what == wish) decide(found, last)
+                if (what != wish || star == null) add(DjChoice.fitted(found, wish))
+            }
             val known = searches[what to video]?.takeIf { SystemClock.elapsedRealtime() - it.first < KEEP_SEARCH_MS }?.second
-            if (known != null) return add(known)
+            if (known != null) return came(known, true)
             try {
-                add(source.searchForSet(what, video, 30) { add(DjChoice.fitted(it, wish)) }.let { DjChoice.fitted(it, wish) }.also { if (it.isNotEmpty()) searches[what to video] = SystemClock.elapsedRealtime() to it })
+                val found = source.searchForSet(what, video, 30) { came(it, false) }
+                if (found.isNotEmpty()) searches[what to video] = SystemClock.elapsedRealtime() to found
+                came(found, true)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 lastProblem = e.message ?: lastProblem
             }
         }
-        val liked = HashSet<String>()
-        val looking = ArrayList<Job>()
         var lookedAt = 0L
         val getting = ArrayList<Job>()
         var failed = 0
@@ -574,7 +657,7 @@ class DjOnline(
             looking.removeAll { !it.isActive }
             getting.removeAll { !it.isActive }
             // More like the songs that went well, for as long as the party lasts. They fit better than a search for words.
-            if (pool.size < LOW && words.size < all.size - 1 && looking.isEmpty() && !wish.startsWith("http", true)) {
+            if (pool.size < LOW && (star != null || words.size < all.size - 1) && looking.isEmpty() && !wish.startsWith("http", true)) {
                 good.lastOrNull { it.url !in liked }?.let { s -> liked += s.url; looking += launch { add(source.like(s)) } }
             }
             // The best known songs aren't always to be had: then anything that suits will do.
@@ -586,6 +669,9 @@ class DjOnline(
                 if (asked.add(what.lowercase())) looking += launch { look(what) }
                 continue
             }
+            // Whether you named a song or an artist decides what plays, so the best site gets a moment to say it.
+            if (open && starting && looking.isNotEmpty() && now - began < NAME_MS) { delay(30); continue }
+            if (open) decide(emptyList(), true)
             // Only songs with the words in their title so far: a moment for the playlists, which know what you mean.
             if (starting && looking.isNotEmpty() && now - began < MEANING_MS && pool.none { it.fit > 0 }) { delay(50); continue }
             if (starting && !chosen && pool.isNotEmpty()) {
@@ -593,10 +679,11 @@ class DjOnline(
                 Log.i("KlipzuDj", "songs found after ${now - began} ms")
                 // A song that's still on the phone starts at once. Not the same one twice in a row, though.
                 val here = pool.toList().let { all -> withContext(Dispatchers.IO) { all.filter { savedFile(it, video) != null } } }
-                here.filter { it.url != lastFirst }.randomOrNull()?.let { pool.remove(it); pool.add(0, it) }
+                if (star == null) here.filter { it.url != lastFirst }.randomOrNull()?.let { pool.remove(it); pool.add(0, it) }
             }
             // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
-            while (now >= restUntil && pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
+            // The song you asked for starts, so the others wait for it.
+            while (!(starting && coming.any { it.song.url == star?.url }) && now >= restUntil && pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
                 // Not all from one site: it may be slow today, or refuse.
                 val next = if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) pool.indexOfFirst { it.site != DjSong.Site.NAMED }
                 else if (!starting) 0 else pool.indexOfFirst { s -> s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2 }
@@ -609,7 +696,7 @@ class DjOnline(
                         val track = withTimeoutOrNull(FETCH_MS) { fetch(c.song, video, { c.percent = it }, true) } ?: error(app.getString(R.string.dj_slow_internet))
                         mixer.queue += track
                         good += c.song
-                        starters.add(wish, video, c.song)
+                        if (star == null || c.song.url == star?.url) starters.add(wish, video, c.song)
                         failed = 0; rests = 0; unnamed = 0
                         problem = null
                         if (starting) {
@@ -677,6 +764,8 @@ class DjOnline(
         const val PREPARE_ON_DATA = 3
         const val PREPARE_TRIES = 3
         const val PREPARE_LOOK_MS = 200L
+        /** How long to wait for a site that knows whether you named a song. */
+        const val NAME_MS = 1_800L
         const val MEANING_MS = 2_500L
         const val KNOWN_BEST = 12
         const val SLOW_MS = 4_000L

@@ -271,16 +271,25 @@ class SongQuick(
 
     /** Only songs that play in full without an account. */
     suspend fun searchSoundCloud(words: String, limit: Int): List<SearchVideo> = search {
-        val answer = api("$soundcloudApi/search/tracks?q=${URLEncoder.encode(words, "UTF-8")}&limit=${limit + 10}&offset=0&linked_partitioning=1")
+        tracks(api("$soundcloudApi/search/tracks?q=${URLEncoder.encode(words, "UTF-8")}&limit=${limit + 10}&offset=0&linked_partitioning=1")).take(limit)
+    }
+
+    /** Songs that go well with one from [searchSoundCloud]. */
+    suspend fun soundCloudLike(url: String): List<SearchVideo> {
+        val id = TRACK.find(url)?.groupValues?.get(1) ?: throw IOException("not a song's address")
+        return tracks(api("$soundcloudApi/tracks/$id/related?limit=30&offset=0&linked_partitioning=1"))
+    }
+
+    private fun tracks(answer: JsonObject): List<SearchVideo> {
         val songs = (answer["collection"] as? JsonArray ?: throw IOException("no songs in the answer")).filterIsInstance<JsonObject>()
-        songs.filter { it.str("policy") !in setOf("SNIP", "BLOCK") && stream(it) != null }.mapNotNull { s ->
+        return songs.filter { it.str("policy") !in setOf("SNIP", "BLOCK") && stream(it) != null }.mapNotNull { s ->
             val id = s.str("id") ?: return@mapNotNull null
             SearchVideo(
                 id, s.str("title") ?: return@mapNotNull null, s.str("uri") ?: "https://api.soundcloud.com/tracks/$id",
                 (s["user"] as? JsonObject)?.str("username"), s.str("duration")?.toDoubleOrNull()?.div(1000),
                 s.str("playback_count")?.toLongOrNull(), s.str("artwork_url").orEmpty(),
             )
-        }.take(limit)
+        }
     }
 
     private suspend fun api(url: String): JsonObject {

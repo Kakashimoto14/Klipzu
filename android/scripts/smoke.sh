@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Emulator smoke test: install, open, share links, download, and check nothing crashes.
+# smoke.sh [app|mix|live] runs one part of it, so the parts can run next to each other; without a word, all of it.
 set -u
+PART=${1:-all}
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 PKG=com.klipzu.app
 UI="python3 android/scripts/ui.py"
 fail=0
@@ -14,6 +17,7 @@ $UI wait "Paste" 60 || fail=1
 sleep 8
 echo "--- home screen:"; $UI texts; $UI shot home
 
+if part app; then
 try_link() {
   local name=$1 url=$2 button=$3
   echo "=== $name: $url"
@@ -25,7 +29,7 @@ try_link() {
     $UI tap "Downloads"
     for i in $(seq 1 20); do
       t=$($UI texts)
-      if echo "$t" | grep -qE "Saved|Open|failed|Retry|Couldn"; then break; fi
+      if echo "$t" | grep -qE "Saved|Open|failed|Retry|Couldn|[KM]B \| More"; then break; fi
       sleep 3
     done
     echo "--- downloads screen:"; $UI texts; $UI shot "$name-downloads"
@@ -61,6 +65,7 @@ if $UI tap "Watermark Studio"; then
   adb shell input keyevent KEYCODE_BACK; sleep 2
 else echo "No Watermark Studio entry in Settings"; fail=1; fi
 
+fi
 # Screens that only Klipzu itself may open. The emulator lets root start them directly.
 adb root >/dev/null; sleep 3; adb wait-for-device
 # open_screen NAME TEXT-TO-WAIT-FOR am-arguments...
@@ -72,9 +77,12 @@ open_screen() {
   else echo "$name didn't open"; $UI texts; $UI shot "$name"; fail=1; fi
   adb shell input keyevent KEYCODE_BACK; sleep 2
 }
+if part app; then
 open_screen browser "Bookmark this page" -n $PKG/.ui.browser.BrowserActivity
 open_screen browser-page "Example Domain" -n $PKG/.ui.browser.BrowserActivity --es url https://example.com/
 open_screen dj "Auto-Mix" -n $PKG/.dj.DjStudioActivity
+fi
+mkdir -p /tmp/dj
 
 # DJ Studio for real: two made-up songs at 128 and 120 BPM, mixed together in time and recorded.
 dj_mix() {
@@ -100,8 +108,22 @@ dj_mix() {
   adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
   $dj check /tmp/dj/mix.m4a
 }
-if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
-adb shell am force-stop $PKG; sleep 2
+if part mix; then
+  # What follows when you name one song. The sites may refuse a server, so this only shows it.
+  one_song() {
+    adb logcat -c
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return
+    $UI tap "What should I play" && adb shell input text "palayo%ssa%smundo" && adb shell input keyevent KEYCODE_ENTER || return
+    for i in $(seq 1 20); do [ "$(adb logcat -d -s KlipzuDj | grep -c 'got a song')" -ge 3 ] && break; sleep 3; done
+    adb shell input swipe 500 1900 500 1300 300; sleep 1
+    adb shell input swipe 500 1900 500 1300 300; sleep 1
+    echo "--- after one song:"; $UI texts; $UI shot dj-one-song
+    adb logcat -d -s KlipzuDj KlipzuEngine | sed 's/.*Klipzu[DE][a-z]*: //'
+  }
+  if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+  one_song; adb shell am force-stop $PKG; sleep 2
+fi
 
 # The live DJ: finds real songs (SoundCloud; YouTube blocks GitHub's servers), plays them and mixes to the next.
 live_dj() {
@@ -144,8 +166,11 @@ live_dj() {
   local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
   adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/live.m4a && python3 android/scripts/dj_check.py sound /tmp/dj/live.m4a
 }
-if live_dj; then echo "live DJ is fine"; else echo "live DJ failed"; $UI shot dj-live-failed; fail=1; fi
-adb shell am force-stop $PKG; sleep 2
+if part live; then
+  if live_dj; then echo "live DJ is fine"; else echo "live DJ failed"; $UI shot dj-live-failed; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+fi
+if part app; then
 open_screen watch "Smoke video" -n $PKG/.watch.WatchActivity --es watch_item \
   "'{\"id\":\"aqz-KE-bpKQ\",\"title\":\"Smoke video\",\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"thumbnail\":\"\"}'"
 # The video downloaded above, and a photo (a screenshot of the phone), opened the way another app would.
@@ -156,6 +181,7 @@ video_id=$(media_id video); photo_id=$(media_id images)
 open_screen player "Back" -a android.intent.action.VIEW -t video/mp4 -d "content://media/external/video/media/$video_id" --grant-read-uri-permission -n $PKG/.player.PlayerActivity
 adb shell pm grant $PKG android.permission.READ_MEDIA_IMAGES
 open_screen viewer "Back" -a android.intent.action.VIEW -t image/png -d "content://media/external/images/media/$photo_id" --grant-read-uri-permission -n $PKG/.viewer.MediaViewerActivity
+fi
 adb shell am start -W -n $PKG/.ui.MainActivity
 
 echo "--- saved files:"

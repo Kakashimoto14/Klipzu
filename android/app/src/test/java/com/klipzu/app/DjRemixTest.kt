@@ -484,7 +484,7 @@ class DjRemixTest {
             }
         }
         val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { info(124f, 20, seconds = 48) to false })
-        online.start("quick", false)
+        online.start("quick party", false)
         settle()
         assertEquals(setOf("Tube 1", "Tube 2", "Cloud 1"), asked.take(3).toSet())
         assertEquals("Cloud 1", mixer.a.track?.title)
@@ -624,6 +624,51 @@ class DjRemixTest {
         mixer.stopRecording()
         settle()
         assertEquals("and then it's fetched after all", 2, begun)
+    }
+
+    /** What Aaron saw: "palayo sa mundo" gave a queue of nothing but songs called Palayo sa Mundo. */
+    @Test fun oneSongIsFollowedByOthersLikeIt() {
+        mayPlay = false
+        fun studio(title: String, artist: String) = song(title, artist = artist).copy(studio = true)
+        val source = object : SongSource {
+            val searched = ArrayList<String>()
+            override suspend fun playlists(words: String) = listOf(studio("From a playlist called so", "X"))
+            override suspend fun like(song: DjSong) = if (song.title != "Palayo Sa Mundo") emptyList() else
+                listOf(studio("Palayo Sa Mundo (Acoustic)", "The Band"), studio("Tadhana", "Up Dharma Down"), studio("Leaves", "Ben&Ben"), studio("Mundo", "IV of Spades"), studio("Buwan", "Juan Karlos"))
+            override suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit): List<DjSong> {
+                searched += words
+                val cloud = (1..6).map { song("palayo sa mundo v$it", site = DjSong.Site.SOUNDCLOUD) }
+                early(cloud)
+                kotlinx.coroutines.delay(500)
+                return cloud + (1..5).map { studio(if (it == 1) "Palayo Sa Mundo" else "Palayo sa Mundo $it", "Band $it") }
+            }
+            override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
+                if (song.title == "Palayo Sa Mundo") kotlinx.coroutines.delay(1_000) // the others would be quicker
+                return SongSource.Got(File(dir, "${song.title.hashCode()}.wav").apply { writeBytes(silence) }, song.title, song.artist)
+            }
+        }
+        val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { null })
+        online.start("palayo sa mundo", false)
+        settle()
+        assertEquals("Palayo Sa Mundo", mixer.a.track?.title)
+        assertEquals(setOf("Tadhana", "Leaves", "Mundo", "Buwan"), mixer.queue.map { it.title }.toSet())
+        assertEquals(listOf("palayo sa mundo"), source.searched)
+        online.stop()
+    }
+
+    @Test fun knowsWhetherYouNamedASong() {
+        fun studio(title: String, artist: String) = song(title, artist = artist).copy(studio = true)
+        for (one in listOf("palayo sa mundo", "meet me half way", "dancing queen", "tadhana")) assertTrue(one, DjChoice.mayBeSong(one))
+        for (more in listOf("sexy dance", "party", "budots remix", "songs for cooking", "https://x.y/z", "90s hits")) assertFalse(more, DjChoice.mayBeSong(more))
+        val half = studio("Meet Me Halfway", "Black Eyed Peas")
+        assertEquals(half, DjChoice.meant(listOf(studio("Other", "X"), half), "meet me half way", true))
+        assertEquals("with the artist", half, DjChoice.meant(listOf(half), "meet me halfway black eyed peas", true))
+        assertNull("a line from a song isn't sure at once", DjChoice.meant(listOf(studio("Mundo", "IV of Spades")), "limutin na ang mundo", true))
+        assertEquals("Mundo", DjChoice.meant(listOf(studio("Mundo", "IV of Spades")), "limutin na ang mundo", false)?.title)
+        assertTrue(DjChoice.isArtist(listOf(studio("Harana", "Parokya ni Edgar"), studio("Halaga", "Parokya ni Edgar")), "parokya ni edgar"))
+        assertTrue(DjVibes.like("Mundo", "IV of Spades").any { it.title == "Tadhana" })
+        assertTrue(DjVibes.like("Palayo sa Mundo ng", "Nobody").isNotEmpty())
+        assertTrue(DjVibes.like("Unknown", "Nobody").isEmpty())
     }
 
     @Test fun findsTheSongThatWasMeant() {

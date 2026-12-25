@@ -813,6 +813,10 @@ object Engine {
     suspend fun searchSoundCloud(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
         quickly("SoundCloud search", secureDns) { songs.searchSoundCloud(query.trim(), limit) } ?: search("scsearch", "https://soundcloud.com/", query, limit, secureDns) { "https://api.soundcloud.com/tracks/$it" }
 
+    /** What SoundCloud would play after a song of its own. */
+    suspend fun soundCloudLike(url: String, secureDns: Boolean = true): List<SearchVideo> =
+        quickly("SoundCloud related", secureDns) { songs.soundCloudLike(url) }.orEmpty()
+
     @Volatile private var songsSecureDns = true
 
     private val songs by lazy {
