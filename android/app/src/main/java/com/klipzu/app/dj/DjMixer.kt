@@ -48,6 +48,8 @@ data class DjTrack(
     val info: TrackInfo? = null,
     /** The DJ chose it, so it may also choose when to play it. */
     val fromSet: Boolean = false,
+    /** [info] only covers the beginning: enough to start, and the rest is listened to while it plays. */
+    val glance: Boolean = false,
 ) {
     constructor(m: LocalMedia) : this(m.uri, m.title, m.artist, m.kind == LocalMedia.Kind.VIDEO)
 }
@@ -361,6 +363,18 @@ class DjMixer(
         return info
     }
 
+    /** Like [listen], but no further than it takes to start the song well. Second: whether that was all of it. */
+    suspend fun glance(uri: Uri): Pair<TrackInfo, Boolean>? {
+        withContext(storeThread) { store.load(uri.toString()) }?.info?.let { return it to true }
+        return withContext(Dispatchers.IO) {
+            var enough: TrackInfo? = null
+            val all = runCatching {
+                TrackReader.analyze(app, uri, { !isActive || enough != null }) { if (it.peaks.size >= GLANCE_SEC * TrackInfo.PEAKS_PER_SECOND) enough = it }
+            }.getOrNull()
+            all?.let { it to true } ?: enough?.let { it to false }
+        }
+    }
+
     /** [all]: the whole song was heard. Before that its tempo is known, but not its best part. */
     private fun learn(d: Deck, info: TrackInfo, all: Boolean = true) {
         d.peaks = info.peaks; d.bass = info.bass
@@ -402,17 +416,17 @@ class DjMixer(
         while (recent.size > 40) recent.removeFirst()
 
         val key = track.uri.toString()
-        d.analyzing = track.info == null
+        d.analyzing = track.info == null || track.glance
         track.info?.let { learn(d, it) }
         d.analysis = scope.launch {
             val saved = withContext(storeThread) { store.load(key) }
             saved?.cues?.forEachIndexed { i, c -> if (i < d.hotCues.size && d.hotCues[i] == null) d.hotCues[i] = c }
-            if (track.info != null) return@launch
+            if (track.info != null && !track.glance) return@launch
             val began = now()
             val info = saved?.info ?: withContext(Dispatchers.IO) {
                 runCatching {
                     TrackReader.analyze(app, track.uri, { !isActive }) { soFar ->
-                        scope.launch { if (d.track === track && d.analyzing) {
+                        scope.launch { if (d.track === track && d.analyzing && !track.glance) {
                             if (d.bpm == 0f && soFar.bpm > 0f) Log.i("KlipzuDj", "beat of ${d.id} known after ${now() - began} ms")
                             learn(d, soFar, all = false)
                         } }
@@ -1053,5 +1067,6 @@ class DjMixer(
         /** Auto-Mix only matches tempos this close: more would make the song sound wrong. */
         private const val MAX_AUTO_STRETCH = 0.08f
         private const val RISER_MS = 1_400
+        private const val GLANCE_SEC = 45
     }
 }

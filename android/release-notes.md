@@ -1,7 +1,6 @@
-Klipzu 1.6.0 is a big one:
+Klipzu 1.6.1 makes Live DJ much faster:
 
-- YouTube links are looked up faster, without an account, and start as soon as you open Klipzu with a copied link.
-- DJ Studio is rebuilt: Live DJ finds and remixes songs for you, with beat sync, gapless loops, scratching, one-tap tricks, genre presets and mix recording.
-- Watermark Studio removes just the mark instead of blurring the whole box, on videos and photos, and remembers your usual spots.
-- The Browser has a start page with bookmarks and recent pages, and can save photos.
-- Errors say what really happened, and only ask you to sign in when a post is private or age-restricted.
+- Live DJ and the online song search ask YouTube and SoundCloud directly, so songs show up sooner.
+- Songs download in several parts at the same time, and a set starts with whichever song is ready first.
+- Tap a mood again and it starts with a song that is still on your phone.
+- Searching videos on Home is faster too.

@@ -1,0 +1,275 @@
+package com.klipzu.app.engine
+
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.URI
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+
+/**
+ * Searches YouTube and SoundCloud and fetches songs with the app's own requests, which takes a fraction of the
+ * time yt-dlp needs to get going. Every function throws when a site answers in a way it doesn't know;
+ * the caller then leaves the work to yt-dlp.
+ */
+class SongQuick(
+    private val keys: Keys,
+    private val youtube: String = "https://www.youtube.com",
+    private val soundcloud: String = "https://soundcloud.com",
+    private val soundcloudApi: String = "https://api-v2.soundcloud.com",
+) {
+    /** Where SoundCloud's key for its own website is kept between runs. */
+    interface Keys { var soundcloud: String? }
+
+    /** A song's sound on the internet. */
+    class Sound(val url: String, val ext: String, val pieces: Boolean, val agent: String = UA)
+
+    private val http = OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 })
+        .connectTimeout(6, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()
+
+    private class Refused(val code: Int) : IOException("HTTP $code")
+    private class Answer(val code: Int, val bytes: ByteArray, val total: Long)
+
+    private suspend fun ask(request: Request): Answer = suspendCancellableCoroutine { waiting ->
+        val call = http.newCall(request)
+        waiting.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { if (waiting.isActive) waiting.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                val answer = runCatching {
+                    response.use {
+                        if (!it.isSuccessful) throw Refused(it.code)
+                        Answer(it.code, it.body!!.bytes(), it.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1)
+                    }
+                }
+                if (waiting.isActive) answer.fold({ waiting.resume(it) }, { waiting.resumeWithException(it) })
+            }
+        })
+    }
+
+    private fun get(url: String, agent: String = UA) = Request.Builder().url(url).header("User-Agent", agent)
+    private suspend fun text(request: Request) = String(ask(request).bytes)
+    private suspend fun json(request: Request) = Json.parseToJsonElement(text(request))
+
+    // ---- Search ----
+
+    suspend fun searchYouTube(words: String, limit: Int): List<SearchVideo> {
+        val body = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") { put("clientName", "WEB"); put("clientVersion", WEB_VERSION); put("hl", "en") }
+            }
+            put("query", words)
+            put("params", "EgIQAfABAQ==") // videos only
+        }
+        val answer = json(
+            get("$youtube/youtubei/v1/search?prettyPrint=false")
+                .header("Origin", "https://www.youtube.com").header("X-YouTube-Client-Name", "1").header("X-YouTube-Client-Version", WEB_VERSION)
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        )
+        val found = ArrayList<SearchVideo>()
+        fun look(e: JsonElement) {
+            when (e) {
+                is JsonArray -> e.forEach(::look)
+                is JsonObject -> e.forEach { (k, v) -> if (k == "videoRenderer" && v is JsonObject) video(v)?.let(found::add) else look(v) }
+                else -> Unit
+            }
+        }
+        look(answer)
+        if (found.isEmpty()) throw IOException("no videos in the answer")
+        return found.distinctBy { it.id }.take(limit)
+    }
+
+    private fun video(v: JsonObject): SearchVideo? {
+        val id = v.str("videoId") ?: return null
+        val title = v.words("title")?.takeIf { it.isNotBlank() } ?: return null
+        // Live streams have no length.
+        val length = v.words("lengthText") ?: return null
+        val seconds = length.split(":").fold(0.0) { sum, part -> sum * 60 + (part.trim().toIntOrNull() ?: return null) }
+        return SearchVideo(
+            id, title, "https://www.youtube.com/watch?v=$id", v.words("ownerText") ?: v.words("longBylineText"), seconds,
+            v.words("viewCountText")?.filter { it.isDigit() }?.toLongOrNull(), "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+        )
+    }
+
+    private fun JsonObject.words(key: String): String? = (this[key] as? JsonObject)?.let { t ->
+        t.str("simpleText") ?: (t["runs"] as? JsonArray)?.joinToString("") { (it as? JsonObject)?.str("text").orEmpty() }
+    }
+
+    /** Only songs that play in full without an account. */
+    suspend fun searchSoundCloud(words: String, limit: Int): List<SearchVideo> {
+        val answer = api("$soundcloudApi/search/tracks?q=${URLEncoder.encode(words, "UTF-8")}&limit=${limit + 10}&offset=0&linked_partitioning=1")
+        val songs = (answer["collection"] as? JsonArray ?: throw IOException("no songs in the answer")).filterIsInstance<JsonObject>()
+        return songs.filter { it.str("policy") !in setOf("SNIP", "BLOCK") && stream(it) != null }.mapNotNull { s ->
+            val id = s.str("id") ?: return@mapNotNull null
+            SearchVideo(
+                id, s.str("title") ?: return@mapNotNull null, s.str("uri") ?: "https://api.soundcloud.com/tracks/$id",
+                (s["user"] as? JsonObject)?.str("username"), s.str("duration")?.toDoubleOrNull()?.div(1000),
+                s.str("playback_count")?.toLongOrNull(), s.str("artwork_url").orEmpty(),
+            )
+        }.take(limit)
+    }
+
+    private suspend fun api(url: String): JsonObject {
+        suspend fun with(key: String) = json(get("$url${if ('?' in url) "&" else "?"}client_id=$key").build()) as JsonObject
+        val kept = keys.soundcloud
+        if (kept != null) try { return with(kept) } catch (e: Refused) { if (e.code != 401 && e.code != 403) throw e }
+        return with(newKey())
+    }
+
+    /** SoundCloud's website carries the key it uses itself. */
+    private suspend fun newKey(): String {
+        val page = text(get("$soundcloud/").build())
+        for (script in SCRIPT.findAll(page).map { it.groupValues[1] }.toList().reversed()) {
+            val key = runCatching { KEY.find(text(get(script).build())) }.getOrNull()?.groupValues?.get(1) ?: continue
+            keys.soundcloud = key
+            return key
+        }
+        throw IOException("no key on the page")
+    }
+
+    /** Opens the connection to SoundCloud early. Only when it was used before. */
+    fun warmUp() {
+        if (keys.soundcloud == null) return
+        http.newCall(get("$soundcloudApi/").build()).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = Unit
+            override fun onResponse(call: Call, response: Response) = response.close()
+        })
+    }
+
+    // ---- Songs ----
+
+    /** The best stream that can be saved as it is: its address, whether it comes in pieces, and the kind of file. */
+    private fun stream(song: JsonObject): Triple<String, Boolean, String>? {
+        val all = ((song["media"] as? JsonObject)?.get("transcodings") as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty().mapNotNull { t ->
+            val url = t.str("url") ?: return@mapNotNull null
+            val protocol = (t["format"] as? JsonObject)?.str("protocol")
+            val preset = t.str("preset").orEmpty()
+            val ext = when { preset.startsWith("mp3") -> "mp3"; preset.startsWith("aac") -> "m4a"; else -> return@mapNotNull null }
+            if (t.str("snipped") == "true" || "/preview/" in url || protocol !in setOf("progressive", "hls")) return@mapNotNull null
+            Triple(url, protocol == "hls", ext)
+        }
+        // One file is quickest; in pieces, AAC sounds better than their MP3.
+        return all.minByOrNull { (_, pieces, ext) -> if (!pieces) 0 else if (ext == "m4a") 1 else 2 }
+    }
+
+    /** The sound of a song from [searchSoundCloud]. */
+    suspend fun soundCloudSound(url: String): Sound {
+        val id = TRACK.find(url)?.groupValues?.get(1) ?: throw IOException("not a song's address")
+        val (address, pieces, ext) = stream(api("$soundcloudApi/tracks/$id")) ?: throw IOException("no stream to save")
+        return Sound(api(address).str("url") ?: throw IOException("no address"), ext, pieces)
+    }
+
+    /** Saves [sound] to [file], several pieces at a time. [onProgress] gets 0..100. */
+    suspend fun save(sound: Sound, file: File, onProgress: (Int) -> Unit) = withContext(Dispatchers.IO) {
+        if (sound.pieces) savePieces(sound, file, onProgress) else saveFile(sound, file, onProgress)
+    }
+
+    private suspend fun part(url: String, agent: String, from: Long, to: Long): Answer =
+        patiently { ask(get(url, agent).header("Range", "bytes=$from-$to").build()) }
+
+    /** Phones lose connections all the time: tries again before giving up. A refusal is final. */
+    private suspend fun <T> patiently(what: suspend () -> T): T {
+        repeat(2) { try { return what() } catch (e: IOException) { if (e is Refused && e.code < 500) throw e } }
+        return what()
+    }
+
+    private suspend fun saveFile(sound: Sound, file: File, onProgress: (Int) -> Unit) {
+        RandomAccessFile(file, "rw").use { out ->
+            fun write(at: Long, bytes: ByteArray) = synchronized(out) { out.seek(at); out.write(bytes) }
+            val first = part(sound.url, sound.agent, 0, PIECE - 1)
+            write(0, first.bytes)
+            // Without ranges, that was all of it.
+            if (first.code != 206) return
+            val total = first.total.takeIf { it > 0 } ?: throw IOException("unknown size")
+            val done = AtomicLong(first.bytes.size.toLong())
+            onProgress((done.get() * 100 / total).toInt())
+            atOnce((PIECE until total step PIECE).toList()) { from ->
+                val to = minOf(from + PIECE, total) - 1
+                val got = part(sound.url, sound.agent, from, to).bytes
+                if (got.size.toLong() != to - from + 1) throw IOException("a piece came incomplete")
+                write(from, got)
+                onProgress((done.addAndGet(got.size.toLong()) * 100 / total).toInt())
+            }
+        }
+    }
+
+    private suspend fun savePieces(sound: Sound, file: File, onProgress: (Int) -> Unit) {
+        val list = pieces(text(get(sound.url, sound.agent).build()), sound.url)
+        val done = AtomicLong()
+        val dir = File(file.path + ".pieces").apply { mkdirs() }
+        try {
+            atOnce(list.indices.toList()) { i ->
+                File(dir, "$i").writeBytes(patiently { ask(get(list[i], sound.agent).build()) }.bytes)
+                onProgress((done.incrementAndGet() * 100 / list.size).toInt())
+            }
+            file.outputStream().use { out -> for (i in list.indices) File(dir, "$i").inputStream().use { it.copyTo(out) } }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private suspend fun <T> atOnce(all: List<T>, each: suspend (T) -> Unit) = coroutineScope {
+        val gate = Semaphore(AT_ONCE)
+        all.map { async { gate.withPermit { each(it) } } }.awaitAll()
+        Unit
+    }
+
+    companion object {
+        const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+        private const val WEB_VERSION = "2.20260708.00.00"
+        private const val PIECE = 512L * 1024
+        private const val AT_ONCE = 6
+        private val SCRIPT = Regex("<script[^>]+src=\"([^\"]+)\"")
+        private val KEY = Regex("client_id\\s*:\\s*\"([0-9a-zA-Z]{32})\"")
+        private val TRACK = Regex("/tracks/(?:soundcloud(?:%3A|:)tracks(?:%3A|:))?(\\d+)")
+
+        /** The addresses in a playlist of pieces, the header first. */
+        internal fun pieces(list: String, address: String): List<String> {
+            if ("#EXT-X-ENDLIST" !in list || "#EXT-X-BYTERANGE" in list || Regex("#EXT-X-KEY:METHOD=(?!NONE)").containsMatchIn(list)) throw IOException("a playlist it can't read")
+            val base = URI(address)
+            val header = Regex("#EXT-X-MAP:.*URI=\"([^\"]+)\"").findAll(list).map { it.groupValues[1] }.distinct().toList()
+            if (header.size > 1) throw IOException("a playlist with several parts")
+            return (header + list.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }).map { base.resolve(it).toString() }
+        }
+
+        /** The sound to take from yt-dlp's info JSON (or [YouTubeQuick]'s): AAC in the original language, preferably one file. */
+        fun soundOf(info: JsonObject): Sound? {
+            val all = (info["formats"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty().filter {
+                it.str("vcodec") == "none" && it.str("acodec").orEmpty().startsWith("mp4a") && it.str("url") != null &&
+                    it.str("protocol") in setOf("https", "http", "m3u8_native") && it["has_drm"]?.toString() != "true"
+            }
+            fun JsonObject.number(key: String) = str(key)?.toDoubleOrNull() ?: 0.0
+            val best = all.maxWithOrNull(
+                compareBy<JsonObject>({ it.number("language_preference") }, { if (it.str("protocol") == "m3u8_native") 0 else 1 }, { if ("drc" in it.str("format_id").orEmpty()) 0 else 1 }, { it.number("abr") })
+            ) ?: return null
+            return Sound(best.str("url")!!, "m4a", best.str("protocol") == "m3u8_native", (best["http_headers"] as? JsonObject)?.str("User-Agent") ?: UA)
+        }
+    }
+}
