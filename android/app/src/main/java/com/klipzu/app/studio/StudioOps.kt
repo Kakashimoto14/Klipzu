@@ -14,7 +14,7 @@ enum class StudioOp {
     COVER,
     /** Puts your own image (a new logo, say) over the area. */
     REPLACE,
-    /** Fills the area from the pixels around it (ffmpeg's delogo; video only). A guess, not a recovery. */
+    /** Removes the mark and refills it from the pixels around it. A guess, not a recovery. */
     SMOOTH,
     /** Keeps only the area: reframes the picture. */
     CROP,
@@ -63,9 +63,11 @@ object StudioOps {
 
     /**
      * The video filter graph for [op] on [rect]. Input 0 is the video; for [StudioOp.REPLACE],
-     * input 1 is your image. The result is labelled [v].
+     * input 1 is your image. For [StudioOp.SMOOTH], [markFile] is a picture of the mark's shape
+     * ([MarkFinder.pgm]), so only the mark is refilled; without it the whole area is.
+     * The result is labelled [v].
      */
-    fun filterGraph(op: StudioOp, rect: PixelRect, coverRgb: Int = 0x000000, blurStrength: Int = 20): String {
+    fun filterGraph(op: StudioOp, rect: PixelRect, coverRgb: Int = 0x000000, blurStrength: Int = 20, markFile: String? = null): String {
         val (x, y, w, h) = rect
         return when (op) {
             StudioOp.BLUR -> {
@@ -76,7 +78,9 @@ object StudioOps {
             }
             StudioOp.COVER -> "[0:v]drawbox=x=$x:y=$y:w=$w:h=$h:color=${hex(coverRgb)}@1:t=fill[v]"
             StudioOp.REPLACE -> "[1:v]scale=$w:$h[mark];[0:v][mark]overlay=$x:$y[v]"
-            StudioOp.SMOOTH -> "[0:v]delogo=x=$x:y=$y:w=$w:h=$h[v]"
+            StudioOp.SMOOTH ->
+                if (markFile != null) "[0:v]removelogo=filename='${markFile.also { require(':' !in it && '\'' !in it && '\\' !in it) { "Unexpected file name" } }}'[v]"
+                else "[0:v]delogo=x=$x:y=$y:w=$w:h=$h[v]"
             StudioOp.CROP -> "[0:v]crop=$w:$h:$x:$y,setsar=1[v]"
         }
     }
@@ -89,25 +93,45 @@ object StudioOps {
     fun videoArgs(
         input: String, output: String, op: StudioOp, rect: PixelRect, videoCodec: List<String>,
         overlay: String? = null, coverRgb: Int = 0, blurStrength: Int = 20, reencodeAudio: Boolean = false,
+        markFile: String? = null,
     ): List<String> {
         require(op != StudioOp.REPLACE || overlay != null) { "Pick an image to put over the area" }
         val inputs = listOf("-i", input) + if (op == StudioOp.REPLACE) listOf("-i", overlay!!) else emptyList()
         val audio = if (reencodeAudio) listOf("-c:a", "aac", "-b:a", "192k") else listOf("-c:a", "copy")
         return inputs + listOf(
-            "-filter_complex", filterGraph(op, rect, coverRgb, blurStrength),
+            "-filter_complex", filterGraph(op, rect, coverRgb, blurStrength, markFile),
             "-map", "[v]", "-map", "0:a?",
         ) + videoCodec + audio + listOf("-map_metadata", "0", "-movflags", "+faststart", output)
     }
 
     /** The same edit on one still frame, for the before/after preview. */
-    fun previewArgs(frame: String, output: String, op: StudioOp, rect: PixelRect, overlay: String? = null, coverRgb: Int = 0, blurStrength: Int = 20): List<String> {
+    fun previewArgs(frame: String, output: String, op: StudioOp, rect: PixelRect, overlay: String? = null, coverRgb: Int = 0, blurStrength: Int = 20, markFile: String? = null): List<String> {
         val inputs = listOf("-i", frame) + if (op == StudioOp.REPLACE && overlay != null) listOf("-i", overlay) else emptyList()
-        return inputs + listOf("-filter_complex", filterGraph(op, rect, coverRgb, blurStrength), "-map", "[v]", "-frames:v", "1", "-q:v", "3", output)
+        return inputs + listOf("-filter_complex", filterGraph(op, rect, coverRgb, blurStrength, markFile), "-map", "[v]", "-frames:v", "1", "-q:v", "3", output)
     }
 
     /** Takes one frame at [atSec] (rotated upright, as the edit will see it), full size. */
     fun frameArgs(input: String, output: String, atSec: Double): List<String> =
         listOf("-ss", String.format(Locale.US, "%.3f", atSec.coerceAtLeast(0.0)), "-i", input, "-frames:v", "1", "-q:v", "2", output)
+
+    /** Moments spread over a video of [durationSec], for telling a still mark from a moving scene. */
+    fun sampleTimes(durationSec: Double, count: Int = 9): List<Double> =
+        if (durationSec <= 0) listOf(0.0) else List(count) { durationSec * (it + 0.5) / count }
+
+    /** How many times smaller to sample [area], so that several frames of it fit in memory. */
+    fun sampleScale(area: PixelRect): Int {
+        var k = 1
+        while (area.w.toLong() / k * (area.h / k) > 500_000) k++
+        return k
+    }
+
+    /** Takes only [area] of the frame at [atSec], [scale] times smaller, as raw rgb24 pixels. */
+    fun sampleArgs(input: String, output: String, atSec: Double, area: PixelRect, scale: Int): List<String> =
+        listOf(
+            "-ss", String.format(Locale.US, "%.3f", atSec), "-i", input, "-frames:v", "1",
+            "-vf", "crop=${area.w}:${area.h}:${area.x}:${area.y},scale=${area.w / scale}:${area.h / scale}:flags=area,format=rgb24",
+            "-f", "rawvideo", output,
+        )
 
     /**
      * Space needed to edit a [inputBytes] file: a working copy, the new file (about the same size

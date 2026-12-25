@@ -65,6 +65,11 @@ for name, ew, eh, joined in sorted(cases, key=lambda c: c[0] != "frame"):
         if name == "frame":
             os.replace(out, frame)
             out = frame
+        if name == "sample":  # raw rgb24 pixels, which ffprobe can't read
+            if os.path.getsize(out) != int(ew) * int(eh) * 3:
+                raise AssertionError(f"{os.path.getsize(out)} bytes, expected {ew}x{eh} rgb24")
+            print(f"ok   {name}: {ew}x{eh} raw pixels")
+            continue
         p = probe(out)
         v = next(s for s in p["streams"] if s["codec_type"] == "video")
         if name == "frame" or name.endswith("-preview"):

@@ -65,7 +65,11 @@ access, are off. No JavaScript interface is added.
 - You must confirm you own the media or may edit it, and that the mark is yours, before saving.
   Files that Klipzu downloaded from a site show an extra note that the site's and creator's
   marks aren't yours to remove.
-- There is no automatic detection of watermarks, logos or credits, and no site-specific preset.
+- Klipzu doesn't look for watermarks, logos or credits by itself, and has no site-specific preset. You
+  choose the area; "Remove" then works out the mark's shape inside that area only.
+- The studio remembers up to 12 areas you saved with (place, picture shape and action) in the app's
+  settings, on the phone and in its settings backup. No file names, pictures or sites are kept, and
+  each one can be deleted.
 - It changes only the pixels in the area you choose. Invisible provenance data (SynthID,
   Content Credentials) is not touched and the app says so.
 - The original is never overwritten: the result is a new file named "… (edited)".
