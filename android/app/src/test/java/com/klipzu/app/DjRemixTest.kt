@@ -604,6 +604,28 @@ class DjRemixTest {
         dj.stop()
     }
 
+    @Test fun gettingMoodsReadyMakesWayForARecording() {
+        var begun = 0
+        var stopped = 0
+        val source = object : SongSource {
+            override fun suggest(words: String) = listOf(DjSong.named("Ready", "Star"))
+            override suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit) = emptyList<DjSong>()
+            override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
+                if (++begun == 1) try { kotlinx.coroutines.awaitCancellation() } finally { stopped++ }
+                return SongSource.Got(File(dir, "${EngineSongs.name(song.url, video)}.wav").apply { writeBytes(silence) }, song.title, song.artist)
+            }
+        }
+        DjOnline(app, mixer, scope, source, { info(124f, 40) }, { null }).prepare(listOf("mood"), { true })
+        settle()
+        assertEquals("one song on its way", 1 to 0, begun to stopped)
+        mixer.startRecording {}
+        settle()
+        assertEquals("it stopped and waits", 1 to 1, begun to stopped)
+        mixer.stopRecording()
+        settle()
+        assertEquals("and then it's fetched after all", 2, begun)
+    }
+
     @Test fun findsTheSongThatWasMeant() {
         val stay = DjSong.named("Stay", "Rihanna")
         val found = listOf(song("Stay", artist = "Zedd"), song("Rihanna - Stay (Deep House Remix)", artist = "X"), song("Stay", artist = "Rihanna"))

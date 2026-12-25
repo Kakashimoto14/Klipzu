@@ -370,9 +370,7 @@ class DjOnline(
                         DjChoice.fitted(source.searchForSet(wish, false, 20), wish).filter { DjChoice.fitsSet(it, wish) && DjChoice.quality(it, wish) >= 0f }.sortedByDescending { DjChoice.rank(it, wish) }
                     }
                     for (s in songs.filter { it.url != lastFirst }.take(PREPARE_TRIES)) {
-                        // Whatever you're waiting for comes first.
-                        while (starting || mixer.decks.any { it.coming != null } || mixer.queue.isEmpty() && playing != null) delay(500)
-                        if (runCatching { withTimeoutOrNull(FETCH_MS) { fetchNow(s, false, {}, true) } }.onFailure { if (it is CancellationException) throw it }.getOrNull() != null) {
+                        if (prepareOne(s)) {
                             starters.add(wish, false, s)
                             Log.i("KlipzuDj", "ready to start: $wish")
                             break
@@ -383,6 +381,27 @@ class DjOnline(
                 }
             }
         }
+    }
+
+    /**
+     * Whatever you're waiting for comes first, and so do a mix and a recording: fetching and listening keep the phone
+     * so busy that the beats could drift apart.
+     */
+    private fun needed() = starting || mixer.recording || mixer.decks.all { it.isPlaying } || mixer.decks.any { it.coming != null } ||
+        mixer.queue.isEmpty() && playing != null
+
+    /** Gets [song] ready while the phone has nothing better to do, and starts over when it was interrupted. */
+    private suspend fun prepareOne(song: DjSong): Boolean {
+        var got: Boolean? = null
+        while (got == null) {
+            while (needed()) delay(500)
+            got = coroutineScope {
+                val work = async { runCatching { withTimeoutOrNull(FETCH_MS) { fetchNow(song, false, {}, true) } }.getOrNull() != null }
+                while (work.isActive && !needed()) delay(PREPARE_LOOK_MS)
+                if (work.isActive) { work.cancel(); null } else work.await()
+            }
+        }
+        return got
     }
 
     /** Finds songs for you to choose from. [early] gets those that are there already, while slower sites are still busy. */
@@ -657,6 +676,7 @@ class DjOnline(
         const val PREPARE_AFTER_MS = 2_000L
         const val PREPARE_ON_DATA = 3
         const val PREPARE_TRIES = 3
+        const val PREPARE_LOOK_MS = 200L
         const val MEANING_MS = 2_500L
         const val KNOWN_BEST = 12
         const val SLOW_MS = 4_000L
