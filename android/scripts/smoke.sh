@@ -128,9 +128,33 @@ if part mix; then
     adb shell input swipe 500 1900 500 1300 300; sleep 1
     adb shell input swipe 500 1900 500 1300 300; sleep 1
     echo "--- after one song:"; $UI texts; $UI shot dj-one-song
+    # Another order, by hand. There may be no songs to move here, so this is only shown too.
+    if $UI drag "Move " 0 170; then sleep 2; echo "--- after moving the first song down:"; $UI texts; $UI shot dj-queue; fi
     adb logcat -d -s KlipzuDj KlipzuEngine | sed 's/.*Klipzu[DE][a-z]*: //'
   }
+  # The pads: a short sound, music that goes on until the next tap, and a sound of your own.
+  dj_pads() {
+    adb logcat -c
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
+    $UI tap "Pads" && $UI wait "Airhorn" 20 && $UI shot dj-pads && $UI tap "Airhorn" || { $UI texts; return 1; }
+    $UI drag "Laughs" -500 0; sleep 1; $UI drag "Teasing" -500 0; sleep 1
+    $UI tap "Touching" && $UI tap "Sad piano" && $UI wait "Stop the sounds" 10 || { $UI texts; $UI shot dj-touching; return 1; }
+    $UI shot dj-touching; sleep 4; $UI tap "Sad piano"; sleep 3
+    adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
+    adb logcat -d -s KlipzuDj | grep -qE "sound SAD_PIANO played for [0-9]{4,} ms" || { echo "the music for speeches didn't play"; return 1; }
+    adb logcat -d -s KlipzuDj | grep -E "can't be (read|loaded)" && return 1
+    $UI tap "My sounds" && $UI tap "Add sounds" || { $UI texts; return 1; }
+    sleep 4
+    # Android's own file picker looks different from phone to phone.
+    if ! $UI tap "smoke-b"; then echo "--- the picker:"; $UI texts; $UI shot dj-picker; return 0; fi
+    sleep 1; $UI tap "Select" || $UI tap "Open"
+    for i in 1 2 3 4 5 6 7 8; do sleep 2; $UI texts | grep -q "smoke-b" && break; done
+    $UI shot dj-mine; $UI tap "smoke-b" && sleep 4 && $UI tap "Stop the sounds"; sleep 2
+    adb logcat -d -s KlipzuDj | grep -E "sound s[a-z0-9]+ played for [0-9]{4,} ms" || { $UI texts; echo "the imported sound didn't play"; return 1; }
+  }
   if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+  if dj_pads; then echo "the pads are fine"; else echo "the pads failed"; $UI shot dj-pads-failed; fail=1; fi
   adb shell am force-stop $PKG; sleep 2
   one_song; adb shell am force-stop $PKG; sleep 2
 fi

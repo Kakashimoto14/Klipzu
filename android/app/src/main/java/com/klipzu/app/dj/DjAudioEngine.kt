@@ -10,7 +10,6 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.media.SoundPool
 import android.os.Build
 import android.os.Process
 import androidx.annotation.OptIn
@@ -33,11 +32,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
-import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -687,172 +683,6 @@ class DeckSink(sink: AudioSink, private val deck: DjAudioProcessor, private vara
     override fun reset() { super.reset(); feeds.forEach { it.onJump() } }
 
     private companion object { const val PLAYER_ZERO_US = 1_000_000_000_000L }
-}
-
-/**
- * Ultra-low-latency hardware-mixed Party SFX soundboard using Android [SoundPool].
- * Pre-synthesizes all offline party SFX pads to local cache WAVs at startup so tapping ANY pad
- * triggers in <15ms with full polyphony (zero AudioTrack allocation lag!).
- */
-class PartySfxBoard(
-    context: Context,
-    /** Gets the sound of every pad you tap, for recording the mix. */
-    private val onPlayed: (pcm: FloatArray, volume: Float) -> Unit = { _, _ -> },
-) {
-    enum class Group(val label: Int) { HYPE(R.string.dj_pads_hype), FUNNY(R.string.dj_pads_funny), TREND(R.string.dj_pads_trend) }
-
-    /** The names are written the way DJs and memes write them, the same in every language. */
-    enum class Pad(val label: String, val tag: String, val group: Group) {
-        AIRHORN("Airhorn", "HYPE", Group.HYPE),
-        SUB_DROP("Sub Drop", "808", Group.HYPE),
-        RISER("Riser", "BUILD", Group.HYPE),
-        LASER("Laser", "ZAP", Group.HYPE),
-        SCRATCH("Scratch", "VINYL", Group.HYPE),
-        SIREN("Dub Siren", "PARTY", Group.HYPE),
-        KICK("Club Kick", "BOOM", Group.HYPE),
-        CLAP("Crowd Clap", "SNAP", Group.HYPE),
-        CHEER("Crowd Cheer", "WOOO", Group.HYPE),
-        DRUM_ROLL("Drum Roll", "TRRR", Group.HYPE),
-        TRUCK_HORN("Truck Horn", "POT POT", Group.HYPE),
-        IMPACT("Impact", "DROP", Group.HYPE),
-
-        TROMBONE("Sad Trombone", "WOMP", Group.FUNNY),
-        RIMSHOT("Rimshot", "BA DUM", Group.FUNNY),
-        BOING("Boing", "SPRING", Group.FUNNY),
-        CRICKETS("Crickets", "AWKWARD", Group.FUNNY),
-        BUZZER("Wrong", "EHHH", Group.FUNNY),
-        DING("Correct", "DING", Group.FUNNY),
-        QUACK("Quack", "DUCK", Group.FUNNY),
-        FART("Oops", "PFFT", Group.FUNNY),
-
-        MEME_BOOM("Meme Boom", "BRUH", Group.TREND),
-        SUSPENSE("Dun Dun Dun", "DRAMA", Group.TREND),
-        TRIPLE_HORN("Horn x3", "MLG", Group.TREND),
-        COWBELL("Cowbell", "PHONK", Group.TREND),
-        LEVEL_UP("Level Up", "GAME", Group.TREND),
-        SLIDE("Slide Down", "WHEEE", Group.TREND),
-        GLITCH("Glitch", "BZZT", Group.TREND),
-        HEARTBEAT("Heartbeat", "LUB DUB", Group.TREND),
-    }
-
-    private val appContext = context.applicationContext
-    private val soundPool: SoundPool = SoundPool.Builder()
-        .setMaxStreams(8)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-        )
-        .build()
-
-    private val soundIds = ConcurrentHashMap<Pad, Int>()
-    private val loadedIds = ConcurrentHashMap.newKeySet<Int>()
-    private val sounds = ConcurrentHashMap<Pad, FloatArray>()
-
-    init {
-        soundPool.setOnLoadCompleteListener { _, sampleId, status ->
-            if (status == 0) loadedIds.add(sampleId)
-        }
-    }
-
-    /** Pre-synthesizes & loads all pads into SoundPool on IO thread so every tap is instantaneous. */
-    fun warmup(scope: CoroutineScope) {
-        scope.launch(Dispatchers.IO) {
-            val dir = File(appContext.cacheDir, "dj_sfx_v3").apply { mkdirs() }
-            File(appContext.cacheDir, "dj_sfx_v2").deleteRecursively()
-            Pad.entries.forEach { pad ->
-                val wav = File(dir, "${pad.name.lowercase()}.wav")
-                if (!wav.exists() || wav.length() < 100L) {
-                    val pcm = PadSounds.make(pad)
-                    writeWav(wav, pcm, SAMPLE_RATE)
-                }
-                readWav(wav)?.let { sounds[pad] = it }
-                val sid = runCatching { soundPool.load(wav.absolutePath, 1) }.getOrDefault(0)
-                if (sid != 0) soundIds[pad] = sid
-            }
-            drums = DrumKit(sounds[Pad.KICK] ?: return@launch, sounds[Pad.CLAP] ?: return@launch, PadSounds.hat())
-        }
-    }
-
-    /** Triggers [pad] immediately (<15ms latency, supports overlapping rapid taps). */
-    fun trigger(pad: Pad, volume: Float = 0.92f) {
-        val sid = soundIds[pad] ?: return
-        val v = volume.coerceIn(0f, 1f)
-        val pcm = sounds[pad]
-        if ((device != null || inCall) && pcm != null) playOn(pcm, v) else soundPool.play(sid, v, v, 1, 0, 1.0f)
-        sounds[pad]?.let { onPlayed(it, v) }
-    }
-
-    /** The speaker you chose for the music, or null for the one Android picks. */
-    @Volatile internal var device: AudioDeviceInfo? = null
-    @Volatile internal var inCall = false
-
-    /** A SoundPool always plays where Android wants. */
-    private fun playOn(pcm: FloatArray, volume: Float) {
-        val track = runCatching {
-            AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder().setUsage(if (inCall) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-                )
-                .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
-        }.getOrNull() ?: return
-        track.write(ShortArray(pcm.size) { (pcm[it].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort() }, 0, pcm.size)
-        track.setVolume(volume)
-        device?.let { track.setPreferredDevice(it) }
-        runCatching { track.play() }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ track.release() }, pcm.size * 1000L / SAMPLE_RATE + 800)
-    }
-
-    /** The sound itself, for playing it inside a song. Null until it's ready. */
-    internal fun pcm(pad: Pad): FloatArray? = sounds[pad]
-
-    /** Drums for the DJ's own beat, or null until they're ready. */
-    internal val kit: DrumKit? get() = drums
-
-    @Volatile private var drums: DrumKit? = null
-
-    fun release() {
-        runCatching { soundPool.release() }
-        soundIds.clear()
-        loadedIds.clear()
-    }
-
-    companion object {
-        const val SAMPLE_RATE = 44_100
-
-        private fun readWav(file: File): FloatArray? = runCatching {
-            val b = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
-            FloatArray((b.capacity() - 44) / 2) { b.getShort(44 + it * 2) / 32768f }
-        }.getOrNull()
-
-        private fun writeWav(file: File, pcm: ShortArray, sampleRate: Int) {
-            val dataBytes = pcm.size * 2
-            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-                put("RIFF".toByteArray(Charsets.US_ASCII))
-                putInt(36 + dataBytes)
-                put("WAVE".toByteArray(Charsets.US_ASCII))
-                put("fmt ".toByteArray(Charsets.US_ASCII))
-                putInt(16) // PCM chunk size
-                putShort(1) // AudioFormat = PCM
-                putShort(1) // Mono
-                putInt(sampleRate)
-                putInt(sampleRate * 2) // ByteRate
-                putShort(2) // BlockAlign
-                putShort(16) // BitsPerSample
-                put("data".toByteArray(Charsets.US_ASCII))
-                putInt(dataBytes)
-            }.array()
-            val body = ByteBuffer.allocate(dataBytes).order(ByteOrder.LITTLE_ENDIAN)
-            for (s in pcm) body.putShort(s)
-            FileOutputStream(file).use { out ->
-                out.write(header)
-                out.write(body.array())
-            }
-        }
-    }
 }
 
 /** Represents a real Android audio input or output device (Phone Mic, Bluetooth/EarPods, Wired, USB). */

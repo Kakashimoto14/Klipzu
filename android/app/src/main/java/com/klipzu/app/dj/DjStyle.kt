@@ -23,7 +23,7 @@ internal enum class DjStyle(
     HIP_HOP("Hip-hop", 0.4f, listOf(Mix.SLAM, Mix.CHOP, Mix.LOOP, Mix.SPIN), listOf(Trick.REPLAY, Trick.ECHO, Trick.STUTTER, Trick.BASS_DROP), listOf(Pad.AIRHORN, Pad.SCRATCH, Pad.TRIPLE_HORN, Pad.SUB_DROP)),
     POP("Pop", 0.3f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD), listOf(Trick.ECHO, Trick.SWEEP, Trick.REPLAY, Trick.BASS_DROP, Trick.RISE), listOf(Pad.CHEER, Pad.IMPACT)),
     KPOP("K-pop", 0.4f, listOf(Mix.BUILD, Mix.BLEND, Mix.CHOP, Mix.FILTER), listOf(Trick.REPLAY, Trick.STUTTER, Trick.SWEEP, Trick.RISE, Trick.ECHO), listOf(Pad.CHEER, Pad.IMPACT)),
-    ROCK("Rock", 0.15f, listOf(Mix.SLAM, Mix.FILTER, Mix.BLEND), listOf(Trick.ECHO, Trick.JET, Trick.SWEEP), listOf(Pad.CHEER, Pad.DRUM_ROLL)),
+    ROCK("Rock", 0.15f, listOf(Mix.SLAM, Mix.FILTER, Mix.BLEND), listOf(Trick.ECHO, Trick.JET, Trick.SWEEP), listOf(Pad.CHEER, Pad.IMPACT)),
     REGGAE("Reggae", 0.4f, listOf(Mix.ECHO, Mix.BLEND, Mix.LOOP), listOf(Trick.ECHO, Trick.BASS_DROP, Trick.REPLAY), listOf(Pad.SIREN, Pad.AIRHORN)),
     RNB("R&B", 0.2f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP), listOf(Trick.ECHO, Trick.SWEEP), emptyList()),
     JAZZ("Jazz", 0f, listOf(Mix.BLEND, Mix.FILTER), emptyList(), emptyList()),
@@ -145,7 +145,7 @@ internal class DjBrain(var random: Random = Random.Default) {
         if (!style.loud) return null
         if (jokes && now - jokedAt > JOKE_EVERY_MS && now - shoutedAt > SHOUT_EVERY_MS && random.nextFloat() < 0.5f) {
             jokedAt = now; shoutedAt = now
-            return listOf(Pad.MEME_BOOM, Pad.TRIPLE_HORN, Pad.BOING, Pad.COWBELL, Pad.LEVEL_UP, Pad.RIMSHOT).random(random)
+            return funny.random(random)
         }
         if (!drop || now - shoutedAt < SHOUT_EVERY_MS || random.nextFloat() < 0.3f) return null
         shoutedAt = now
@@ -167,6 +167,9 @@ internal class DjBrain(var random: Random = Random.Default) {
     companion object {
         private const val SHOUT_EVERY_MS = 40_000L
         private const val JOKE_EVERY_MS = 100_000L
+        private val funny = listOf(Pad.MEME_BOOM, Pad.TRIPLE_HORN, Pad.BOING, Pad.COWBELL, Pad.LEVEL_UP, Pad.RIMSHOT)
+        /** Everything the DJ plays by itself. */
+        internal val sounds: Set<Pad> get() = DjStyle.entries.flatMap { it.shouts }.toSet() + funny + Pad.RISER
 
         /**
          * How well a song goes after the one that plays: 0f is best. [tempo] is the change of speed it needs,

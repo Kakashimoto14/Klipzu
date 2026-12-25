@@ -519,7 +519,7 @@ class DjOnline(
         scope.launch {
             try {
                 val track = fetch(song, video, { c.percent = it }, false)
-                if (coming.remove(c)) mixer.queue += track
+                if (coming.remove(c)) mixer.enqueue(track)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (coming.remove(c)) onFailed(e.message ?: app.getString(R.string.dj_song_failed))

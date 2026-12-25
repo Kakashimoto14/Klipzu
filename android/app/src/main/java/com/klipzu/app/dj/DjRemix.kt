@@ -303,13 +303,18 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         }
         val hits = extra.toMutableList()
         if (this == RISE && riser != null) {
-            val ms = riser.size * 1000f / PartySfxBoard.SAMPLE_RATE
-            hits += DjPlan.Hit((to - ms).coerceAtLeast(start), riser, 0.4f)
+            hits += riseTo(to, start, riser)
         }
         if (this == DRUMS && kit != null) hits += kit.pattern(start, beat, beats.toInt())
         val edges = if (this == GATE) (0..steps).flatMap { val at = start + it * beat / 4; val step = if (beats - it / 4f > 2f) 0.5f else 0.25f; listOf(at, at + step * 0.6f * beat) } else (0..beats.toInt()).map { start + it * beat }
         return DjPlan(start, to + tail * beat, rolls, hits, cuts = edges + to) { ms -> ride(b(ms)) }
     }
+}
+
+/** [riser] so that it's at its top at [to] and doesn't begin before [from], both in ms of the song. */
+internal fun riseTo(to: Float, from: Float, riser: FloatArray): DjPlan.Hit {
+    val room = ((to - from) * PartySfxBoard.SAMPLE_RATE / 1000f).toInt().coerceIn(0, riser.size)
+    return DjPlan.Hit(to - room * 1000f / PartySfxBoard.SAMPLE_RATE, if (room == riser.size) riser else riser.copyOfRange(riser.size - room, riser.size), 0.4f)
 }
 
 /** Short drum sounds of the DJ's own, for [Trick.DRUMS]. */

@@ -54,7 +54,12 @@ data class DjTrack(
     val fromSet: Boolean = false,
     /** [info] only covers the beginning: enough to start, and the rest is listened to while it plays. */
     val glance: Boolean = false,
+    /** You put it in its place in Up next, so it's played in that order whoever chose it. */
+    val pinned: Boolean = false,
 ) {
+    /** The DJ may play it whenever it fits best. */
+    val free get() = fromSet && !pinned
+
     constructor(m: LocalMedia) : this(m.uri, m.title, m.artist, m.kind == LocalMedia.Kind.VIDEO)
 }
 
@@ -129,7 +134,7 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     /** Where the song under the loop was when the loop began. */
     internal var loopBase = 0L
     /** Loaded, but not played yet. */
-    internal var fresh = false
+    internal var fresh by mutableStateOf(false)
     /** What is being done to the song from now on, until it's changed. */
     internal var ride = DjRide()
     /** What is going to be done to it, and when. */
@@ -282,7 +287,6 @@ class DjMixer(
 ) {
     private val app = context.applicationContext
     private val recorder = MixRecorder(app)
-    private val padSource = MixTimeline.Source()
     private val micSource = MixTimeline.Source()
     private val store = TrackStore(File(app.filesDir, "dj"))
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)
@@ -295,11 +299,14 @@ class DjMixer(
     val b = Deck("B", DECK_B, app, recorder, speaker)
     val decks = listOf(a, b)
 
-    val pads = PartySfxBoard(app) { pcm, volume ->
-        recorder.restart(padSource)
-        recorder.write(padSource, pcm, pcm.size, 1, PartySfxBoard.SAMPLE_RATE, volume)
-        speaker.write(pcm, volume)
-    }
+    val pads = PartySfxBoard(app, object : PadListener {
+        override fun mayPlay() = this@DjMixer.mayPlay()
+        override val listening get() = recorder.recording || speaker.playing != null
+        override fun heard(voice: PartySfxBoard.Voice, pcm: FloatArray, frames: Int, channels: Int, rate: Int, volume: Float) {
+            recorder.write(voice.inRecording, pcm, frames, channels, rate, volume)
+            speaker.write(voice.onSpeaker, pcm, frames, channels, rate, volume)
+        }
+    })
     val mic = PartyMicRouter(app, scope, { pcm, frames, rate -> recorder.write(micSource, pcm, frames, 1, rate, 1f) }, ::onCall)
 
     // ---- Speakers ----
@@ -952,6 +959,8 @@ class DjMixer(
         val from = if (crossfader < 0.5f) a else b
         val to = other(from)
         if (to.track == null) load(to, nextSong() ?: return false)
+        // What is on that deck was played, or thrown out.
+        else if (autoDj && !to.fresh && !to.isPlaying) nextSong()?.let { load(to, it) }
         startFade(from, to)
         return true
     }
@@ -1036,7 +1045,7 @@ class DjMixer(
         from.plan = DjPlan(
             begin, f.end,
             rolls = mix?.loops(beats).orEmpty().map { (a, b, long) -> DjPlan.Roll(begin + a * beat, begin + b * beat, long * beat) },
-            hits = listOfNotNull(riser?.let { DjPlan.Hit(f.end - RISER_MS, it, 0.4f) }),
+            hits = listOfNotNull(riser?.let { riseTo(f.end, begin, it) }),
             spinAt = if (mix == Mix.SPIN) f.end - Ending.SPIN.ms else -1f,
             cuts = turns.map { begin + it * beat }, after = ofOld(beats),
         ) { ms -> ofOld((ms - begin) / beat) }
@@ -1198,10 +1207,92 @@ class DjMixer(
         }
     }
 
+    // ---- Up next ----
+
+    /** The deck where Auto DJ has the next song ready, if it has. */
+    private val upNext: Deck? get() = if (!autoDj || fade != null) null else other(leading()).takeIf { it.fresh && !it.isPlaying && it.track != null }
+
+    /** What comes next, in order: first the song that is ready on the other deck ([readied]), then [queue]. */
+    val coming: List<DjTrack> get() = listOfNotNull(upNext?.track) + queue
+    /** Whether the first of [coming] is on a deck already. */
+    val readied get() = upNext != null
+
+    /** Adds a song you chose: after your others, before those the DJ chose. */
+    fun enqueue(track: DjTrack) { queue.add(queue.indexOfLast { !it.free } + 1, track) }
+
+    /** Moves [track] to place [to] in [coming]. Everything up to there then plays in the order you see. */
+    fun arrange(track: DjTrack, to: Int) {
+        val all = coming.toMutableList()
+        val deck = upNext
+        val from = all.indexOfFirst { it == track }
+        if (from < 0) return
+        val at = to.coerceIn(all.indices)
+        if (at == from) return
+        all.add(at, all.removeAt(from))
+        // The song that was ready and had to make room comes right after.
+        val last = if (deck != null && at == 0) 1 else at
+        for (i in 0..last) all[i] = all[i].copy(pinned = true)
+        settle(deck, all)
+    }
+
+    /** Takes [track] out of [coming]. Auto DJ gets another one ready if it was next. */
+    fun drop(track: DjTrack) {
+        val deck = upNext
+        if (deck?.track == track) {
+            deck.fresh = false
+            hurrySince = 0L
+            nextSong()?.let { load(deck, it) }
+        } else queue.remove(track)
+    }
+
+    /** Plays [track] right after the song that is on. */
+    fun playNext(track: DjTrack) {
+        if (track !in coming) return
+        val next = other(leading())
+        if (upNext != null || !autoDj || fade != null || next.isPlaying || next.coming != null) { arrange(track, 0); return }
+        // Nothing is ready yet, so it can go straight to the deck.
+        queue.remove(track)
+        load(next, track.copy(pinned = true))
+    }
+
+    /** Mixes into [track] right away. While a mix is going on, it comes after that. */
+    fun playNow(track: DjTrack) {
+        if (track !in coming) return
+        val live = leading()
+        val next = other(live)
+        if (fade != null || live.isPlaying && next.isPlaying) { playNext(track); if (autoDj) hurrySince = now(); return }
+        if (autoDj) playNext(track) else { queue.remove(track); load(next, track.copy(pinned = true)) }
+        if (live.isPlaying) hurrySince = now() else startFade(live, next)
+    }
+
+    /** Puts the songs where [all] has them: the first on [deck], if there is one, and the rest in the queue. */
+    private fun settle(deck: Deck?, all: List<DjTrack>) {
+        val rest = if (deck == null) all else all.drop(1)
+        if (deck != null) {
+            val first = all.first()
+            if (deck.track?.uri != first.uri) { hurrySince = 0L; load(deck, first) }
+        }
+        queue.clear()
+        queue.addAll(rest)
+    }
+
+    /** When you asked for the next song at once, or 0. */
+    private var hurrySince = 0L
+
+    /** Starts the mix you asked for as soon as the beats of the next song are known. */
+    private fun hurryStep() {
+        if (hurrySince == 0L || fade != null) return
+        val live = leading()
+        val next = other(live)
+        if (!live.isPlaying || next.isPlaying || autoDj && !next.fresh && now() - hurrySince > 60_000) { hurrySince = 0L; return }
+        if (next.track == null || autoDj && !next.fresh) return
+        if (next.parts != null || !next.analyzing || now() - hurrySince > HURRY_MS) { hurrySince = 0L; startFade(live, next) }
+    }
+
     /** Your own choices first, in your order; from the DJ's, the one that follows best on what plays now. */
     private fun nextSong(): DjTrack? {
         if (queue.isNotEmpty()) {
-            val i = queue.indexOfFirst { !it.fromSet }
+            val i = queue.indexOfFirst { !it.free }
             if (i >= 0) return queue.removeAt(i)
             return best(queue.toList()) { it.info }?.also { queue.remove(it) }
         }
@@ -1272,7 +1363,7 @@ class DjMixer(
         val untilMix = leaveAt(live) - at
         if (!next.isPlaying && !next.fresh && next.coming == null) {
             // While more songs are on their way, a better one may still come.
-            val wait = onlyQueue && queue.all { it.fromSet } && queue.size < 3 && live.durMs > 0 && untilMix > 40_000f
+            val wait = onlyQueue && queue.all { it.free } && queue.size < 3 && live.durMs > 0 && untilMix > 40_000f
             if (!wait) nextSong()?.let { load(next, it) }
         }
         // Back to the song's own tempo, too slowly to notice.
@@ -1314,7 +1405,7 @@ class DjMixer(
         if (recording || savingRecording) return
         recording = true
         recordingSince = now()
-        recorder.start(listOf(padSource, micSource)) { recording = false; savingRecording = false; done(it) }
+        recorder.start(listOf(micSource)) { recording = false; savingRecording = false; done(it) }
     }
 
     fun stopRecording() {
@@ -1349,11 +1440,15 @@ class DjMixer(
         decks.forEach(::stepEnding)
         stepTrick()
         stepFade()
+        hurryStep()
         autoDjStep()
         doing = fade?.let { f -> if (f.from.player.currentPosition < f.at) R.string.dj_now_cue else (f.mix ?: Mix.BLEND).label }
             ?: trick?.label?.takeIf { (trickDeck?.player?.currentPosition ?: 0) >= trickFrom }
         mic.beatMs = leading().let { if (it.isPlaying && it.bpm > 0f) it.beatLength / it.speed else 0f }
-        duck += ((if (autoDuck && mic.active.value && mic.speaking.value) 0.3f else 1f) - duck) * 0.35f
+        val bed = pads.bedOn && pads.lowerMusic
+        val loud = if (bed) UNDER_BED else if (autoDuck && mic.active.value && mic.speaking.value) 0.3f else 1f
+        // Music makes room for other music gently; for a voice it has to be quick.
+        duck += (loud - duck) * if (bed || duck < 0.25f) 0.08f else 0.35f
         applyVolumes()
     }
 
@@ -1375,13 +1470,16 @@ class DjMixer(
         private const val FAR_OFF = 400f
         /** Auto-Mix only matches tempos this close: more would make the song sound wrong. */
         private const val MAX_AUTO_STRETCH = 0.08f
-        private const val RISER_MS = 1_400f
         /** How long the next song plays along without a sound to get in time, ms. The shorter one is for when you tap Auto-Mix. */
         private const val CUE_MS = 6_000f
         private const val CUE_SOON_MS = 3_000f
         private const val TAIL_BEATS = 4f
         /** How loud the DJ's own effects are. */
         private const val SHOUT = 0.5f
+        /** What is left of the songs while music to talk over plays. */
+        private const val UNDER_BED = 0.06f
+        /** How long "play now" waits for the beats of a song it doesn't know, ms. */
+        private const val HURRY_MS = 6_000L
         private const val GLANCE_SEC = 45
     }
 }

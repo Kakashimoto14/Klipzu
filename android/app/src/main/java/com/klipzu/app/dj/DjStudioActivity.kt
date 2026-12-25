@@ -59,7 +59,22 @@ class DjStudioActivity : ComponentActivity() {
         if (uri == null) return@registerForActivityResult
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         val track = DjTrack(uri, nameOf(uri), null, contentResolver.getType(uri)?.startsWith("video/", true) == true)
-        if (target.deck != null) { mixer.load(target.deck, track); picking = null } else mixer.queue += track
+        if (target.deck != null) { mixer.load(target.deck, track); picking = null } else mixer.enqueue(track)
+    }
+
+    private val bringSounds = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@registerForActivityResult
+        val mine = mixer.pads.mine
+        val app = applicationContext
+        // Goes on when the screen turns.
+        dj.bringing++
+        dj.scope.launch {
+            var failed = 0
+            try { for (uri in uris) if (!mine.add(app, uri, nameOf(uri))) failed++ } finally { dj.bringing-- }
+            mixer.pads.prepare(PartySfxBoard.Group.MINE)
+            val text = if (failed == 0) app.getString(R.string.dj_mine_added) else app.getString(R.string.dj_mine_failed, failed)
+            Toast.makeText(app, text, Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,6 +113,8 @@ class DjStudioActivity : ComponentActivity() {
                 toggleMic = ::toggleMic,
                 toggleRecord = ::toggleRecord,
                 say = ::say,
+                bringSounds = { bringSounds.launch(arrayOf("audio/*", "video/*", "application/ogg")) },
+                bringing = dj.bringing > 0,
             ),
         ) { stage(true) }
 
@@ -110,7 +127,7 @@ class DjStudioActivity : ComponentActivity() {
                 onPick = { m ->
                     val track = DjTrack(m)
                     if (p.deck != null) { mixer.load(p.deck, track); picking = null }
-                    else if (!mixer.queue.removeAll { it.uri == m.uri }) mixer.queue += track
+                    else if (!mixer.queue.removeAll { it.uri == m.uri }) mixer.enqueue(track)
                 },
                 online = online,
                 onPickOnline = { song, video ->

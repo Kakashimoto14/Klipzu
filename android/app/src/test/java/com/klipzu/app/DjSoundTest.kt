@@ -279,4 +279,41 @@ class DjSoundTest {
         assertEquals(listOf(null, 1500L, null, 9000L), back.cues)
         dir.deleteRecursively()
     }
+
+    // ---- Your own sounds ----
+
+    private class Fake(private val pcm: FloatArray, override val channels: Int, override val rate: Int = 44_100) : com.klipzu.app.dj.SoundSource {
+        private var at = 0
+        override fun next() = if (at >= pcm.size) null else pcm.copyOfRange(at, minOf(at + 1_000, pcm.size)).also { at += it.size }
+        override fun rewind() { at = 0 }
+        override fun close() {}
+    }
+
+    @Test fun anImportedSoundLosesItsSilenceAndGetsAsLoudAsTheOthers() {
+        val rate = 44_100
+        // A second of nothing, a second of a quiet tone, and half a second of nothing, in stereo.
+        val quiet = FloatArray(rate * 5) { i -> val f = i / 2; if (f in rate until 2 * rate) 0.05f * kotlin.math.sin(f * 0.1f) else 0f }
+        val file = java.io.File.createTempFile("sound", ".wav")
+        val ms = com.klipzu.app.dj.MySounds.copy(Fake(quiet, 2), file)
+        assertEquals(1_055.0, ms.toDouble(), 10.0)
+        val b = java.nio.ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals("the header tells its size", file.length().toInt() - 44, b.getInt(40))
+        assertEquals(2, b.getShort(22).toInt())
+        assertEquals(rate, b.getInt(24))
+        val pcm = FloatArray((b.capacity() - 44) / 2) { b.getShort(44 + it * 2) / 32768f }
+        assertEquals("as loud as the rest", 0.224, kotlin.math.sqrt(pcm.take(rate).map { it * it }.average()), 0.02)
+        assertEquals("nothing to hear, nothing to keep", 0L, com.klipzu.app.dj.MySounds.copy(Fake(FloatArray(rate), 1), file))
+        com.klipzu.app.dj.MySounds.copy(Fake(FloatArray(rate) { if (it % 100 == 0) 0.9f else 0.001f }, 1), file)
+        assertTrue("never too loud", java.nio.ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).let { x -> (22 until x.capacity() / 2).all { abs(x.getShort(it * 2).toInt()) < 31_500 } })
+        file.delete()
+    }
+
+    @Test fun aSoundBegunInOneRecordingIsHeardInTheNext() {
+        val voice = MixTimeline.Source()
+        val first = MixTimeline(48_000)
+        first.write(voice, FloatArray(48_000) { 0.5f }, 48_000, 1, 48_000, 1f, 480_000)
+        val second = MixTimeline(48_000)
+        second.write(voice, FloatArray(4_800) { 0.5f }, 4_800, 1, 48_000, 1f, 0)
+        assertTrue(second.take(24_000).any { it > 10_000 })
+    }
 }

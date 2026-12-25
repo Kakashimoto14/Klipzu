@@ -45,6 +45,8 @@ class DjSession private constructor(context: Context) {
     /** Whether DJ Studio itself is on the screen, or under something that is. */
     internal var screens = 0
     private var idleSince = 0L
+    /** Sounds that are being brought in for the pads. */
+    internal var bringing by mutableStateOf(0)
 
     private val audioManager = app.getSystemService(AudioManager::class.java)
     private var hasFocus = false
@@ -59,7 +61,7 @@ class DjSession private constructor(context: Context) {
 
     val playing get() = mixer.a.isPlaying || mixer.b.isPlaying
     /** Something would be lost by stopping now. */
-    val busy get() = playing || online.starting || online.waiting || mixer.recording
+    val busy get() = playing || online.starting || online.waiting || mixer.recording || mixer.pads.anyOn
 
     init {
         ScreenPlaybackService.attach(app, session)
@@ -91,6 +93,7 @@ class DjSession private constructor(context: Context) {
                 interrupted.toList().also { interrupted.clear() }.forEach { it.player.play() }
             }
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                mixer.pads.stopAll()
                 hasFocus = false
                 interrupted.clear()
                 if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) interrupted += mixer.decks.filter { it.player.playWhenReady }

@@ -30,6 +30,8 @@ import kotlin.math.max
 class MixTimeline(val rate: Int = 48_000) {
     /** One thing that makes sound. Its pieces are placed right after each other for as long as it keeps up. */
     class Source {
+        /** Where its last piece went: a source that is new here starts at the current time. */
+        internal var home: MixTimeline? = null
         internal var pos = 0L
         internal var fresh = true
         /** Its place was measured ([place]), so it isn't guessed from the time its pieces arrive. */
@@ -41,7 +43,8 @@ class MixTimeline(val rate: Int = 48_000) {
         internal var lastR = 0f
     }
 
-    private val size = rate * 4
+    /** Long enough for a whole short sound at once, see [PartySfxBoard]. */
+    private val size = rate * 12
     private val ring = FloatArray(size * 2)
     private var read = 0L
     private val limiter = PeakLimiter(rate)
@@ -53,6 +56,7 @@ class MixTimeline(val rate: Int = 48_000) {
 
     /** The next piece of the source starts at [at]. */
     @Synchronized fun place(source: Source, at: Long) {
+        source.home = this
         source.pos = at
         source.fresh = false
         source.placed = true
@@ -61,6 +65,7 @@ class MixTimeline(val rate: Int = 48_000) {
 
     @Synchronized fun write(source: Source, pcm: FloatArray, frames: Int, channels: Int, srcRate: Int, gain: Float, now: Long) {
         if (frames <= 0 || srcRate <= 0) return
+        if (source.home !== this) { source.home = this; source.fresh = true; source.gain = -1f }
         if (source.fresh || !source.placed && source.pos < now) {
             source.pos = now + lead
             source.fresh = false
