@@ -127,8 +127,6 @@ if part mix; then
     for i in $(seq 1 20); do [ "$(adb logcat -d -s KlipzuDj | grep -c 'got a song')" -ge 3 ] && break; sleep 3; done
     adb shell input swipe 500 1900 500 1300 300; sleep 1
     echo "--- after one song:"; $UI texts; $UI shot dj-one-song
-    # Another order, by hand. There may be no songs to move here, so this is only shown too.
-    if $UI drag "Move " 0 170; then sleep 2; echo "--- after moving the first song down:"; $UI texts; $UI shot dj-queue; fi
     adb logcat -d -s KlipzuDj KlipzuEngine | sed 's/.*Klipzu[DE][a-z]*: //'
   }
   # The pads: a short sound, music that goes on until the next tap, and a sound of your own.
@@ -155,7 +153,21 @@ if part mix; then
     $UI shot dj-mine; $UI tap "my-meme" && sleep 4 && $UI tap "Stop the sounds"; sleep 2
     adb logcat -d -s KlipzuDj | grep -E "sound s[a-z0-9]+ played for [0-9]{4,} ms" || { $UI texts; echo "the imported sound didn't play"; return 1; }
   }
+  # Two songs in Up next change places when you drag the first one down.
+  dj_queue() {
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
+    $UI tap "Add songs" && $UI wait "smoke-a" 20 && $UI tap "smoke-a" && $UI tap "smoke-b" || { $UI texts; $UI shot dj-queue; return 1; }
+    adb shell input keyevent KEYCODE_BACK; sleep 2
+    adb shell input swipe 500 2100 500 1700 600; sleep 1
+    local before after
+    before=$($UI texts | grep -o "Move smoke-[ab]" | tr '\n' ' '); $UI drag "Move smoke-" 0 170; sleep 2
+    after=$($UI texts | grep -o "Move smoke-[ab]" | tr '\n' ' '); $UI shot dj-queue
+    echo "up next was: $before, and is: $after"
+    [ "$before" = "Move smoke-a Move smoke-b " ] && [ "$after" = "Move smoke-b Move smoke-a " ] || { $UI texts; return 1; }
+  }
   if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+  if dj_queue; then echo "moving songs is fine"; else echo "moving songs failed"; fail=1; fi
   adb shell am force-stop $PKG; sleep 2
   if dj_pads; then echo "the pads are fine"; else echo "the pads failed"; $UI shot dj-pads-failed; fail=1; fi
   adb shell am force-stop $PKG; sleep 2

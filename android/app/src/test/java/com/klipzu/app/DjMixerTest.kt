@@ -179,13 +179,14 @@ class DjMixerTest {
 
     @Test
     fun aSongHurriesToTheBeatOnlyWhileNobodyHearsIt() {
-        val (fast, ms) = beatNudge(180f, 4_000)
-        assertEquals(0.12f, fast, 0.001f)
-        assertEquals(180f, fast * ms, 1f)
+        val (fast, ms) = beatNudge(415f, 3_000)
+        assertEquals(0.4f, fast, 0.001f)
+        assertEquals(415f, fast * ms, 1f)
+        assertTrue("with time to look again", ms < 1_100)
         val (slow, _) = beatNudge(-180f, 0)
         assertEquals(-0.04f, slow, 0.001f)
         // It never goes on hurrying once the song is heard.
-        assertEquals(1_000L, beatNudge(300f, 1_000).second)
-        assertEquals(0.02f, beatNudge(20f, 4_000).first, 0.001f)
+        assertEquals(1_000L, beatNudge(600f, 1_000).second)
+        assertEquals(0.02f, beatNudge(16f, 4_000).first, 0.001f)
     }
 }

@@ -231,7 +231,8 @@ internal class BeatJump {
  */
 internal fun beatNudge(off: Float, silent: Long): Pair<Float, Long> {
     val hurry = silent > 500
-    val by = (abs(off) / 1_500f).coerceIn(0.02f, if (hurry) 0.12f else 0.04f)
+    // In silence it's quick, so there is time to look again before the song is heard.
+    val by = if (hurry) (abs(off) / 800f).coerceIn(0.02f, 0.4f) else (abs(off) / 1_500f).coerceIn(0.02f, 0.04f)
     val ms = (abs(off) / by).toLong()
     return (if (off > 0) by else -by) to if (hurry) min(ms, silent) else ms
 }
@@ -1472,7 +1473,7 @@ class DjMixer(
         private const val MAX_AUTO_STRETCH = 0.08f
         /** How long the next song plays along without a sound to get in time, ms. The shorter one is for when you tap Auto-Mix. */
         private const val CUE_MS = 6_000f
-        private const val CUE_SOON_MS = 3_000f
+        private const val CUE_SOON_MS = 5_000f
         private const val TAIL_BEATS = 4f
         /** How loud the DJ's own effects are. */
         private const val SHOUT = 0.5f
