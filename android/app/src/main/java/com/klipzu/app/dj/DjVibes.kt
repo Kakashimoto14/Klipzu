@@ -115,7 +115,7 @@ object DjVibes {
             Creep | TLC
             Dilemma | Nelly
         """),
-        Mood("budots|fiesta|pinoy (party|dance|disco)|sayaw|barangay|pista\\b|novelty", """
+        Mood("fiesta|pinoy (party|dance|disco)|sayaw|barangay|pista\\b|novelty", """
             Otso Otso | Bayani Agbayani
             Spaghetti Song | SexBomb Girls
             Bakit Papa | SexBomb Girls
@@ -749,8 +749,13 @@ object DjVibes {
 
     /** Songs for [wish], or none when it isn't a mood it knows. "Party" only counts when that's all you said. */
     fun songs(wish: String): List<Pick> =
-        if (isMood(wish)) of(wish) else if (!wish.startsWith("http", true) && party.words.containsMatchIn(wish)) party.songs else emptyList()
+        if (isLiteral(wish)) emptyList() else if (isMood(wish)) of(wish) else if (!wish.startsWith("http", true) && party.words.containsMatchIn(wish)) party.songs else emptyList()
 
     /** Whether [wish] names a mood or a kind of music, so songs with those words in the title aren't what is meant. */
-    fun isVibe(wish: String) = isMood(wish) || party.words.containsMatchIn(wish)
+    fun isVibe(wish: String) = !isLiteral(wish) && (isMood(wish) || party.words.containsMatchIn(wish))
+
+    fun isLiteral(wish: String) = literal.containsMatchIn(wish)
+
+    /** Music that does carry its name in the titles, and changes too fast for a list. */
+    private val literal = Regex("budots|bomb ?tek|tekno pinoy", RegexOption.IGNORE_CASE)
 }

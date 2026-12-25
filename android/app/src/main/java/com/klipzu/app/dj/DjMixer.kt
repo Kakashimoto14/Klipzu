@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -288,12 +289,76 @@ class DjMixer(
         recorder.write(padSource, pcm, pcm.size, 1, PartySfxBoard.SAMPLE_RATE, volume)
         speaker.write(pcm, volume)
     }
-    val mic = PartyMicRouter(app, scope) { pcm, frames, rate -> recorder.write(micSource, pcm, frames, 1, rate, 1f) }
+    val mic = PartyMicRouter(app, scope, { pcm, frames, rate -> recorder.write(micSource, pcm, frames, 1, rate, 1f) }, ::onCall)
+
+    // ---- Speakers ----
+
+    /** The speaker you chose for the music, by its id, or null for the one Android picks. */
+    var output by mutableStateOf<Int?>(null)
+        private set
+    private var outputDevice: AudioDeviceInfo? = null
+    private var inCall = false
+    private var afterCall: Job? = null
+
+    fun playOn(speaker: AudioEndpoint?) {
+        output = speaker?.id
+        outputDevice = speaker?.deviceInfo
+        if (speaker != null && this.speaker.playing == speaker.id) this.speaker.stop()
+        route()
+        sizeUp(mic.outputs.value)
+    }
+
+    /** A headset whose mic is in use only plays calls, so the music becomes part of the call. */
+    private fun onCall(on: Boolean, lost: Boolean) {
+        inCall = on
+        afterCall?.cancel()
+        // Android announces the change like headphones being pulled out, which would pause the music.
+        if (on) decks.forEach { it.player.setHandleAudioBecomingNoisy(false) }
+        else afterCall = scope.launch { delay(3_000); decks.forEach { it.player.setHandleAudioBecomingNoisy(true) } }
+        if (lost && output == null) decks.forEach { it.player.pause() }
+        route()
+    }
+
+    private fun route() {
+        // Music on another speaker than the headset keeps its full quality.
+        val join = inCall && (outputDevice == null || outputDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        val device = if (join) null else outputDevice
+        val sound = AudioAttributes.Builder().setUsage(if (join) C.USAGE_VOICE_COMMUNICATION else C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+        for (d in decks) {
+            if (d.player.audioAttributes != sound) d.player.setAudioAttributes(sound, false)
+            d.player.setPreferredAudioDevice(device)
+        }
+        pads.device = device
+        pads.inCall = join
+        mic.voiceOn = voiceDevice ?: device
+    }
+
+    private fun sizeUp(all: List<AudioEndpoint>) {
+        small = outputDevice?.let { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: all.all { it.deviceInfo.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        decks.forEach(::pushFx)
+    }
+
+    /** Where your voice comes out, by its id, or null for along with the music. */
+    var voiceOutput by mutableStateOf<Int?>(null)
+        private set
+    private var voiceDevice: AudioDeviceInfo? = null
+    fun voiceOn(speaker: AudioEndpoint?) {
+        voiceOutput = speaker?.id
+        voiceDevice = speaker?.deviceInfo
+        route()
+    }
+
+    /** A speaker you chose is gone. */
+    private fun checkSpeakers(all: List<AudioEndpoint>) {
+        if (output != null && all.none { it.id == output }) playOn(null)
+        if (voiceOutput != null && all.none { it.id == voiceOutput }) voiceOn(null)
+    }
 
     /** 0f = only A, 1f = only B. */
     var crossfader by mutableFloatStateOf(0f)
         private set
-    var autoDuck by mutableStateOf(true)
+    /** Off at first: for singing along the music has to stay as it is. */
+    var autoDuck by mutableStateOf(false)
     /** The crossfader only fades at its very ends, for quick cuts and scratching. */
     var sharpFader by mutableStateOf(false)
     private var duck = 1f
@@ -372,7 +437,10 @@ class DjMixer(
 
     init {
         scope.launch {
-            mic.outputs.collect { all -> small = all.all { it.deviceInfo.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }; decks.forEach(::pushFx) }
+            mic.outputs.collect { all ->
+                checkSpeakers(all)
+                sizeUp(all)
+            }
         }
         decks.forEach { d ->
             pushFx(d)

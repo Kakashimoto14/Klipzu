@@ -636,7 +636,7 @@
     <string name="dj_duck_desc">Babalik ang lakas ng dalawang deck kapag tumigil ka.</string>
     <string name="dj_choose_mic">Pumili ng mikropono</string>
     <string name="selected">Napili</string>
-    <string name="dj_outputs">Mga nakakonektang speaker</string>
+    <string name="dj_outputs">Dito tutunog ang musika</string>
     <string name="br_desktop_on">Naka-on ang desktop site</string>
     <string name="br_desktop_off">Naka-on ang mobile site</string>
     <string name="br_dark_on">Naka-on ang madilim na mga page</string>
@@ -966,4 +966,9 @@
     <string name="dj_voice_radio">Radyo</string>
     <string name="dj_mic_pitch">Tining ng boses</string>
     <string name="dj_mic_size">Laki ng boses</string>
+    <string name="dj_mic_hear">Marinig ang boses ko</string>
+    <string name="dj_mic_hear_desc">Kapag naka-off: nire-record pa rin ang boses mo pero hindi pinapatunog, kaya walang feedback.</string>
+    <string name="dj_mic_plays_on">Dito tutunog ang boses ko</string>
+    <string name="dj_with_music">Kasama ng musika</string>
+    <string name="dj_mic_bluetooth">Habang naka-on ang Bluetooth mic, tunog-tawag ang lahat sa headset na iyon. Mas maganda ang tunog ng musika kapag mic ng phone ang gamit.</string>
 </resources>

@@ -98,4 +98,16 @@ class DjMixerTest {
         assertEquals("two", mixer.b.track?.title)
         assertTrue(mixer.queue.isEmpty())
     }
+
+    /** Android silences music on a headset whose mic is in use, unless it's part of the call. */
+    @Test fun musicStaysWhereYouChoseIt() {
+        fun usage() = mixer.a.player.audioAttributes.usage
+        mixer.a.with("a", 128f)
+        val call = DjMixer::class.java.getDeclaredMethod("onCall", Boolean::class.java, Boolean::class.java).apply { isAccessible = true }
+        call.invoke(mixer, true, false)
+        assertEquals(androidx.media3.common.C.USAGE_VOICE_COMMUNICATION, usage())
+        call.invoke(mixer, false, false)
+        assertEquals(androidx.media3.common.C.USAGE_MEDIA, usage())
+        assertFalse("singing doesn't lower the music by itself", mixer.autoDuck)
+    }
 }

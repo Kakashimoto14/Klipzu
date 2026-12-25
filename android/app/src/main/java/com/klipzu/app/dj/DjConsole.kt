@@ -190,7 +190,7 @@ private fun Header(mixer: DjMixer, actions: DjActions, onStage: () -> Unit, comp
         Column(Modifier.weight(1f).clip(ControlShape).clickable(onClickLabel = speakers, role = Role.Button, onClick = onSpeakers)) {
             Text(stringResource(R.string.dj_title), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!compact) Text(
-                listOfNotNull(outputs.firstOrNull(), outputs.firstOrNull { it.id == mixer.speaker.playing }).distinct().joinToString(" + ") { it.name }.ifEmpty { stringResource(R.string.dj_phone_speaker) },
+                listOfNotNull(outputs.firstOrNull { it.id == mixer.output } ?: outputs.firstOrNull(), outputs.firstOrNull { it.id == mixer.speaker.playing }).distinct().joinToString(" + ") { it.name }.ifEmpty { stringResource(R.string.dj_phone_speaker) },
                 style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -595,13 +595,13 @@ private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit
 // ---- Auto DJ ----
 
 /** A mood to start a set with one tap: what is searched for, in the words of the internet. */
-private class Mood(val name: String, val words: String)
+internal class Mood(val name: String, val words: String)
 
-private val Moods = listOf(
-    Mood("Budots", "budots remix"), Mood("OPM", "OPM hits"), Mood("Hip-hop", "hip hop party"), Mood("Pop", "pop hits"),
+internal val Moods = listOf(
+    Mood("Party", "party hits"), Mood("Sexy", "sexy dance"), Mood("Budots", "budots remix"), Mood("OPM", "OPM hits"), Mood("Hip-hop", "hip hop party"), Mood("Pop", "pop hits"),
     Mood("EDM", "EDM festival"), Mood("Jazz", "smooth jazz"), Mood("R&B", "r&b hits"),
-    Mood("K-pop", "kpop dance"), Mood("80s", "80s disco"), Mood("Rock", "rock hits"), Mood("Reggae", "reggae remix"),
-    Mood("House", "house music"), Mood("Acoustic", "acoustic covers"), Mood("Chill", "chill lofi"),
+    Mood("K-pop", "kpop dance"), Mood("80s", "80s hits"), Mood("Rock", "rock hits"), Mood("Reggae", "reggae remix"),
+    Mood("House", "house music"), Mood("Inuman", "inuman"), Mood("Love", "love songs"), Mood("Acoustic", "acoustic covers"), Mood("Chill", "chill lofi"),
 )
 
 /** Say what you want to hear; the DJ finds the songs online and mixes them. */
@@ -728,6 +728,7 @@ private fun MicPanel(mixer: DjMixer, actions: DjActions) {
     var hall by remember { mutableStateOf(mic.micHall) }
     var style by remember { mutableStateOf(mic.style) }
     var pitch by remember { mutableStateOf(mic.micPitch) }
+    var hear by remember { mutableStateOf(mic.hear) }
     var size by remember { mutableStateOf(mic.micSize) }
     val accent = MaterialTheme.colorScheme.primary
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -739,6 +740,15 @@ private fun MicPanel(mixer: DjMixer, actions: DjActions) {
                     style = MaterialTheme.typography.labelSmall, color = DjColors.quiet,
                 )
                 LinearProgressIndicator({ level }, Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = if (level > 0.75f) DjColors.live else accent, trackColor = DjColors.line, drawStopIndicator = {})
+            }
+        }
+        SwitchRow(stringResource(R.string.dj_mic_hear), stringResource(R.string.dj_mic_hear_desc), hear) { hear = it; mic.hear = it }
+        val speakers = outputs.filter { it.deviceInfo.type != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+        if (hear && speakers.size > 1) {
+            Text(stringResource(R.string.dj_mic_plays_on), style = MaterialTheme.typography.labelMedium, color = DjColors.quiet)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip(stringResource(R.string.dj_with_music), mixer.voiceOutput == null, accent) { mixer.voiceOn(null) }
+                speakers.forEach { s -> Chip(s.name, mixer.voiceOutput == s.id, accent) { mixer.voiceOn(s) } }
             }
         }
         Text(stringResource(R.string.dj_voices), style = MaterialTheme.typography.titleSmall)
@@ -777,6 +787,7 @@ private fun MicPanel(mixer: DjMixer, actions: DjActions) {
                 if (picked) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(20.dp), tint = accent)
             }
         }
+        if (inputs.any { it.id == chosen && it.isBluetooth }) Text(stringResource(R.string.dj_mic_bluetooth), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
         Text(stringResource(R.string.dj_outputs), style = MaterialTheme.typography.titleSmall)
         Speakers(mixer, outputs, actions)
     }
@@ -788,13 +799,14 @@ private fun Speakers(mixer: DjMixer, outputs: List<AudioEndpoint>, actions: DjAc
     val speaker = mixer.speaker
     // A headset shows up twice: once for calls.
     val all = outputs.filter { it.deviceInfo.type != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
-    LaunchedEffect(all) { if (speaker.playing != null && (all.size < 2 || all.drop(1).none { it.id == speaker.playing })) speaker.stop() }
-    all.forEachIndexed { i, out ->
-        val icon = @Composable { Icon(if (out.isBluetooth) Icons.Rounded.BluetoothAudio else Icons.Rounded.Speaker, null, Modifier.size(18.dp), tint = DjColors.quiet) }
-        if (i == 0) Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            icon()
-            Text(out.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else SwitchRow(out.name, stringResource(R.string.dj_second_speaker), speaker.playing == out.id) { on ->
+    val main = all.firstOrNull { it.id == mixer.output } ?: all.firstOrNull()
+    val others = all.filter { it.id != main?.id }
+    LaunchedEffect(all, main) { if (speaker.playing != null && others.none { it.id == speaker.playing }) speaker.stop() }
+    if (all.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        all.forEach { out -> Chip(out.name, out.id == main?.id, MaterialTheme.colorScheme.primary) { mixer.playOn(out) } }
+    } else main?.let { Text(it.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    others.forEach { out ->
+        SwitchRow(out.name, stringResource(R.string.dj_second_speaker), speaker.playing == out.id) { on ->
             if (!on) speaker.stop() else if (!speaker.start(out.deviceInfo)) actions.say(R.string.dj_second_failed)
         }
     }

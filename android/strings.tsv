@@ -634,7 +634,7 @@ dj_duck	Lower the music while you talk	Hinaan ang musika habang nagsasalita ka
 dj_duck_desc	Both decks come back up when you stop.	Babalik ang lakas ng dalawang deck kapag tumigil ka.
 dj_choose_mic	Choose a microphone	Pumili ng mikropono
 selected	Selected	Napili
-dj_outputs	Connected speakers	Mga nakakonektang speaker
+dj_outputs	Music plays on	Dito tutunog ang musika
 br_desktop_on	Desktop site on	Naka-on ang desktop site
 br_desktop_off	Mobile site on	Naka-on ang mobile site
 br_dark_on	Dark pages on	Naka-on ang madilim na mga page
@@ -964,3 +964,8 @@ dj_voice_megaphone	Megaphone	Megaphone
 dj_voice_radio	Radio	Radyo
 dj_mic_pitch	Voice pitch	Tining ng boses
 dj_mic_size	Voice size	Laki ng boses
+dj_mic_hear	Hear my voice	Marinig ang boses ko
+dj_mic_hear_desc	Off: your voice is still recorded but not played, so there's no feedback.	Kapag naka-off: nire-record pa rin ang boses mo pero hindi pinapatunog, kaya walang feedback.
+dj_mic_plays_on	My voice plays on	Dito tutunog ang boses ko
+dj_with_music	With the music	Kasama ng musika
+dj_mic_bluetooth	While a Bluetooth mic is on, Android plays everything on that headset in phone call quality. The phone's own mic keeps the music in full quality.	Habang naka-on ang Bluetooth mic, tunog-tawag ang lahat sa headset na iyon. Mas maganda ang tunog ng musika kapag mic ng phone ang gamit.

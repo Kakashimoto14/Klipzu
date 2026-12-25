@@ -111,7 +111,7 @@ live_dj() {
   adb shell input text "house%smusic"; adb shell input keyevent KEYCODE_ENTER
   local asked; asked=$(date +%s%N)
   # A mood it knows has songs at once; what the sites answer comes below.
-  $UI wait "Top pick" 15 || { $UI texts; echo "no songs for a mood"; return 1; }
+  $UI wait "One More Time" 15 || { $UI texts; echo "no songs for a mood"; return 1; }
   echo "first songs seen after $(( ($(date +%s%N) - asked) / 1000000 )) ms"; sleep 6; echo "--- found online:"; $UI texts; $UI shot dj-online
   adb shell input keyevent KEYCODE_BACK; sleep 2
   $UI texts | grep -q "Live DJ" || adb shell input keyevent KEYCODE_BACK

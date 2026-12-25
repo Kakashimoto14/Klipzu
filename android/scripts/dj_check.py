@@ -60,7 +60,8 @@ def check(path):
     print("B after A, in ms:", " ".join(f"{t:.0f}s:{d * 1000:+.0f}" for t, d in both[::3]))
     length = lambda v: np.median(np.diff(v)) * 1000
     want = 60_000 / 128
-    after = b[b > a[-1] + 1]
+    # Later it goes back to its own tempo, bit by bit.
+    after = b[(b > a[-1] + 1) & (b < a[-1] + 8)]
     if len(after) < 10:
         sys.exit("the second song stops with the first")
     print(f"a beat should last {want:.1f} ms: A {length(a):.1f}, B {length(b):.1f}, B after the mix {length(after):.1f}")

@@ -637,7 +637,7 @@
     <string name="dj_duck_desc">Both decks come back up when you stop.</string>
     <string name="dj_choose_mic">Choose a microphone</string>
     <string name="selected">Selected</string>
-    <string name="dj_outputs">Connected speakers</string>
+    <string name="dj_outputs">Music plays on</string>
     <string name="br_desktop_on">Desktop site on</string>
     <string name="br_desktop_off">Mobile site on</string>
     <string name="br_dark_on">Dark pages on</string>
@@ -967,4 +967,9 @@
     <string name="dj_voice_radio">Radio</string>
     <string name="dj_mic_pitch">Voice pitch</string>
     <string name="dj_mic_size">Voice size</string>
+    <string name="dj_mic_hear">Hear my voice</string>
+    <string name="dj_mic_hear_desc">Off: your voice is still recorded but not played, so there\'s no feedback.</string>
+    <string name="dj_mic_plays_on">My voice plays on</string>
+    <string name="dj_with_music">With the music</string>
+    <string name="dj_mic_bluetooth">While a Bluetooth mic is on, Android plays everything on that headset in phone call quality. The phone\'s own mic keeps the music in full quality.</string>
 </resources>

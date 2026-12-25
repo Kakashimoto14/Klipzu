@@ -527,7 +527,7 @@ class DjRemixTest {
         online.start("hip hop party", false)
         var first: String? = null
         repeat(20) { settle(); first = first ?: mixer.a.track?.title; ShadowSystemClock.advanceBy(Duration.ofSeconds(5)) }
-        assertEquals("First", first)
+        assertEquals("${online.problem} ${online.starting} ${online.coming.map { it.song.title }} ${source.searched} ${org.robolectric.shadows.ShadowLog.getLogsForTag("KlipzuDj").map { it.msg }}", "First", first)
         assertTrue("asked again: ${source.searched}", source.searched.size >= 2)
         assertTrue("${mixer.queue.map { it.title }}", mixer.queue.size >= 3)
         online.stop()
@@ -571,6 +571,37 @@ class DjRemixTest {
         repeat(300) { ShadowSystemClock.advanceBy(Duration.ofSeconds(3)); shadowOf(Looper.getMainLooper()).idle() }
         assertTrue("went on with songs like it", source.likes > 0)
         online.stop()
+    }
+
+    @Test fun noKaraokeUnlessYouAskForIt() {
+        val atomic = song("FOREVER'S NOT ENOUGH", artist = "Atomic Karaoke")
+        assertFalse(DjChoice.fitsSet(atomic, "OPM hits"))
+        assertTrue(DjChoice.fitsSet(atomic, "opm karaoke"))
+        assertTrue(DjVibes.songs("budots remix").isEmpty())
+        assertEquals("its titles do say budots", listOf(1), DjChoice.fitted(listOf(song("Paro Budots Remix")), "budots remix").map { it.fit })
+    }
+
+    @Test fun aMoodThatWasPreparedStartsWithoutTheInternet() {
+        mayPlay = false
+        var online = true
+        val source = object : SongSource {
+            override fun suggest(words: String) = listOf(DjSong.named("Ready", "Star"), DjSong.named("Other", "Star"))
+            override suspend fun search(words: String, video: Boolean, limit: Int, early: (List<DjSong>) -> Unit): List<DjSong> = kotlinx.coroutines.awaitCancellation()
+            override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
+                if (!online) kotlinx.coroutines.awaitCancellation()
+                return SongSource.Got(File(dir, "${EngineSongs.name(song.url, video)}.wav").apply { writeBytes(silence) }, song.title, song.artist)
+            }
+        }
+        val dj = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { info(124f, 40) to true })
+        dj.prepare(listOf("mood"), { true })
+        settle()
+        online = false
+        assertNull("nothing plays by itself", mixer.a.track)
+        dj.start("mood", false)
+        var steps = 0
+        while (mixer.a.track == null && steps++ < 100) { Thread.sleep(5); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10)) }
+        assertNotNull(mixer.a.track)
+        dj.stop()
     }
 
     @Test fun findsTheSongThatWasMeant() {

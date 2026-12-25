@@ -65,6 +65,7 @@ class DjSession private constructor(context: Context) {
         ScreenPlaybackService.attach(app, session)
         mixer.pads.warmup(scope)
         mixer.mic.startMonitoringDevices()
+        online.prepare(Moods.map { it.words })
         scope.launch {
             while (true) {
                 mixer.tick()

@@ -63,9 +63,13 @@ object DjChoice {
         RegexOption.IGNORE_CASE,
     )
 
+    private val noSinger = Regex("karaoke|kara ?oke|videoke|minus ?one|sing ?king|backing track|instrumental|no vocals?|stingray", RegexOption.IGNORE_CASE)
+
     /** One song of a normal length, not an hour-long mix or a video about music. Words you typed yourself are fine. */
     fun fitsSet(song: DjSong, words: String): Boolean =
-        (song.seconds == 0 || song.seconds in 75..480) && notASong.findAll(song.title).all { words.contains(it.value, true) }
+        (song.seconds == 0 || song.seconds in 75..480) && notASong.findAll(song.title).all { words.contains(it.value, true) } &&
+            // "Atomic Karaoke" sings nothing, whatever the title says.
+            (noSinger.findAll("${song.title} ${song.artist.orEmpty()}").all { words.contains(it.value, true) })
 
     /** Filmed at a concert, on the street or on the phone: the crowd is louder than the song. */
     private val filmed = Regex(
@@ -110,10 +114,11 @@ object DjChoice {
         // Several songs by somebody with that name: you asked for an artist.
         if (want.isNotEmpty() && byArtist.size >= 2 && !DjVibes.isVibe(wish)) return found.map { it.copy(fit = if (it in byArtist) 3 else 1) }
         val exact = if (DjVibes.isVibe(wish)) null else found.take(5).firstOrNull { it.studio && words(it.title) == want }
+        val names = !DjVibes.isLiteral(wish)
         return found.map { s ->
             when {
                 s === exact -> s.copy(fit = 4) // that very song first, then others like it
-                want.isNotEmpty() && words(s.title).containsAll(want) -> s.copy(fit = 0) // called "Sexy Dance", but is it one?
+                names && want.isNotEmpty() && words(s.title).containsAll(want) -> s.copy(fit = 0) // called "Sexy Dance", but is it one?
                 else -> s
             }
         }
@@ -343,6 +348,42 @@ class DjOnline(
     var problem by mutableStateOf<String?>(null)
         private set
     private var set: Job? = null
+    private val starters = DjStarters(app)
+    private var preparing: Job? = null
+
+    /**
+     * Keeps a song ready on the phone for each of [moods], so a tap starts one at once instead of after a search and
+     * a download. All of them on Wi-Fi; with mobile data only the ones you used last.
+     */
+    fun prepare(moods: List<String>, freely: () -> Boolean = { Downloads.unmetered.value }) {
+        if (preparing?.isActive == true) return
+        preparing = scope.launch {
+            delay(PREPARE_AFTER_MS)
+            val last = starters.recent
+            for (wish in (last + moods).distinct()) {
+                if (wish.startsWith("http", true)) continue
+                if (!freely() && wish !in last.take(PREPARE_ON_DATA)) continue
+                suspend fun ready() = withContext(Dispatchers.IO) { starters.of(wish, false).any { it.url != lastFirst && savedFile(it, false) != null } }
+                if (ready()) continue
+                try {
+                    val songs = source.suggest(wish).take(KNOWN_BEST).shuffled().ifEmpty {
+                        DjChoice.fitted(source.searchForSet(wish, false, 20), wish).filter { DjChoice.fitsSet(it, wish) && DjChoice.quality(it, wish) >= 0f }.sortedByDescending { DjChoice.rank(it, wish) }
+                    }
+                    for (s in songs.filter { it.url != lastFirst }.take(PREPARE_TRIES)) {
+                        // Whatever you're waiting for comes first.
+                        while (starting || mixer.decks.any { it.coming != null } || mixer.queue.isEmpty() && playing != null) delay(500)
+                        if (runCatching { withTimeoutOrNull(FETCH_MS) { fetchNow(s, false, {}, true) } }.onFailure { if (it is CancellationException) throw it }.getOrNull() != null) {
+                            starters.add(wish, false, s)
+                            Log.i("KlipzuDj", "ready to start: $wish")
+                            break
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                }
+            }
+        }
+    }
 
     /** Finds songs for you to choose from. [early] gets those that are there already, while slower sites are still busy. */
     suspend fun search(words: String, video: Boolean, early: (List<DjSong>) -> Unit = {}): List<DjSong> {
@@ -430,6 +471,7 @@ class DjOnline(
         stop()
         playing = wish
         starting = true
+        starters.asked(wish)
         problem = null
         mixer.queue.removeAll { it.fromSet }
         mixer.onlyQueue = true
@@ -486,6 +528,7 @@ class DjOnline(
             pool.sortByDescending { DjChoice.rank(it, wish) }
         }
         // Not in the same order every time, though the best known ones still come early.
+        add(starters.of(wish, video).filter { it.url != lastFirst && savedFile(it, video) != null })
         val known = source.suggest(wish)
         add(known.take(KNOWN_BEST).shuffled() + known.drop(KNOWN_BEST).shuffled())
         suspend fun look(what: String) {
@@ -530,7 +573,7 @@ class DjOnline(
                 chosen = true
                 Log.i("KlipzuDj", "songs found after ${now - began} ms")
                 // A song that's still on the phone starts at once. Not the same one twice in a row, though.
-                val here = withContext(Dispatchers.IO) { pool.filter { savedFile(it, video) != null } }
+                val here = pool.toList().let { all -> withContext(Dispatchers.IO) { all.filter { savedFile(it, video) != null } } }
                 here.filter { it.url != lastFirst }.randomOrNull()?.let { pool.remove(it); pool.add(0, it) }
             }
             // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
@@ -547,6 +590,7 @@ class DjOnline(
                         val track = withTimeoutOrNull(FETCH_MS) { fetch(c.song, video, { c.percent = it }, true) } ?: error(app.getString(R.string.dj_slow_internet))
                         mixer.queue += track
                         good += c.song
+                        starters.add(wish, video, c.song)
                         failed = 0; rests = 0; unnamed = 0
                         problem = null
                         if (starting) {
@@ -610,6 +654,9 @@ class DjOnline(
         const val LOW = 6
         /** Marks an idea to look for in playlists instead of by its words. */
         const val PLAYLISTS = "playlists:"
+        const val PREPARE_AFTER_MS = 2_000L
+        const val PREPARE_ON_DATA = 3
+        const val PREPARE_TRIES = 3
         const val MEANING_MS = 2_500L
         const val KNOWN_BEST = 12
         const val SLOW_MS = 4_000L

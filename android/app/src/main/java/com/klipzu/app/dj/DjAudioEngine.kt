@@ -779,8 +779,31 @@ class PartySfxBoard(
     fun trigger(pad: Pad, volume: Float = 0.92f) {
         val sid = soundIds[pad] ?: return
         val v = volume.coerceIn(0f, 1f)
-        soundPool.play(sid, v, v, 1, 0, 1.0f)
+        val pcm = sounds[pad]
+        if ((device != null || inCall) && pcm != null) playOn(pcm, v) else soundPool.play(sid, v, v, 1, 0, 1.0f)
         sounds[pad]?.let { onPlayed(it, v) }
+    }
+
+    /** The speaker you chose for the music, or null for the one Android picks. */
+    @Volatile internal var device: AudioDeviceInfo? = null
+    @Volatile internal var inCall = false
+
+    /** A SoundPool always plays where Android wants. */
+    private fun playOn(pcm: FloatArray, volume: Float) {
+        val track = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(if (inCall) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+                )
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
+        }.getOrNull() ?: return
+        track.write(ShortArray(pcm.size) { (pcm[it].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort() }, 0, pcm.size)
+        track.setVolume(volume)
+        device?.let { track.setPreferredDevice(it) }
+        runCatching { track.play() }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ track.release() }, pcm.size * 1000L / SAMPLE_RATE + 800)
     }
 
     /** The sound itself, for playing it inside a song. Null until it's ready. */
@@ -853,6 +876,11 @@ class PartyMicRouter(
     private val scope: CoroutineScope,
     /** Gets what the mic plays, for recording the mix. */
     private val onPcm: (pcm: FloatArray, frames: Int, rate: Int) -> Unit = { _, _, _ -> },
+    /**
+     * A Bluetooth mic goes on (true) or off (false). Android then turns the whole headset into a phone call, where
+     * music falls silent unless it joins the call. The second value: the headset is gone.
+     */
+    private val onCall: (Boolean, Boolean) -> Unit = { _, _ -> },
 ) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -873,6 +901,13 @@ class PartyMicRouter(
 
     private val _speaking = MutableStateFlow(false)
     val speaking: StateFlow<Boolean> = _speaking
+
+    /** Whether you hear yourself. Off, your voice is still recorded, and there's nothing to howl. */
+    @Volatile var hear: Boolean = true
+    /** Where your voice comes out, or null for where Android plays the music. */
+    @Volatile var voiceOn: AudioDeviceInfo? = null
+    private var calling = false
+    private var lost = false
 
     @Volatile var micGain: Float = 1.4f
     @Volatile var micEcho: Float = MicStyle.BIG.echo
@@ -922,7 +957,7 @@ class PartyMicRouter(
         _inputs.value = parsedIn
 
         // The live mic was unplugged. Falling back to the phone's own mic next to its speaker would howl.
-        if (_active.value && _selectedInputId.value != null && parsedIn.none { it.id == _selectedInputId.value }) stopMic()
+        if (_active.value && _selectedInputId.value != null && parsedIn.none { it.id == _selectedInputId.value }) { lost = true; stopMic(); lost = false }
 
         if (_selectedInputId.value == null || parsedIn.none { it.id == _selectedInputId.value }) {
             _selectedInputId.value = parsedIn.firstOrNull()?.id
@@ -959,10 +994,10 @@ class PartyMicRouter(
         val chosen = _inputs.value.firstOrNull { it.id == _selectedInputId.value } ?: _inputs.value.firstOrNull()
 
         if (chosen?.isBluetooth == true) {
+            calling = true
+            onCall(true, false)
             enableBluetoothMicRoute(chosen.deviceInfo)
-        } else {
-            disableBluetoothMicRoute()
-        }
+        } else hangUp()
 
         val sampleRate = if (chosen?.isBluetooth == true) 16_000
         // The phone's own rate: any other takes a longer way through Android, and you'd hear yourself late.
@@ -994,9 +1029,10 @@ class PartyMicRouter(
                 )
                 .setBufferSizeInBytes(minRecBuf)
                 .build()
-        }.getOrNull() ?: return false
+        }.getOrNull() ?: run { hangUp(); return false }
 
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            hangUp()
             runCatching { recorder.release() }
             return false
         }
@@ -1012,7 +1048,7 @@ class PartyMicRouter(
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(if (calling) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -1033,15 +1069,8 @@ class PartyMicRouter(
                 .build()
         }.getOrNull() ?: run {
             runCatching { recorder.release() }
+            hangUp()
             return false
-        }
-
-        _outputs.value.firstOrNull {
-            it.deviceInfo.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                it.deviceInfo.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                it.deviceInfo.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
-        }?.let { out ->
-            runCatching { player.setPreferredDevice(out.deviceInfo) }
         }
 
         _active.value = true
@@ -1050,6 +1079,8 @@ class PartyMicRouter(
             val chunk = ShortArray(256)
             val heard = FloatArray(chunk.size)
             val voice = DjVoice(sampleRate)
+            var playsOn: AudioDeviceInfo? = null
+            var heardNow = true
             var quietHold = 0
             try {
                 recorder.startRecording()
@@ -1084,7 +1115,12 @@ class PartyMicRouter(
                         if (quietHold == 0) _speaking.value = false
                     }
                     onPcm(heard, n, sampleRate)
-                    player.write(chunk, 0, n)
+                    voiceOn.let { if (it !== playsOn) { playsOn = it; runCatching { player.setPreferredDevice(it) } } }
+                    if (hear != heardNow) {
+                        heardNow = !heardNow
+                        if (heardNow) player.play() else { player.pause(); player.flush() }
+                    }
+                    if (heardNow) player.write(chunk, 0, n)
                 }
             } catch (_: Throwable) {
                 // Clean exit on stop or device unplug
@@ -1108,11 +1144,17 @@ class PartyMicRouter(
         loopJob = null
         _micLevel.value = 0f
         _speaking.value = false
+        hangUp()
+    }
+
+    private fun hangUp() {
         disableBluetoothMicRoute()
+        if (calling) { calling = false; onCall(false, lost) }
     }
 
     private fun enableBluetoothMicRoute(device: AudioDeviceInfo) {
         runCatching {
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             if (Build.VERSION.SDK_INT >= 31) {
                 val comm = audioManager.availableCommunicationDevices.firstOrNull {
                     it.id == device.id || isBluetoothType(it.type)
@@ -1129,7 +1171,9 @@ class PartyMicRouter(
     }
 
     private fun disableBluetoothMicRoute() {
+        if (!calling) return
         runCatching {
+            audioManager.mode = AudioManager.MODE_NORMAL
             if (Build.VERSION.SDK_INT >= 31) {
                 audioManager.clearCommunicationDevice()
             } else {
@@ -1177,7 +1221,8 @@ class PartyMicRouter(
     }
 
     private fun inputSortPriority(type: Int): Int = when {
-        isBluetoothType(type) -> 0
+        // Last: it turns all sound to the quality of a phone call, so only when you choose it.
+        isBluetoothType(type) -> 5
         type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET -> 1
         type == AudioDeviceInfo.TYPE_WIRED_HEADSET -> 2
         type == AudioDeviceInfo.TYPE_BUILTIN_MIC -> 3
