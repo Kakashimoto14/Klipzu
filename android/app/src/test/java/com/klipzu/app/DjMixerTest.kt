@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.klipzu.app.dj.BeatJump
+import com.klipzu.app.dj.beatNudge
 import com.klipzu.app.dj.Deck
 import com.klipzu.app.dj.DjMixer
 import com.klipzu.app.dj.DjTrack
@@ -109,5 +110,17 @@ class DjMixerTest {
         call.invoke(mixer, false, false)
         assertEquals(androidx.media3.common.C.USAGE_MEDIA, usage())
         assertFalse("singing doesn't lower the music by itself", mixer.autoDuck)
+    }
+
+    @Test
+    fun aSongHurriesToTheBeatOnlyWhileNobodyHearsIt() {
+        val (fast, ms) = beatNudge(180f, 4_000)
+        assertEquals(0.12f, fast, 0.001f)
+        assertEquals(180f, fast * ms, 1f)
+        val (slow, _) = beatNudge(-180f, 0)
+        assertEquals(-0.04f, slow, 0.001f)
+        // It never goes on hurrying once the song is heard.
+        assertEquals(1_000L, beatNudge(300f, 1_000).second)
+        assertEquals(0.02f, beatNudge(20f, 4_000).first, 0.001f)
     }
 }

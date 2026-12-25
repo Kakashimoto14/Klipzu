@@ -146,6 +146,7 @@ class DjRemixTest {
         var mix: Mix? = null
         var both = 0
         var silent = 0
+        var bass = 0
         while (mixer.mixing) {
             pass(50)
             if (!mixer.mixing) break
@@ -155,7 +156,9 @@ class DjRemixTest {
             if (a && b) both++
             silent = if (!a && !b) silent + 1 else 0
             assertTrue("$mix: no hole between the songs", silent <= 2)
-            assertFalse("$mix: only one bass at a time", a && b && mixer.a.hands.bassOut == 0f && mixer.b.hands.bassOut == 0f && mix != Mix.CHOP)
+            // The songs may be up to 15 ms apart, so one look can fall between the two hands.
+            bass = if (a && b && mixer.a.hands.bassOut == 0f && mixer.b.hands.bassOut == 0f && mix != Mix.CHOP) bass + 1 else 0
+            assertTrue("$mix: only one bass at a time", bass <= 1)
         }
         assertEquals(1f, mixer.crossfader, 0f)
         for (d in mixer.decks) { assertEquals(DjRide(), d.hands); assertNull(d.plan) }

@@ -220,6 +220,17 @@ internal class BeatJump {
     fun forget() { jumped = false }
 }
 
+/**
+ * How much faster (or slower, below 0) a song plays to make up for being [off] ms behind the beat, and for how many ms.
+ * It may hurry while nobody hears it, which is for [silent] ms more. After that it takes its time, so the change isn't heard.
+ */
+internal fun beatNudge(off: Float, silent: Long): Pair<Float, Long> {
+    val hurry = silent > 500
+    val by = (abs(off) / 1_500f).coerceIn(0.02f, if (hurry) 0.12f else 0.04f)
+    val ms = (abs(off) / by).toLong()
+    return (if (off > 0) by else -by) to if (hurry) min(ms, silent) else ms
+}
+
 /** A named set of effects. The names are names of music, the same in every language. */
 class DjPreset(val name: String, val fx: DjFxParams)
 
@@ -425,7 +436,11 @@ class DjMixer(
         val end = at + beats * beat
         var started = false
         var checked = false
+        /** The start of the new song was measured. */
+        var timed = false
     }
+    /** How long a song takes to sound after it's started, ms: learned from every mix, so the next one is on time at once. */
+    private var startLag = 0f
     private var fade by mutableStateOf<Fade?>(null)
     /** Both songs are to be heard at the moment. */
     private var sharing = false
@@ -797,7 +812,7 @@ class DjMixer(
         if (d.nudgeUntil > 0) {
             if (t < d.nudgeUntil) return
             setSpeed(d, d.speed)
-            d.settleAt = t + 1_200
+            d.settleAt = t + 600
         }
         if (t < d.settleAt || !d.isPlaying || !lead.isPlaying || d.looping || lead.looping) { d.offsets.clear(); return }
         // One reading of the players' clocks can be tens of ms off, so go by the middle one of several.
@@ -811,18 +826,24 @@ class DjMixer(
         d.offsets.clear()
         Log.i("KlipzuDj", "beat of ${d.id}: ${off.toInt()} ms off at ${recorder.nowMs()}")
         d.jump.landed(off)
+        val f = fade?.takeIf { it.to === d && d.plan?.before?.cut == 1f }
+        // How long nobody hears this deck yet, so it may hurry.
+        val silent = f?.let { ((it.at - it.from.player.currentPosition) / it.from.speed).toLong().coerceAtLeast(0) } ?: 0
+        if (f != null && !f.timed) { f.timed = true; startLag = (startLag + 0.7f * off).coerceIn(0f, 300f) }
         when {
             abs(off) < 15f -> d.settleAt = t + 2_000
-            abs(off) > 90f && d.jumpsLeft > 0 -> {
+            // A jump stops the sound for a moment, and how long nobody knows: only when a change of speed would take too long.
+            abs(off) > (if (anchor != null) FAR_OFF else 90f) && d.jumpsLeft > 0 -> {
                 d.jumpsLeft--
                 d.jumping = true
                 d.player.seekTo((d.player.currentPosition + d.jump.aim(off) * d.speed).toLong().coerceAtLeast(0))
                 d.settleAt = t + 700
             }
             else -> {
-                // Too small to hear: a little faster or slower until the beats meet.
-                d.player.setPlaybackSpeed(d.speed * if (off > 0) 1f + NUDGE else 1f - NUDGE)
-                d.nudgeUntil = t + (abs(off) / NUDGE).toLong()
+                // Too little to hear: a bit faster or slower until the beats meet.
+                val (by, ms) = beatNudge(off, silent)
+                d.player.setPlaybackSpeed(d.speed * (1f + by))
+                d.nudgeUntil = t + ms
             }
         }
     }
@@ -1027,7 +1048,7 @@ class DjMixer(
         val f = fade ?: return
         val pos = f.from.player.currentPosition.toFloat()
         val over = f.from.player.playbackState == Player.STATE_ENDED
-        if (!f.started && (over || pos >= f.startAt)) { f.started = true; play(f.to) }
+        if (!f.started && (over || pos >= f.startAt - startLag * f.from.speed)) { f.started = true; play(f.to) }
         if (f.started && !f.to.player.playWhenReady) {
             // Both: a phone call, and they go on together after it. Only the new one: you stopped it.
             if (f.from.player.playWhenReady || f.from.isPlaying) cancelFade()
@@ -1342,12 +1363,13 @@ class DjMixer(
     companion object {
         val DECK_A = Color(0xFF35D7FF)
         val DECK_B = Color(0xFFFFB13D)
-        private const val NUDGE = 0.02f
+        /** Further off the beat than this (ms), a song in a mix jumps to it. */
+        private const val FAR_OFF = 400f
         /** Auto-Mix only matches tempos this close: more would make the song sound wrong. */
         private const val MAX_AUTO_STRETCH = 0.08f
         private const val RISER_MS = 1_400f
         /** How long the next song plays along without a sound to get in time, ms. The shorter one is for when you tap Auto-Mix. */
-        private const val CUE_MS = 4_800f
+        private const val CUE_MS = 6_000f
         private const val CUE_SOON_MS = 3_000f
         private const val TAIL_BEATS = 4f
         /** How loud the DJ's own effects are. */
