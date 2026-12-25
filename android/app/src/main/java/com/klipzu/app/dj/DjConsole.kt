@@ -110,7 +110,7 @@ class DjActions(
 )
 
 private enum class DjTab(val label: Int) {
-    LOOPS(R.string.dj_tab_loops), FX(R.string.dj_tab_fx), PADS(R.string.dj_tab_pads), AUTO(R.string.dj_tab_auto), MIC(R.string.dj_tab_mic),
+    AUTO(R.string.dj_tab_auto), TRICKS(R.string.dj_tab_tricks), FX(R.string.dj_tab_fx), LOOPS(R.string.dj_tab_loops), PADS(R.string.dj_tab_pads), MIC(R.string.dj_tab_mic),
 }
 
 @Composable
@@ -278,7 +278,7 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
             // Both faders on the inside, next to each other like on a mixer.
             if (d.id == "A") { platter(Modifier.weight(1f).fillMaxHeight()); fader() } else { fader(); platter(Modifier.weight(1f).fillMaxHeight()) }
         }
-        DeckNumbers(d)
+        DeckNumbers(d, mixer)
         if (size == DeckSize.NORMAL) SongOverview(d, mixer, stringResource(R.string.dj_deck, d.id), Modifier.fillMaxWidth().height(26.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             DjButton({ mixer.cue(d) }, Modifier.weight(1f), stringResource(R.string.dj_cue), enabled = d.track != null)
@@ -293,11 +293,17 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
 }
 
 @Composable
-private fun DeckNumbers(d: Deck) {
+private fun DeckNumbers(d: Deck, mixer: DjMixer) {
     val left by remember(d) { derivedStateOf { ((d.durMs - d.posMs) / 1000).coerceAtLeast(0) } }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         Text(if (d.bpm > 0f) String.format(Locale.US, "%.1f", d.liveBpm) else "–", style = MaterialTheme.typography.titleMedium, color = if (d.synced) d.accent else DjColors.text, maxLines = 1)
         Text(" BPM", style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1)
+        if (d.key != DjKey.UNKNOWN) {
+            val name = DjKey.name(d.key)
+            val fits = DjKey.fit(d.key, mixer.other(d).key)
+            val spoken = stringResource(if (fits) R.string.dj_key_fits else R.string.dj_key_is, name)
+            Text(name, Modifier.padding(start = 6.dp).semantics { contentDescription = spoken }, style = MaterialTheme.typography.labelMedium, color = if (fits) DjColors.fits else DjColors.quiet, maxLines = 1)
+        }
         Spacer(Modifier.weight(1f))
         if (d.durMs > 0) {
             val time = Format.durationMs(left * 1000)
@@ -343,21 +349,53 @@ private fun Tabs(selected: DjTab, onSelect: (DjTab) -> Unit) {
 @Composable
 private fun TabContent(tab: DjTab, mixer: DjMixer, online: DjOnline, actions: DjActions) = when (tab) {
     DjTab.LOOPS -> Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        for (d in mixer.decks) LoopsPanel(d, mixer, Modifier.weight(1f))
+        for (d in mixer.decks) LoopsPanel(d, mixer, actions.say, Modifier.weight(1f))
     }
+    DjTab.TRICKS -> TricksPanel(mixer)
     DjTab.FX -> FxPanel(mixer)
     DjTab.PADS -> PadsPanel(mixer)
     DjTab.AUTO -> AutoDjPanel(mixer, online, actions)
     DjTab.MIC -> MicPanel(mixer, actions)
 }
 
-// ---- Loops, cues and tempo ----
+// ---- Tricks ----
+
+/** One tap each, always on the song you hear. The DJ's timing does the rest. */
+@Composable
+private fun TricksPanel(mixer: DjMixer) {
+    val haptic = LocalHapticFeedback.current
+    fun tick() = haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    val playing = mixer.a.isPlaying || mixer.b.isPlaying
+    val accent = MaterialTheme.colorScheme.primary
+    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PanelLabel(stringResource(R.string.dj_tricks_hint))
+        Trick.entries.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { t -> DjButton({ tick(); mixer.doTrick(t) }, Modifier.weight(1f).height(58.dp), stringResource(t.button), on = mixer.tricking == t, accent = accent, enabled = playing) }
+            }
+        }
+        PanelLabel(stringResource(R.string.dj_endings))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Ending.entries.forEach { e ->
+                DjButton({ tick(); mixer.end(mixer.leading(), e) }, Modifier.weight(1f).height(52.dp), stringResource(e.label), on = mixer.decks.any { it.ending == e }, accent = Color(0xFFFF7B72), enabled = playing)
+            }
+        }
+        PanelLabel(stringResource(R.string.dj_fader_curve))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DjButton({ mixer.sharpFader = false }, Modifier.weight(1f), stringResource(R.string.dj_fader_smooth), on = !mixer.sharpFader, accent = accent)
+            DjButton({ mixer.sharpFader = true }, Modifier.weight(1f), stringResource(R.string.dj_fader_sharp), on = mixer.sharpFader, accent = accent)
+        }
+        Text(stringResource(R.string.dj_scratch_hint), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+    }
+}
+
+// ---- Loops, cues, tempo and key ----
 
 private val LoopSizes = listOf(2f, 4f, 8f, 16f)
 private val RollSizes = listOf(0.25f to "1/4", 0.5f to "1/2", 1f to "1", 2f to "2")
 
 @Composable
-private fun LoopsPanel(d: Deck, mixer: DjMixer, modifier: Modifier) {
+private fun LoopsPanel(d: Deck, mixer: DjMixer, say: (Int) -> Unit, modifier: Modifier) {
     val loaded = d.track != null
     val haptic = LocalHapticFeedback.current
     fun tick() = haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -378,6 +416,13 @@ private fun LoopsPanel(d: Deck, mixer: DjMixer, modifier: Modifier) {
                 DjButton({ tick(); mixer.loop(d, n) }, Modifier.weight(1f), name, description = stringResource(R.string.dj_loop_n, name), on = d.loopBeats == n, accent = d.accent, enabled = d.isPlaying)
             }
         }
+        PanelLabel(stringResource(R.string.dj_jump_beats))
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(-16, -4, 4, 16).forEach { n ->
+                val name = String.format(Locale.US, "%+d", n)
+                DjButton({ tick(); mixer.jumpBeats(d, n) }, Modifier.weight(1f), name, description = stringResource(R.string.dj_jump_n, name), enabled = loaded)
+            }
+        }
         PanelLabel(stringResource(R.string.dj_roll))
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             RollSizes.forEach { (n, name) ->
@@ -395,6 +440,12 @@ private fun LoopsPanel(d: Deck, mixer: DjMixer, modifier: Modifier) {
             DjButton({ mixer.changeTempo(d, d.speed + 0.005f) }, Modifier.weight(1f), icon = Icons.Rounded.Add, description = stringResource(R.string.dj_faster), enabled = loaded)
         }
         TempoSlider(d, mixer, loaded)
+        PanelLabel("${stringResource(R.string.dj_key)}  ${DjKey.name(d.key)}${if (d.pitch != 0) String.format(Locale.US, " (%+d)", d.pitch) else ""}")
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            DjButton({ mixer.setPitch(d, d.pitch - 1) }, Modifier.weight(1f), icon = Icons.Rounded.Remove, description = stringResource(R.string.dj_key_down), enabled = loaded)
+            DjButton({ if (!mixer.matchKey(d)) say(R.string.dj_key_unknown) }, Modifier.weight(1.4f), stringResource(R.string.dj_key_match), on = DjKey.fit(d.key, mixer.other(d).key), accent = d.accent, enabled = loaded)
+            DjButton({ mixer.setPitch(d, d.pitch + 1) }, Modifier.weight(1f), icon = Icons.Rounded.Add, description = stringResource(R.string.dj_key_up), enabled = loaded)
+        }
         PanelLabel("BPM")
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             DjButton({ mixer.scaleBpm(d, 0.5f) }, Modifier.weight(1f), "÷2", enabled = d.bpm > 0f)
@@ -432,15 +483,14 @@ private fun FxPanel(mixer: DjMixer) {
                 DjButton({ target = i }, Modifier.weight(1f), name, on = target == i, accent = when (i) { 0 -> mixer.a.accent; 2 -> mixer.b.accent; else -> MaterialTheme.colorScheme.primary })
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DjPresets.forEach { p ->
-                val sel = on.all { it.preset == p.name }
-                Box(
-                    Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (sel) accent else DjColors.control)
-                        .selectable(sel, role = Role.RadioButton) { mixer.editFx(on, p.name) { p.fx } }.padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) { Text(p.name, style = MaterialTheme.typography.labelMedium, color = if (sel) DjColors.onAccent else DjColors.text) }
-            }
+        PanelLabel(stringResource(R.string.dj_presets))
+        TwoRows(DjPresets) { p ->
+            val sel = on.all { it.preset == p.name }
+            Box(
+                Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (sel) accent else DjColors.control)
+                    .selectable(sel, role = Role.RadioButton) { mixer.editFx(on, p.name) { p.fx.copy(noVoice = it.noVoice) } }.padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(p.name, style = MaterialTheme.typography.labelMedium, color = if (sel) DjColors.onAccent else DjColors.text) }
         }
         fun edit(change: (DjFxParams) -> DjFxParams) = mixer.editFx(on, null, change)
         Row(Modifier.fillMaxWidth()) {
@@ -461,6 +511,15 @@ private fun FxPanel(mixer: DjMixer) {
             Knob(stringResource(R.string.dj_fx_wide), fx.spatialWidth, { v -> edit { it.copy(spatialWidth = v) } }, accent, m)
         }
         Text(stringResource(R.string.dj_fx_hint), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+        SwitchRow(stringResource(R.string.dj_no_voice), stringResource(R.string.dj_no_voice_desc), fx.noVoice) { v -> mixer.editFx(on, shown.preset) { it.copy(noVoice = v) } }
+    }
+}
+
+/** Many choices in two rows that scroll sideways together, so most of them show at once. */
+@Composable
+private fun <T> TwoRows(all: List<T>, item: @Composable (T) -> Unit) {
+    Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        all.chunked((all.size + 1) / 2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { item(it) } } }
     }
 }
 
@@ -516,10 +575,14 @@ private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit
 
 // ---- Auto DJ ----
 
-/** Moods to start a set with one tap: their name, and what is searched for. */
+/** A mood to start a set with one tap: what is searched for, and the [DjPresets] sound that goes with it. */
+private class Mood(val name: String, val words: String, val preset: String = name)
+
 private val Moods = listOf(
-    "Budots" to "budots remix", "OPM" to "OPM hits", "EDM" to "EDM festival", "Hip-hop" to "hip hop party", "K-pop" to "kpop dance",
-    "80s" to "80s disco", "Reggae" to "reggae remix", "House" to "house music", "Chill" to "chill lofi",
+    Mood("Budots", "budots remix"), Mood("OPM", "OPM hits", "Pop"), Mood("Hip-hop", "hip hop party"), Mood("Pop", "pop hits"),
+    Mood("EDM", "EDM festival"), Mood("Jazz", "smooth jazz"), Mood("R&B", "r&b hits"),
+    Mood("K-pop", "kpop dance"), Mood("80s", "80s disco", "Club"), Mood("Rock", "rock hits"), Mood("Reggae", "reggae remix"),
+    Mood("House", "house music"), Mood("Acoustic", "acoustic covers"), Mood("Chill", "chill lofi"),
 )
 
 /** Say what you want to hear; the DJ finds the songs online and mixes them. */
@@ -552,8 +615,12 @@ private fun LiveDj(mixer: DjMixer, online: DjOnline) {
             trailingIcon = { if (wish.isNotBlank()) IconButton({ start(wish) }) { Icon(Icons.Rounded.PlayArrow, stringResource(R.string.dj_live_start), tint = accent) } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { start(wish) }),
         )
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((name, words) in Moods) DjButton({ wish = words; start(words) }, Modifier.width(84.dp), name)
+        TwoRows(Moods) { m ->
+            DjButton({
+                DjPresets.firstOrNull { it.name == m.preset }?.let { p -> mixer.editFx(mixer.decks, p.name) { p.fx } }
+                wish = m.words
+                start(m.words)
+            }, Modifier.width(84.dp), m.name)
         }
         online.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFF9C94)) }
         SwitchRow(stringResource(R.string.dj_live_video), stringResource(R.string.dj_live_video_desc), video) { video = it }

@@ -29,8 +29,19 @@ class TrackInfo(
     val peaks: ByteArray,
     /** The same for the bass alone, where the kick drum is. */
     val bass: ByteArray,
+    /** See [DjKey]. */
+    val key: Int = DjKey.UNKNOWN,
+    /** How loud the loud parts are, in dB below full scale (RMS), or 0 when unknown. */
+    val loudness: Float = 0f,
 ) {
-    companion object { const val PEAKS_PER_SECOND = 50 }
+    /** Brings every song to the same loudness, in dB. */
+    val trim: Float get() = if (loudness == 0f) 0f else (EVEN - loudness).coerceIn(-6f, 6f)
+
+    companion object {
+        const val PEAKS_PER_SECOND = 50
+        /** About as loud as a modern pop song. */
+        private const val EVEN = -10.5f
+    }
 }
 
 /**
@@ -50,6 +61,11 @@ class TrackAnalyzer(private val sampleRate: Int) {
     private var midLow = 0.0
     private var midHigh = 0.0
 
+    private val keys = KeyFinder(sampleRate)
+    /** The power of each stretch of 0.4 s. */
+    private val power = Floats()
+    private var sumAll = 0.0
+    private var inPower = 0
     private var inHop = 0
     private var sumLow = 0.0
     private var sumHigh = 0.0
@@ -66,6 +82,9 @@ class TrackAnalyzer(private val sampleRate: Int) {
     fun feed(mono: FloatArray, n: Int = mono.size) {
         for (i in 0 until n) {
             val x = mono[i].toDouble()
+            keys.feed(mono[i])
+            sumAll += x * x
+            if (++inPower == sampleRate * 2 / 5) { power += (sumAll / inPower).toFloat(); sumAll = 0.0; inPower = 0 }
             low1 += (x - low1) * lowA
             low2 += (low1 - low2) * lowA
             high += (x - high) * highA
@@ -97,7 +116,16 @@ class TrackAnalyzer(private val sampleRate: Int) {
     fun finish(): TrackInfo {
         val (peaks, bass) = waveform()
         val beat = findBeat()
-        return TrackInfo(beat?.first ?: 0f, beat?.second ?: 0f, peaks, bass)
+        return TrackInfo(beat?.first ?: 0f, beat?.second ?: 0f, peaks, bass, keys.key(), loudness())
+    }
+
+    /** Quiet intros and breaks don't count. */
+    private fun loudness(): Float {
+        if (power.size == 0) return 0f
+        val gate = power.max() / 10
+        var sum = 0.0; var n = 0
+        for (i in 0 until power.size) if (power[i] >= gate) { sum += power[i]; n++ }
+        return (10 * ln(sum / n + 1e-9) / ln(10.0)).toFloat()
     }
 
     private fun squeeze(v: Floats, top: Float): ByteArray {
@@ -229,8 +257,8 @@ object TrackReader {
     private const val MAX_US = 20 * 60 * 1_000_000L
     private const val WAIT_US = 5_000L
 
-    /** Null when the phone can't read the file. [onWaveform] gets the picture as it grows; [cancelled] stops early. */
-    fun analyze(context: Context, uri: Uri, cancelled: () -> Boolean, onWaveform: (Pair<ByteArray, ByteArray>) -> Unit): TrackInfo? {
+    /** Null when the phone can't read the file. [onSoFar] gets what is known already, a few times; [cancelled] stops early. */
+    fun analyze(context: Context, uri: Uri, cancelled: () -> Boolean, onSoFar: (TrackInfo) -> Unit): TrackInfo? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -248,55 +276,67 @@ object TrackReader {
             var analyzer: TrackAnalyzer? = null
             var channels = 1
             var float = false
-            var mono = FloatArray(0)
+            var raw = FloatArray(0)
+            var shorts = ShortArray(0)
             var fed = false
-            var nextShow = 15_000_000L
+            // Soon after the start, and then less and less often.
+            var nextShow = 12_000_000L
             val info = MediaCodec.BufferInfo()
             while (!cancelled()) {
-                if (!fed) {
+                // Keeps the decoder full: waiting for each piece on its own makes it several times slower.
+                while (!fed) {
                     val i = c.dequeueInputBuffer(0)
-                    if (i >= 0) {
-                        val n = extractor.readSampleData(c.getInputBuffer(i)!!, 0)
-                        if (n < 0 || extractor.sampleTime > MAX_US) {
-                            c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            fed = true
-                        } else {
-                            c.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
-                            extractor.advance()
+                    if (i < 0) break
+                    val n = extractor.readSampleData(c.getInputBuffer(i)!!, 0)
+                    if (n < 0 || extractor.sampleTime > MAX_US) {
+                        c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        fed = true
+                    } else {
+                        c.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+                var wait = WAIT_US
+                while (true) {
+                    val o = c.dequeueOutputBuffer(info, wait)
+                    wait = 0
+                    if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val f = c.outputFormat
+                        channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        float = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                        if (analyzer == null) analyzer = TrackAnalyzer(f.getInteger(MediaFormat.KEY_SAMPLE_RATE))
+                    }
+                    if (o < 0) break
+                    val a = analyzer ?: TrackAnalyzer(format.getInteger(MediaFormat.KEY_SAMPLE_RATE)).also {
+                        channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        analyzer = it
+                    }
+                    val out = c.getOutputBuffer(o)
+                    if (out != null && info.size > 0) {
+                        out.position(info.offset).limit(info.offset + info.size)
+                        out.order(ByteOrder.nativeOrder())
+                        val count = info.size / if (float) 4 else 2
+                        if (raw.size < count) raw = FloatArray(count)
+                        if (float) out.asFloatBuffer().get(raw, 0, count) else {
+                            if (shorts.size < count) shorts = ShortArray(count)
+                            out.asShortBuffer().get(shorts, 0, count)
+                            for (i in 0 until count) raw[i] = shorts[i] / 32768f
                         }
+                        val frames = count / channels
+                        for (f in 0 until frames) {
+                            var s = 0f
+                            for (ch in 0 until channels) s += raw[f * channels + ch]
+                            raw[f] = s / channels
+                        }
+                        a.feed(raw, frames)
+                    }
+                    c.releaseOutputBuffer(o, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return a.finish()
+                    if (info.presentationTimeUs > nextShow) {
+                        nextShow *= 2
+                        onSoFar(a.finish())
                     }
                 }
-                val o = c.dequeueOutputBuffer(info, WAIT_US)
-                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val f = c.outputFormat
-                    channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-                    float = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                    if (analyzer == null) analyzer = TrackAnalyzer(f.getInteger(MediaFormat.KEY_SAMPLE_RATE))
-                }
-                if (o < 0) continue
-                val a = analyzer ?: TrackAnalyzer(format.getInteger(MediaFormat.KEY_SAMPLE_RATE)).also {
-                    channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-                    analyzer = it
-                }
-                val out = c.getOutputBuffer(o)
-                if (out != null && info.size > 0) {
-                    out.position(info.offset).limit(info.offset + info.size)
-                    out.order(ByteOrder.nativeOrder())
-                    val frames = info.size / (if (float) 4 else 2) / channels
-                    if (mono.size < frames) mono = FloatArray(frames)
-                    for (f in 0 until frames) {
-                        var s = 0f
-                        for (ch in 0 until channels) s += if (float) out.getFloat() else out.getShort() / 32768f
-                        mono[f] = s / channels
-                    }
-                    a.feed(mono, frames)
-                }
-                c.releaseOutputBuffer(o, false)
-                if (info.presentationTimeUs > nextShow) {
-                    nextShow += 30_000_000L
-                    onWaveform(a.waveform())
-                }
-                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return a.finish()
             }
             return null
         } finally {
@@ -320,13 +360,15 @@ class TrackStore(private val dir: File) {
         if (!f.exists()) return null
         f.setLastModified(System.currentTimeMillis())
         DataInputStream(f.inputStream().buffered()).use { d ->
-            if (d.readInt() != VERSION) return null
+            val version = d.readInt()
+            if (version !in 1..VERSION) return null
             val cues = List(d.readInt().coerceIn(0, 16)) { d.readLong().takeIf { it >= 0 } }
-            val info = if (d.readBoolean()) {
+            // Version 1 knew no key or loudness: keep your cue points, listen again.
+            val info = if (d.readBoolean() && version == VERSION) {
                 val bpm = d.readFloat(); val beat = d.readFloat()
                 val size = d.readInt()
                 val peaks = ByteArray(size).also(d::readFully)
-                TrackInfo(bpm, beat, peaks, ByteArray(size).also(d::readFully))
+                TrackInfo(bpm, beat, peaks, ByteArray(size).also(d::readFully), d.readInt(), d.readFloat())
             } else null
             Saved(info, cues)
         }
@@ -345,6 +387,7 @@ class TrackStore(private val dir: File) {
                 saved.info?.let { i ->
                     d.writeFloat(i.bpm); d.writeFloat(i.beatMs)
                     d.writeInt(i.peaks.size); d.write(i.peaks); d.write(i.bass.copyOf(i.peaks.size))
+                    d.writeInt(i.key); d.writeFloat(i.loudness)
                 }
             }
             part.renameTo(f)
@@ -353,5 +396,5 @@ class TrackStore(private val dir: File) {
         }
     }
 
-    private companion object { const val VERSION = 1; const val KEEP = 400 }
+    private companion object { const val VERSION = 2; const val KEEP = 400 }
 }

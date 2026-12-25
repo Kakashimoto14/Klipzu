@@ -62,6 +62,12 @@ object DjMath {
         return cos(angle).toFloat() to sin(angle).toFloat()
     }
 
+    /** For quick cuts and scratching: both decks at full volume except at the very ends. */
+    fun cutGains(crossfader: Float): Pair<Float, Float> {
+        val x = crossfader.coerceIn(0f, 1f)
+        return ((1f - x) * 12f).coerceAtMost(1f) to (x * 12f).coerceAtMost(1f)
+    }
+
     /** Estimates BPM from a rolling list of tap timestamps in milliseconds. */
     fun bpmFromTaps(tapsMs: List<Long>): Int? {
         if (tapsMs.size < 2) return null
@@ -111,7 +117,7 @@ data class DjFxParams(
     val killLow: Boolean = false,
     val killMid: Boolean = false,
     val killHigh: Boolean = false,
-    /** Sub-bass boost punch 0f..1f (+0..+10 dB at 85 Hz). */
+    /** How deep and punchy the bass is, 0f..1f. See [DjPunch]. */
     val bassBoost: Float = 0f,
     /** Mid/Side 3D stereo widener 0f..1f. */
     val spatialWidth: Float = 0f,
@@ -129,12 +135,18 @@ data class DjFxParams(
     val bassOut: Float = 0f,
     /** Silences the song itself (0f..1f) while its echo rings on. */
     val cut: Float = 0f,
+    /** Takes out what is in the middle of the stereo sound, which is mostly the singer. */
+    val noVoice: Boolean = false,
+    /** Evens out how loud songs are, in dB. */
+    val trim: Float = 0f,
+    /** The sound comes out of a small speaker, like the phone's own. */
+    val small: Boolean = false,
 ) {
     val isBypass: Boolean
-        get() = !killLow && !killMid && !killHigh &&
+        get() = !noVoice && !killLow && !killMid && !killHigh &&
             abs(low) < 0.01f && abs(mid) < 0.01f && abs(high) < 0.01f &&
             bassBoost < 0.01f && spatialWidth < 0.01f && abs(filterSweep) < 0.02f &&
-            echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f && cut < 0.01f
+            echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f && cut < 0.01f && abs(trim) < 0.05f
 }
 
 /**
@@ -153,8 +165,16 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private val eqLow = Biquad(channels)
     private val eqMid = Biquad(channels)
     private val eqHigh = Biquad(channels)
-    private val subBass = Biquad(channels)
+    private val punch = DjPunch(sampleRate)
+    private var volume = 1f
+    private var curVolume = -1f
+    private var curBass = 0f
+    /** Slower than the knobs: how loud a song is becomes known while it already plays. */
+    private val volumeAlpha = 1f / (0.4f * sampleRate)
     private val sweepFilter = Biquad(channels)
+    private val noVoiceLow = Biquad(1).apply { coefs = lowPass(170.0, 0.707, sampleRate) }
+    private val noVoiceHigh = Biquad(1).apply { coefs = highPass(7_500.0, 0.707, sampleRate) }
+    private var curNoVoice = 0f
     private var sweepActive = false
     private val limiter = PeakLimiter(sampleRate)
 
@@ -205,11 +225,8 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         eqLow.coefs = Biquad.lowShelf(220.0, lowDb, sampleRate)
         eqMid.coefs = Biquad.peaking(1100.0, 1.0, midDb, sampleRate)
         eqHigh.coefs = Biquad.highShelf(5500.0, highDb, sampleRate)
-        subBass.coefs = if (p.bassBoost > 0.01f) {
-            Biquad.lowShelf(85.0, p.bassBoost.coerceIn(0f, 1f) * 10.5, sampleRate)
-        } else {
-            Biquad.Coefs(1.0, 0.0, 0.0, 0.0, 0.0)
-        }
+        // Room for what is turned up, so the limiter at the end hardly has to work.
+        volume = 10f.pow((p.trim - 0.35f * max(0.0, lowDb).toFloat() - 0.5f * max(0.0, midDb).toFloat() - 0.4f * max(0.0, highDb).toFloat()) / 20f)
 
         val sw = p.filterSweep.coerceIn(-1f, 1f)
         if (sw < -0.02f) {
@@ -231,7 +248,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     }
 
     fun reset() {
-        eqLow.reset(); eqMid.reset(); eqHigh.reset(); subBass.reset(); sweepFilter.reset()
+        eqLow.reset(); eqMid.reset(); eqHigh.reset(); punch.reset(); sweepFilter.reset(); noVoiceLow.reset(); noVoiceHigh.reset()
         echoL.fill(0f); echoR.fill(0f); echoIdx = 0
         flangerL.fill(0f); flangerR.fill(0f); flangerIdx = 0
         combs.forEach { it.fill(0f) }; combIdx.fill(0)
@@ -250,6 +267,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         val targetFlanger = p.flangerWet.coerceIn(0f, 0.85f)
         val targetReverb = p.reverbWet.coerceIn(0f, 0.85f)
         val targetWidth = p.spatialWidth.coerceIn(0f, 1f)
+        val targetBass = p.bassBoost.coerceIn(0f, 1f) * (1f - p.bassOut.coerceIn(0f, 1f)) * if (p.killLow) 0f else 1f
         val targetCut = p.cut.coerceIn(0f, 1f)
 
         var idx = 0
@@ -259,20 +277,34 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             curReverb += (targetReverb - curReverb) * smoothAlpha
             curWidth += (targetWidth - curWidth) * smoothAlpha
             curCut += (targetCut - curCut) * smoothAlpha
+            curNoVoice += ((if (p.noVoice) 1f else 0f) - curNoVoice) * smoothAlpha
+            curBass += (targetBass - curBass) * smoothAlpha
+            curVolume = if (curVolume < 0f) volume else curVolume + (volume - curVolume) * volumeAlpha
 
             // 1. Per-channel 3-band EQ, Sub-Bass, and DJ Filter Sweep
             for (c in 0 until ch) {
-                var x = buf[idx + c].toDouble() * (1f - curCut)
+                var x = buf[idx + c].toDouble() * (1f - curCut) * curVolume
                 x = eqLow.step(x, c)
                 x = eqMid.step(x, c)
                 x = eqHigh.step(x, c)
-                if (p.bassBoost > 0.01f) x = subBass.step(x, c)
                 if (sweepActive) x = sweepFilter.step(x, c)
                 buf[idx + c] = x.toFloat()
             }
 
             var l = buf[idx]
             var r = if (ch >= 2) buf[idx + 1] else l
+            // Voices are nearly always in the middle, between the kick drum and the cymbals.
+            if (ch >= 2 && curNoVoice > 0.005f) {
+                val m = 0.5f * (l + r)
+                val less = curNoVoice * (noVoiceLow.step(m.toDouble(), 0) + noVoiceHigh.step(m.toDouble(), 0) - m).toFloat()
+                l += less
+                r += less
+            }
+            if (curBass > 0.005f) {
+                val more = punch.next(0.5f * (l + r), curBass, p.small)
+                l += more
+                r += more
+            }
 
             // 2. 3D Mid/Side Stereo Widener
             if (ch >= 2 && curWidth > 0.005f) {
@@ -387,6 +419,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
 class DjAudioProcessor : BaseAudioProcessor() {
     @Volatile var params = DjFxParams()
     private val looper = DjLooper()
+    @Volatile private var vinyl: DjVinyl? = null
     /** Loudest sample lately, 0f..1f, for the level meter. */
     @Volatile var level = 0f
         private set
@@ -410,6 +443,13 @@ class DjAudioProcessor : BaseAudioProcessor() {
     fun stopLoop() = looper.stop()
 
     fun clearLoop() = looper.clear()
+
+    /** A hand on the record: grab it, move it [ms] of song from where you grabbed it, let it go. False when nothing plays. */
+    fun grab(): Boolean = vinyl?.also { it.grab() } != null
+    fun move(ms: Float) { vinyl?.move(ms / 1000 * sampleRate) }
+    fun letGo() { vinyl?.letGo() }
+    fun brake(): Boolean = vinyl?.also { it.brake() } != null
+    fun spinBack(): Boolean = vinyl?.also { it.spinBack() } != null
 
     /** Another song: no echo or loop of the old one may leak into it. */
     fun newSong() { looper.clear(); newSong = true }
@@ -435,12 +475,14 @@ class DjAudioProcessor : BaseAudioProcessor() {
             encoding = f.encoding
             sampleRate = f.sampleRate
             looper.clear()
+            vinyl = DjVinyl(f.sampleRate, f.channelCount)
         }
         level = 0f
     }
 
     override fun onReset() {
         dsp = null
+        vinyl = null
         scratch = FloatArray(0)
         encoding = C.ENCODING_INVALID
         channels = 0
@@ -454,30 +496,33 @@ class DjAudioProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(size)
         val p = params
         val d = dsp
-        if (newSong) { newSong = false; d?.reset() }
+        if (newSong) { newSong = false; d?.reset(); vinyl?.clear() }
         val float = encoding == C.ENCODING_PCM_FLOAT
         val samples = size / if (float) 4 else 2
-        if (d == null || (p.isBypass && !looper.busy())) {
-            bypassed = true
-            var top = 0f
-            val at = inputBuffer.position()
-            inputBuffer.order(ByteOrder.nativeOrder())
-            for (i in 0 until samples step 8) top = max(top, abs(if (float) inputBuffer.getFloat(at + i * 4) else inputBuffer.getShort(at + i * 2) / 32768f))
-            level = top
-            out.put(inputBuffer)
-            out.flip()
-            return
-        }
-        val frames = samples / channels
+        val frames = samples / channels.coerceAtLeast(1)
         if (scratch.size < samples) scratch = FloatArray(samples)
         val buf = scratch
+        val v = vinyl
         val input = inputBuffer.order(ByteOrder.nativeOrder())
+        val start = input.position()
         if (float) {
             for (i in 0 until samples) buf[i] = input.getFloat()
         } else {
             for (i in 0 until samples) buf[i] = input.getShort() / 32768f
         }
+        if (d == null || v == null || (p.isBypass && !looper.busy() && !v.busy())) {
+            bypassed = true
+            v?.remember(buf, frames)
+            var top = 0f
+            for (i in 0 until samples step 8) top = max(top, abs(buf[i]))
+            level = top
+            input.position(start)
+            out.put(input)
+            out.flip()
+            return
+        }
         if (looper.busy()) looper.process(buf, frames, channels)
+        if (v.busy()) v.process(buf, frames) else v.remember(buf, frames)
         if (p.isBypass) {
             bypassed = true
         } else {

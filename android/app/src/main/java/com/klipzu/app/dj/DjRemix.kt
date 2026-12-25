@@ -79,20 +79,31 @@ internal enum class Mix(val label: Int) {
     /** The old song stutters faster and faster, then the new one drops. */
     BUILD(R.string.dj_now_build),
     /** For songs with tempos that don't go together: the old one ends in an echo. */
-    ECHO(R.string.dj_now_echo_out);
+    ECHO(R.string.dj_now_echo_out),
+    /** Also for tempos that don't go together: the old record is pulled back and the new song drops. */
+    SPIN(R.string.dj_now_spin);
+
+    /** The new song only starts once the old one is gone. */
+    val apart get() = this == ECHO || this == SPIN
 
     companion object {
-        fun next(last: Mix?, random: Random): Mix = listOf(BLEND, FILTER, BUILD).filter { it != last }.random(random)
+        /** [fits]: the tempos of both songs go together. */
+        fun next(last: Mix?, random: Random, fits: Boolean = true): Mix =
+            (if (fits) listOf(BLEND, FILTER, BUILD) else listOf(ECHO, SPIN)).filter { it != last }.random(random)
     }
 }
 
 /** Little remixes inside a song. Each starts [from] beats into a phrase and is over when the next phrase begins. */
-internal enum class Trick(val label: Int, val from: Float) {
-    BASS_DROP(R.string.dj_now_bass, 24f), SWEEP(R.string.dj_now_sweep, 24f), JET(R.string.dj_now_jet, 24f),
-    ECHO(R.string.dj_now_echo, 28f), STUTTER(R.string.dj_now_stutter, 30f);
+enum class Trick(val label: Int, val button: Int, val from: Float) {
+    BASS_DROP(R.string.dj_now_bass, R.string.dj_trick_bass, 24f),
+    RISE(R.string.dj_now_rise, R.string.dj_trick_rise, 24f),
+    STUTTER(R.string.dj_now_stutter, R.string.dj_now_stutter, 30f),
+    SWEEP(R.string.dj_now_sweep, R.string.dj_now_sweep, 24f),
+    JET(R.string.dj_now_jet, R.string.dj_now_jet, 24f),
+    ECHO(R.string.dj_now_echo, R.string.dj_now_echo, 28f);
 
     /** The DJ's hands at [beat] of the phrase. */
-    fun ride(beat: Float): DjRide {
+    internal fun ride(beat: Float): DjRide {
         val x = ((beat - from) / (SongParts.PHRASE - from)).coerceIn(0f, 1f)
         return when (this) {
             BASS_DROP -> DjRide(filter = 0.05f + 0.4f * x, bassOut = 1f)
@@ -100,6 +111,17 @@ internal enum class Trick(val label: Int, val from: Float) {
             JET -> DjRide(flanger = 0.7f * x)
             ECHO -> DjRide(echo = 0.6f)
             STUTTER -> DjRide(echo = 0.2f)
+            RISE -> DjRide(filter = 0.1f + 0.6f * x, bassOut = 1f, echo = if (x > 0.9f) 0.4f else 0f)
+        }
+    }
+
+    /** Beats of the little loop that repeats at [beat] of the phrase, or 0. */
+    fun roll(beat: Float): Float {
+        val left = SongParts.PHRASE - beat
+        return when (this) {
+            STUTTER -> if (left > 1f) 0.5f else 0.25f
+            RISE -> if (left > 4f) 1f else if (left > 2f) 0.5f else 0.25f
+            else -> 0f
         }
     }
 
@@ -107,4 +129,11 @@ internal enum class Trick(val label: Int, val from: Float) {
         /** About one phrase in five is left alone. */
         fun next(last: Trick?, random: Random): Trick? = (entries.filter { it != last } + null).random(random)
     }
+}
+
+/** Ways to stop a song that sound like you meant it. */
+enum class Ending(val label: Int, val ms: Long) {
+    BRAKE(R.string.dj_end_brake, DjVinyl.BRAKE_MS.toLong()),
+    SPIN(R.string.dj_end_spin, DjVinyl.SPIN_MS.toLong()),
+    ECHO(R.string.dj_end_echo, 3_000),
 }

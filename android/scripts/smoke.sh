@@ -127,6 +127,10 @@ live_dj() {
   echo "--- live:"; $UI texts; $UI tap "Stop recording"; sleep 6
   adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
   adb logcat -d -s KlipzuDj | grep -q "KlipzuDj: mix" || { echo "the live DJ never mixed"; return 1; }
+  # Your own hands: a trick, and a record pulled back so the next song starts.
+  $UI tap "Tricks" && $UI tap "Bass drop" && sleep 1 && $UI shot dj-tricks && sleep 6 && $UI tap "Backspin" || { $UI texts; return 1; }
+  sleep 5; $UI tap "Sound" && $UI shot dj-sound || return 1
+  adb logcat -d -s KlipzuDj | grep -q "ending SPIN" || { echo "the backspin did nothing"; return 1; }
   local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
   adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/live.m4a && python3 android/scripts/dj_check.py sound /tmp/dj/live.m4a
 }

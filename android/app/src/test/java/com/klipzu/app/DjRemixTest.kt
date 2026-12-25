@@ -13,6 +13,7 @@ import com.klipzu.app.dj.DjOnline
 import com.klipzu.app.dj.DjRide
 import com.klipzu.app.dj.DjSong
 import com.klipzu.app.dj.DjTrack
+import com.klipzu.app.dj.Ending
 import com.klipzu.app.dj.Mix
 import com.klipzu.app.dj.SongParts
 import com.klipzu.app.dj.SongSource
@@ -115,6 +116,7 @@ class DjRemixTest {
     private fun Deck.play(t: DjTrack) = apply { mixer.load(this, t); isPlaying = true; durMs = 200_000; fresh = false }
 
     private fun mixes(bpmA: Float, bpmB: Float): Set<Mix?> {
+        mixer.random = kotlin.random.Random(7) // chance could leave one out
         val seen = HashSet<Mix?>()
         repeat(6) {
             mixer.a.play(track("a$it", bpmA))
@@ -148,7 +150,7 @@ class DjRemixTest {
     @Test fun songsWithOtherTemposAreNotPlayedOverEachOther() {
         mixer.queue += track("q", 126f)
         mixer.switchAutoDj(true)
-        assertEquals(setOf(Mix.ECHO), mixes(128f, 100f))
+        assertEquals(setOf(Mix.ECHO, Mix.SPIN), mixes(128f, 100f))
     }
 
     @Test fun theDjPicksTheClosestTempoButYourSongsComeFirst() {
@@ -179,6 +181,95 @@ class DjRemixTest {
         pass(500)
         mixer.switchAutoDj(false)
         assertEquals(DjRide(), mixer.a.ride)
+    }
+
+    @Test fun aSongInAFittingKeyIsWorthASmallStepInTempo() {
+        fun keyed(name: String, bpm: Float, key: Int) = DjTrack(Uri.parse("content://x/$name"), name, null, false, info(bpm, 40).let { TrackInfo(it.bpm, it.beatMs, it.peaks, it.bass, key) }, true)
+        mixer.a.play(keyed("now", 125f, 0))
+        mixer.queue += listOf(keyed("clash", 126f, 1), keyed("fits", 127f, 7), keyed("fits but slow", 100f, 0))
+        mixer.switchAutoDj(true)
+        mixer.b.isPlaying = false; mixer.b.fresh = false
+        mixer.tick()
+        assertEquals("fits", mixer.b.track?.title)
+    }
+
+    // ---- Your own hands ----
+
+    @Test fun aTrickYouTapEndsOnABar() {
+        for (t in Trick.entries) {
+            mixer.a.play(track("$t", 120f))
+            mixer.a.player.seekTo(30_350)
+            mixer.doTrick(t)
+            var end = 0L
+            var used = false
+            for (i in 1..250) {
+                mixer.a.player.seekTo(30_350L + i * 50)
+                pass(50)
+                if (mixer.a.ride != DjRide()) used = true
+                if (mixer.tricking == null) { end = 30_350L + i * 50; break }
+            }
+            assertTrue("$t did something", used)
+            assertTrue("$t lasts ${end - 30_350}", end - 30_350 in 500..9_000)
+            // Bars of 2 s, the first at 100 ms.
+            assertEquals("$t", 0f, (end - 100).mod(2_000L).toFloat(), 51f)
+            assertEquals(DjRide(), mixer.a.ride)
+            assertFalse(mixer.a.looping)
+        }
+    }
+
+    @Test fun tappingATrickAgainStopsIt() {
+        mixer.a.play(track("a", 120f))
+        mixer.doTrick(Trick.BASS_DROP); pass(50)
+        assertEquals(1f, mixer.a.ride.bassOut, 0f)
+        mixer.doTrick(Trick.BASS_DROP)
+        assertNull(mixer.tricking)
+        assertEquals(DjRide(), mixer.a.ride)
+    }
+
+    @Test fun anEndingStopsTheSongAndAutoDjGoesOn() {
+        for (e in Ending.entries) {
+            mixer.a.play(track("a$e", 120f)); mixer.a.player.play()
+            mixer.b.isPlaying = false; mixer.b.player.pause()
+            mixer.moveCrossfader(0f)
+            mixer.end(mixer.a, e)
+            pass(200)
+            assertEquals(e, mixer.a.ending)
+            pass(e.ms)
+            assertNull(mixer.a.ending)
+            assertFalse(mixer.a.player.playWhenReady)
+            assertEquals(DjRide(), mixer.a.ride)
+        }
+        mixer.queue += track("next", 122f)
+        mixer.a.play(track("a", 120f)); mixer.a.player.play()
+        mixer.switchAutoDj(true)
+        pass(50)
+        mixer.end(mixer.a, Ending.SPIN)
+        pass(Ending.SPIN.ms + 50); mixer.a.isPlaying = false
+        repeat(3) { pass(50) }
+        assertEquals("next", mixer.b.track?.title)
+        assertTrue(mixer.b.player.playWhenReady)
+    }
+
+    @Test fun theKeyIsMovedAsLittleAsPossible() {
+        fun keyed(d: Deck, key: Int) { d.play(track("k$key", 120f)); d.ownKey = key }
+        keyed(mixer.a, 0); keyed(mixer.b, 1)
+        mixer.changeTempo(mixer.b, 1.1f)
+        assertTrue(mixer.matchKey(mixer.b))
+        assertEquals(-1, mixer.b.pitch)
+        assertEquals(0.944f, mixer.b.player.playbackParameters.pitch, 0.001f)
+        assertEquals("the tempo stays", 1.1f, mixer.b.player.playbackParameters.speed, 0.001f)
+        mixer.load(mixer.b, track("other", 120f))
+        assertEquals(0, mixer.b.pitch)
+        assertFalse(mixer.matchKey(mixer.b))
+    }
+
+    @Test fun jumpingByBeatsStaysInTime() {
+        mixer.a.play(track("a", 120f))
+        mixer.a.player.seekTo(30_350)
+        mixer.jumpBeats(mixer.a, 16)
+        assertEquals(38_350, mixer.a.player.currentPosition)
+        mixer.jumpBeats(mixer.a, -4)
+        assertEquals(36_350, mixer.a.player.currentPosition)
     }
 
     @Test fun everyTrickBuildsUpWithinItsPhrase() {

@@ -92,6 +92,8 @@ internal object DjColors {
     val text = Color(0xFFF2F4F8)
     val quiet = Color(0xFF9AA7B4)
     val live = Color(0xFFE53935)
+    /** Keys that go together. */
+    val fits = Color(0xFF6FE08A)
     val onAccent = Color(0xFF0A0D10)
 }
 
@@ -457,7 +459,7 @@ internal fun SongOverview(deck: Deck, mixer: DjMixer, description: String, modif
     }
 }
 
-/** The record: cover art (or the video itself) in the middle. Tap to play or pause, turn it to move through the song. */
+/** The record: cover art (or the video itself) in the middle. Tap to play or pause. Turn it to scratch while it plays, or to move through a song that is paused. */
 @Composable
 internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: () -> Unit, modifier: Modifier = Modifier) {
     val haptic = LocalHapticFeedback.current
@@ -478,6 +480,8 @@ internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: (
                     val c = Offset(size.width / 2f, size.height / 2f)
                     var before = first.position
                     var turning = false
+                    var scratching = false
+                    var turned = 0f
                     var tap = true
                     try {
                         while (true) {
@@ -486,7 +490,7 @@ internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: (
                             e.consume()
                             if (!turning && (e.position - first.position).getDistance() > viewConfiguration.touchSlop) {
                                 tap = false
-                                if (deck.track != null) { turning = true; before = e.position; mixer.startScrub(deck) }
+                                if (deck.track != null) { turning = true; before = e.position; scratching = mixer.grab(deck); if (!scratching) mixer.startScrub(deck) }
                             }
                             if (turning) {
                                 val p = before - c; val q = e.position - c
@@ -494,11 +498,13 @@ internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: (
                                 if (turn > PI) turn -= (2 * PI).toFloat()
                                 if (turn < -PI) turn += (2 * PI).toFloat()
                                 before = e.position
-                                mixer.scrubBy(deck, (turn / (2 * PI) * TURN_MS).toFloat())
+                                val ms = (turn / (2 * PI) * TURN_MS).toFloat()
+                                turned += ms
+                                if (scratching) mixer.scratch(deck, turned) else mixer.scrubBy(deck, ms)
                             }
                         }
                     } finally {
-                        if (turning) mixer.endScrub(deck)
+                        if (scratching) mixer.letGo(deck) else if (turning) mixer.endScrub(deck)
                     }
                     if (tap) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -509,7 +515,7 @@ internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: (
         contentAlignment = Alignment.Center,
     ) {
         val art = if (track != null && !track.isVideo) rememberThumb(track.uri, LocalMedia.Kind.AUDIO) else null
-        Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = (deck.posMs % TURN_MS.toLong()) / TURN_MS * 360f }) {
+        Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = (deck.posMs + deck.hand.toLong()).mod(TURN_MS.toLong()) / TURN_MS * 360f }) {
             Canvas(Modifier.fillMaxSize()) {
                 val r = size.minDimension / 2
                 drawCircle(Color(0xFF14181E), r)
