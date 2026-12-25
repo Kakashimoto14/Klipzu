@@ -132,6 +132,14 @@ longer than their request limits.
 
 Free instances sleep when idle, so the first visit after a while can take ~30 seconds.
 
+## Download website
+
+`site/` is the page where people get the Android app. It is a plain static page plus two small
+Vercel functions, and is separate from the web app above. Its Vercel project uses `site` as the
+Root Directory. The version, sizes, checksums and download links come from the newest release in
+`klipzu-releases` or this repository (`site/lib/release.js`), so a new release needs no change here.
+Run its tests with `npm test` in `site/`.
+
 ## Settings
 
 All optional, set as environment variables.
