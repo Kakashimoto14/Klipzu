@@ -6,29 +6,39 @@ import java.io.RandomAccessFile
 import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -43,6 +53,8 @@ class SongQuick(
     private val youtube: String = "https://www.youtube.com",
     private val soundcloud: String = "https://soundcloud.com",
     private val soundcloudApi: String = "https://api-v2.soundcloud.com",
+    private val music: String = "https://music.youtube.com",
+    dns: Dns = Dns.SYSTEM,
 ) {
     /** Where SoundCloud's key for its own website is kept between runs. */
     interface Keys { var soundcloud: String? }
@@ -50,15 +62,21 @@ class SongQuick(
     /** A song's sound on the internet. */
     class Sound(val url: String, val ext: String, val pieces: Boolean, val agent: String = UA)
 
-    private val http = OkHttpClient.Builder()
+    private val http = OkHttpClient.Builder().dns(dns)
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 })
         .connectTimeout(6, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()
+
+    /** For asking again next to a request that hangs: shares no connection with [http]. */
+    private val fresh = http.newBuilder().connectionPool(ConnectionPool()).protocols(listOf(Protocol.HTTP_1_1)).build()
+
+    /** Searches going on. Songs being saved leave them the connection. */
+    private val searching = AtomicInteger()
 
     private class Refused(val code: Int) : IOException("HTTP $code")
     private class Answer(val code: Int, val bytes: ByteArray, val total: Long)
 
-    private suspend fun ask(request: Request): Answer = suspendCancellableCoroutine { waiting ->
-        val call = http.newCall(request)
+    private suspend fun ask(request: Request, with: OkHttpClient = http): Answer = suspendCancellableCoroutine { waiting ->
+        val call = with.newCall(request)
         waiting.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { if (waiting.isActive) waiting.resumeWithException(e) }
@@ -74,13 +92,45 @@ class SongQuick(
         })
     }
 
+    /**
+     * For short answers someone is waiting for. A phone that changed networks or slept keeps connections that are
+     * dead without knowing, and then waits many seconds; so when there's no answer soon, it asks again on a new
+     * connection and takes whichever answers first.
+     */
+    private suspend fun askSoon(request: Request): Answer = withTimeoutOrNull(ANSWER_MS) {
+        coroutineScope {
+            val answers = Channel<Result<Answer>>(2)
+            launch { answers.send(runCatching { ask(request) }) }
+            var got = withTimeoutOrNull(AGAIN_MS) { answers.receive() }
+            if (got == null || got.exceptionOrNull().let { it != null && it !is Refused }) {
+                val waitFor = if (got == null) 2 else 1
+                launch { answers.send(runCatching { ask(request, fresh) }) }
+                got = answers.receive()
+                if (got.isFailure && waitFor == 2) got = answers.receive()
+            }
+            coroutineContext.cancelChildren()
+            got.getOrThrow()
+        }
+    } ?: throw IOException("no answer in time")
+
+    private suspend fun <T> search(how: suspend () -> T): T {
+        searching.incrementAndGet()
+        try { return how() } finally { searching.decrementAndGet() }
+    }
+
+    /** Waits for a search to finish, though not for long. */
+    private suspend fun letSearchGoFirst() {
+        var waited = 0
+        while (searching.get() > 0 && waited < 3_000) { delay(50); waited += 50 }
+    }
+
     private fun get(url: String, agent: String = UA) = Request.Builder().url(url).header("User-Agent", agent)
-    private suspend fun text(request: Request) = String(ask(request).bytes)
+    private suspend fun text(request: Request) = String(askSoon(request).bytes)
     private suspend fun json(request: Request) = Json.parseToJsonElement(text(request))
 
     // ---- Search ----
 
-    suspend fun searchYouTube(words: String, limit: Int): List<SearchVideo> {
+    suspend fun searchYouTube(words: String, limit: Int): List<SearchVideo> = search {
         val body = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") { put("clientName", "WEB"); put("clientVersion", WEB_VERSION); put("hl", "en") }
@@ -103,7 +153,104 @@ class SongQuick(
         }
         look(answer)
         if (found.isEmpty()) throw IOException("no videos in the answer")
-        return found.distinctBy { it.id }.take(limit)
+        found.distinctBy { it.id }.take(limit)
+    }
+
+    /**
+     * YouTube Music's songs: the recordings artists released themselves, so no phone videos, concerts or vlogs.
+     * They are ordinary YouTube videos with only the song in them.
+     */
+    suspend fun searchMusic(words: String, limit: Int): List<SearchVideo> = search {
+        // Songs only, the same as yt-dlp asks for.
+        val found = all(askMusic("search") { put("query", words); put("params", "EgWKAQIIAWoKEAoQAxAEEAkQBQ==") }, "musicResponsiveListItemRenderer").mapNotNull(::released)
+        if (found.isEmpty()) throw IOException("no songs in the answer")
+        found.distinctBy { it.id }.take(limit)
+    }
+
+    /**
+     * The songs in the first few playlists for [mood], those that are in most of them first. That's how it knows
+     * what fits "road trip with the barkada" without the words being in any title.
+     */
+    suspend fun playlistSongs(mood: String, limit: Int): List<SearchVideo> = coroutineScope {
+        // YouTube Music's own lists, and those of its listeners.
+        val lists = listOf("EgeKAQQoADgBagwQDhAKEAMQBBAJEAU=" to 2, "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=" to 3).map { (params, n) ->
+            async {
+                runCatching {
+                    all(askMusic("search") { put("query", mood); put("params", params) }, "musicResponsiveListItemRenderer")
+                        .mapNotNull { row -> all(row, "browseEndpoint").firstNotNullOfOrNull { e -> e.str("browseId")?.takeIf { it.startsWith("VL") } } }.distinct().take(n)
+                }
+            }
+        }.awaitAll()
+        val ids = lists.flatMap { it.getOrDefault(emptyList()) }.distinct()
+        if (ids.isEmpty()) throw IOException(lists.firstNotNullOfOrNull { it.exceptionOrNull() }?.message ?: "no playlists in the answer")
+        val songs = ids.map { id ->
+            async { runCatching { all(askMusic("browse") { put("browseId", id) }, "musicResponsiveListItemRenderer").mapNotNull(::released) }.getOrDefault(emptyList()) }
+        }.awaitAll()
+        val times = songs.flatMap { list -> list.map { it.id }.distinct() }.groupingBy { it }.eachCount()
+        // Takes turns between the lists.
+        val all = (0 until (songs.maxOfOrNull { it.size } ?: 0)).flatMap { i -> songs.mapNotNull { it.getOrNull(i) } }.distinctBy { it.id }
+        if (all.isEmpty()) throw IOException("no songs in the playlists")
+        all.sortedByDescending { times[it.id] }.take(limit)
+    }
+
+    /** The radio of a song: what goes well after it. */
+    suspend fun songsLike(videoId: String): List<SearchVideo> {
+        val answer = askMusic("next") {
+            put("enablePersistentPlaylistPanel", true); put("isAudioOnly", true); put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+            put("videoId", videoId); put("playlistId", "RDAMVM$videoId"); put("params", "wAEB")
+        }
+        return all(answer, "playlistPanelVideoRenderer").mapNotNull { v ->
+            val id = v.str("videoId")?.takeIf { it != videoId } ?: return@mapNotNull null
+            SearchVideo(
+                id, v.words("title") ?: return@mapNotNull null, "https://www.youtube.com/watch?v=$id", v.words("longBylineText")?.substringBefore(" • "),
+                v.words("lengthText")?.let(::seconds), null, "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+            )
+        }.distinctBy { it.id }.ifEmpty { throw IOException("no songs in the answer") }
+    }
+
+    private suspend fun askMusic(what: String, more: JsonObjectBuilder.() -> Unit): JsonElement {
+        val body = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") { put("clientName", "WEB_REMIX"); put("clientVersion", MUSIC_VERSION); put("hl", "en") }
+            }
+            more()
+        }
+        return json(
+            get("$music/youtubei/v1/$what?prettyPrint=false")
+                .header("Origin", "https://music.youtube.com").header("X-YouTube-Client-Name", "67").header("X-YouTube-Client-Version", MUSIC_VERSION)
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        )
+    }
+
+    /** Every object called [name] in [answer], wherever it is. */
+    private fun all(answer: JsonElement, name: String): List<JsonObject> {
+        val found = ArrayList<JsonObject>()
+        fun look(e: JsonElement) {
+            when (e) {
+                is JsonArray -> e.forEach(::look)
+                is JsonObject -> e.forEach { (k, v) -> if (k == name && v is JsonObject) found += v else look(v) }
+                else -> Unit
+            }
+        }
+        look(answer)
+        return found
+    }
+
+    private fun seconds(time: String): Double? = time.trim().takeIf { TIME.matches(it) }?.split(":")?.fold(0.0) { sum, part -> sum * 60 + part.toInt() }
+
+    private fun released(v: JsonObject): SearchVideo? {
+        val columns = (v["flexColumns"] as? JsonArray)?.mapNotNull { ((it as? JsonObject)?.get("musicResponsiveListItemFlexColumnRenderer") as? JsonObject) }.orEmpty()
+        val title = columns.getOrNull(0)?.words("text")?.takeIf { it.isNotBlank() } ?: return null
+        val id = (v["playlistItemData"] as? JsonObject)?.str("videoId")
+            ?: all(v, "watchEndpoint").firstNotNullOfOrNull { it.str("videoId") } ?: return null
+        // Somebody's own upload, which may be anything.
+        if ("MUSIC_VIDEO_TYPE_UGC" in v.toString()) return null
+        // "Artist • Album • 3:25"
+        val about = columns.getOrNull(1)?.words("text").orEmpty().split(" • ").filter { it != "Song" }
+        // In a playlist, the length has a column of its own.
+        val seconds = about.firstNotNullOfOrNull(::seconds)
+            ?: all(v, "musicResponsiveListItemFixedColumnRenderer").firstNotNullOfOrNull { it.words("text")?.let(::seconds) }
+        return SearchVideo(id, title, "https://www.youtube.com/watch?v=$id", about.firstOrNull()?.takeIf { it.isNotBlank() && !TIME.matches(it) }, seconds, null, "https://i.ytimg.com/vi/$id/hqdefault.jpg")
     }
 
     private fun video(v: JsonObject): SearchVideo? {
@@ -123,8 +270,17 @@ class SongQuick(
     }
 
     /** Only songs that play in full without an account. */
-    suspend fun searchSoundCloud(words: String, limit: Int): List<SearchVideo> {
-        val answer = api("$soundcloudApi/search/tracks?q=${URLEncoder.encode(words, "UTF-8")}&limit=${limit + 10}&offset=0&linked_partitioning=1")
+    suspend fun searchSoundCloud(words: String, limit: Int): List<SearchVideo> = search {
+        tracks(api("$soundcloudApi/search/tracks?q=${URLEncoder.encode(words, "UTF-8")}&limit=${limit + 10}&offset=0&linked_partitioning=1")).take(limit)
+    }
+
+    /** Songs that go well with one from [searchSoundCloud]. */
+    suspend fun soundCloudLike(url: String): List<SearchVideo> {
+        val id = TRACK.find(url)?.groupValues?.get(1) ?: throw IOException("not a song's address")
+        return tracks(api("$soundcloudApi/tracks/$id/related?limit=30&offset=0&linked_partitioning=1"))
+    }
+
+    private fun tracks(answer: JsonObject): List<SearchVideo> {
         val songs = (answer["collection"] as? JsonArray ?: throw IOException("no songs in the answer")).filterIsInstance<JsonObject>()
         return songs.filter { it.str("policy") !in setOf("SNIP", "BLOCK") && stream(it) != null }.mapNotNull { s ->
             val id = s.str("id") ?: return@mapNotNull null
@@ -133,7 +289,7 @@ class SongQuick(
                 (s["user"] as? JsonObject)?.str("username"), s.str("duration")?.toDoubleOrNull()?.div(1000),
                 s.str("playback_count")?.toLongOrNull(), s.str("artwork_url").orEmpty(),
             )
-        }.take(limit)
+        }
     }
 
     private suspend fun api(url: String): JsonObject {
@@ -237,13 +393,17 @@ class SongQuick(
 
     private suspend fun <T> atOnce(all: List<T>, each: suspend (T) -> Unit) = coroutineScope {
         val gate = Semaphore(AT_ONCE)
-        all.map { async { gate.withPermit { each(it) } } }.awaitAll()
+        all.map { async { gate.withPermit { letSearchGoFirst(); each(it) } } }.awaitAll()
         Unit
     }
 
     companion object {
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
         private const val WEB_VERSION = "2.20260708.00.00"
+        private const val MUSIC_VERSION = "1.20260707.12.00"
+        private val TIME = Regex("\\d+(:\\d\\d)+")
+        private const val AGAIN_MS = 1_200L
+        private const val ANSWER_MS = 8_000L
         private const val PIECE = 512L * 1024
         private const val AT_ONCE = 6
         private val SCRIPT = Regex("<script[^>]+src=\"([^\"]+)\"")

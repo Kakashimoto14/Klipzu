@@ -634,7 +634,7 @@ dj_duck	Lower the music while you talk	Hinaan ang musika habang nagsasalita ka
 dj_duck_desc	Both decks come back up when you stop.	Babalik ang lakas ng dalawang deck kapag tumigil ka.
 dj_choose_mic	Choose a microphone	Pumili ng mikropono
 selected	Selected	Napili
-dj_outputs	Connected speakers	Mga nakakonektang speaker
+dj_outputs	Music plays on	Dito tutunog ang musika
 br_desktop_on	Desktop site on	Naka-on ang desktop site
 br_desktop_off	Mobile site on	Naka-on ang mobile site
 br_dark_on	Dark pages on	Naka-on ang madilim na mga page
@@ -850,11 +850,6 @@ dj_record_stop	Stop recording	Ihinto ang recording
 dj_record_saving	Saving your mix…	Sine-save ang mix mo…
 dj_record_saved	Mix saved in Music/Klipzu	Na-save ang mix sa Music/Klipzu
 dj_record_failed	Couldn't save the mix. Check that your phone has free space.	Hindi na-save ang mix. Tingnan kung may libreng espasyo ang telepono mo.
-dj_leave_title	Stop the music?	Ihinto ang musika?
-dj_leave_text	Closing DJ Studio stops both decks. To keep the music playing, go to your home screen instead.	Titigil ang dalawang deck kapag isinara ang DJ Studio. Para tuloy ang musika, pumunta na lang sa home screen.
-dj_leave_text_rec	Closing DJ Studio stops both decks and saves your recording.	Titigil ang dalawang deck at mase-save ang recording kapag isinara ang DJ Studio.
-dj_leave_stop	Stop and close	Ihinto at isara
-dj_leave_stay	Keep playing	Ituloy
 dj_mic	Mic	Mic
 dj_online	Online	Online
 dj_search_online	Search songs and videos online	Maghanap ng kanta at video online
@@ -874,7 +869,7 @@ dj_live_video_desc	For the party stage. Uses more data.	Para sa party stage. Mas
 dj_set_nothing	Nothing found for "%1$s".	Walang nakita para sa "%1$s".
 dj_set_over	That was the last song I could find. Ask for something else.	Iyon na ang huling kantang nakita ko. Humiling ng iba.
 dj_remix	Remix	Remix
-dj_remix_desc	Starts at the best part of each song and adds loops, filters, echoes and drops.	Nagsisimula sa pinakamagandang parte ng bawat kanta at nagdadagdag ng loop, filter, echo at drop.
+dj_remix_desc	Starts at the best part of each song, mixes it in on the beat, and adds tricks only where the music has room for them.	Nagsisimula sa pinakamagandang parte ng kanta, isinasabay sa beat, at nagdadagdag lang ng tricks kung saan bagay.
 dj_length	Play each song for	Tagal ng bawat kanta
 dj_length_short	1 min	1 min
 dj_length_medium	2 min	2 min
@@ -913,3 +908,64 @@ dj_key_unknown	The key of one of the songs isn't known yet.	Hindi pa alam ang ke
 dj_presets	Sound for your music	Tunog para sa musika mo
 dj_no_voice	Less voice	Bawasan ang boses
 dj_no_voice_desc	Turns the singer down for singing along. Doesn't work with every song.	Hinihinaan ang boses ng kumakanta para makasabay ka. Hindi gumagana sa lahat ng kanta.
+dj_now_cue	Getting the next song in time	Itinutugma ang susunod na kanta
+dj_now_loop	Looping into the next song	Naglu-loop papunta sa susunod
+dj_now_chop	Cutting back and forth	Salitan ang dalawang kanta
+dj_now_slam	Dropping the next song	Ibinabagsak ang susunod na kanta
+dj_now_replay	Replay	Replay
+dj_now_gate	Chop	Chop
+dj_now_drums	Drums	Drums
+dj_pads_hype	Hype	Pang-hype
+dj_pads_funny	Funny	Nakakatawa
+dj_pads_trend	Memes and trends	Memes at uso
+dj_vibes	Trending sounds	Usong tunog
+dj_vibe_off	Normal	Normal
+dj_vibe_slowed	Slowed + reverb	Slowed + reverb
+dj_vibe_sped	Sped up	Sped up
+dj_vibe_8d	8D	8D
+dj_vibe_room	Next room	Sa kabilang kuwarto
+dj_auto_sound	Best sound for each song	Pinakabagay na tunog sa bawat kanta
+dj_auto_sound_desc	Picks the sound by the kind of music. Choosing one below turns this off.	Pinipili ang tunog ayon sa uri ng musika. Mag-o-off ito kapag pumili ka sa ibaba.
+dj_sound_is	Sound: %1$s	Tunog: %1$s
+dj_jokes	Funny effects	Mga nakakatawang effect
+dj_jokes_desc	Now and then a meme sound, right on the beat. Not in calm music.	Paminsan-minsang meme sound, sakto sa beat. Wala sa kalmadong musika.
+dj_second_speaker	Play here too	Patugtugin din dito
+dj_second_failed	This speaker can't play along.	Hindi makasabay ang speaker na ito.
+dj_second_timing	Timing	Timing
+dj_second_hint	Do you hear an echo between the speakers? Move Timing until it's gone.	May naririnig na echo sa pagitan ng mga speaker? Igalaw ang Timing hanggang mawala.
+dj_two_bluetooth	With a Bluetooth speaker connected, the phone or a wired speaker can play too. Two Bluetooth speakers only work if your phone has audio sharing, or if the speakers can be paired with each other (Party or Stereo mode).	Kapag may nakakonektang Bluetooth speaker, puwede ring tumugtog ang telepono o wired na speaker. Gagana lang ang dalawang Bluetooth speaker kung may audio sharing ang telepono mo, o kung puwedeng ipares ang mga speaker sa isa't isa (Party o Stereo mode).
+dj_stage_turn	Turn the screen	Ikutin ang screen
+dj_stage_controls	Show or hide the buttons	Ipakita o itago ang mga button
+dj_bar_recording	DJ Studio is recording	Nagre-record ang DJ Studio
+dj_bar_stop	Stop the DJ	Ihinto ang DJ
+dj_slow_internet	The internet is too slow right now.	Masyadong mabagal ang internet ngayon.
+dj_live_next	Finding the next song…	Hinahanap ang susunod na kanta…
+dj_live_retry	%1$s Trying again…	%1$s Sinusubukan ulit…
+dj_on_phone	On this phone	Nasa phone mo
+dj_voices	Your voice	Boses mo
+dj_mic_hall	Room	Kulob
+dj_mic_how	The mic has to be connected to your phone. A mic plugged into the speaker itself doesn't pass through Klipzu.	Dapat nakakonekta sa phone mo ang mic. Hindi dumadaan sa Klipzu ang mic na nakasaksak mismo sa speaker.
+dj_mic_late	A Bluetooth speaker plays your voice a moment late. With a cable it's nearly instant. The mic has to be connected to your phone, not to the speaker.	Medyo huli ang boses mo sa Bluetooth speaker. Halos sabay kapag naka-cable. Dapat sa phone nakakonekta ang mic, hindi sa speaker.
+dj_voice_clear	Clear	Malinaw
+dj_voice_big	Big voice	Malaking boses
+dj_voice_mc	Party MC	Party MC
+dj_voice_karaoke	Karaoke	Karaoke
+dj_voice_echo	Echo	Echo
+dj_voice_stadium	Stadium	Stadium
+dj_voice_church	Church	Simbahan
+dj_voice_choir	Choir	Koro
+dj_voice_deep	Deep	Malalim
+dj_voice_monster	Monster	Halimaw
+dj_voice_chipmunk	Chipmunk	Chipmunk
+dj_voice_high	High	Mataas
+dj_voice_robot	Robot	Robot
+dj_voice_alien	Alien	Alien
+dj_voice_megaphone	Megaphone	Megaphone
+dj_voice_radio	Radio	Radyo
+dj_mic_pitch	Voice pitch	Tining ng boses
+dj_mic_size	Voice size	Laki ng boses
+dj_mic_hear	Hear my voice	Marinig ang boses ko
+dj_mic_hear_desc	Off: your voice is still recorded but not played, so there's no feedback.	Kapag naka-off: nire-record pa rin ang boses mo pero hindi pinapatunog, kaya walang feedback.
+dj_mic_plays_on	My voice plays on	Dito tutunog ang boses ko
+dj_with_music	With the music	Kasama ng musika
+dj_mic_bluetooth	While a Bluetooth mic is on, Android plays everything on that headset in phone call quality. The phone's own mic keeps the music in full quality.	Habang naka-on ang Bluetooth mic, tunog-tawag ang lahat sa headset na iyon. Mas maganda ang tunog ng musika kapag mic ng phone ang gamit.

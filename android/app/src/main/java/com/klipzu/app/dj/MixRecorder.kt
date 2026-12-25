@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -264,12 +265,22 @@ class MixRecorder(context: Context) {
                 val file = File(dir, name)
                 val writer = AacWriter(file, r.timeline.rate)
                 try {
-                    while (r.end < 0) {
-                        delay(100)
-                        // Not up to now: a deck that just started still has to be put in place.
-                        if (r.end < 0) writer.write(r.timeline.take(r.now() - r.timeline.rate * 3 / 2))
+                    // Taking the sound never waits for the encoder: a busy phone may need longer to write it than it lasts.
+                    val pieces = Channel<ShortArray>(Channel.UNLIMITED)
+                    val taking = launch {
+                        try {
+                            while (r.end < 0) {
+                                delay(100)
+                                // Not up to now: a deck that just started still has to be put in place.
+                                if (r.end < 0) pieces.send(r.timeline.take(r.now() - r.timeline.rate * 3 / 2))
+                            }
+                            // One take is never more than the timeline holds.
+                            do { val last = r.timeline.take(r.end); pieces.send(last) } while (last.isNotEmpty())
+                        } finally {
+                            pieces.close()
+                        }
                     }
-                    writer.write(r.timeline.take(r.end))
+                    try { for (p in pieces) writer.write(p) } finally { taking.cancel() }
                 } finally {
                     writer.finish()
                 }

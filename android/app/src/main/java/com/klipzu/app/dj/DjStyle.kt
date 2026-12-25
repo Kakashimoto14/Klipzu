@@ -1,0 +1,179 @@
+package com.klipzu.app.dj
+
+import com.klipzu.app.dj.PartySfxBoard.Pad
+import kotlin.math.abs
+import kotlin.random.Random
+
+/**
+ * What suits a kind of music: its sound, how to mix it, which tricks it can take and which effects belong to it.
+ * [preset] is the name of a [DjPreset].
+ */
+internal enum class DjStyle(
+    val preset: String,
+    /** How often the DJ does something in a steady part, 0f..1f. Before a real drop it's more. */
+    val busy: Float,
+    val mixes: List<Mix>,
+    val tricks: List<Trick>,
+    val shouts: List<Pad>,
+) {
+    PARTY("Party Boost", 0.4f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD, Mix.CHOP), listOf(Trick.ECHO, Trick.REPLAY, Trick.BASS_DROP, Trick.SWEEP, Trick.STUTTER, Trick.RISE), listOf(Pad.AIRHORN, Pad.CHEER, Pad.IMPACT)),
+    BUDOTS("Budots", 0.6f, listOf(Mix.BUILD, Mix.CHOP, Mix.LOOP, Mix.BLEND), listOf(Trick.STUTTER, Trick.GATE, Trick.DRUMS, Trick.REPLAY, Trick.RISE, Trick.BASS_DROP), listOf(Pad.TRUCK_HORN, Pad.SIREN, Pad.AIRHORN, Pad.LASER)),
+    EDM("EDM", 0.5f, listOf(Mix.BUILD, Mix.BLEND, Mix.FILTER, Mix.CHOP), listOf(Trick.RISE, Trick.GATE, Trick.SWEEP, Trick.STUTTER, Trick.JET, Trick.BASS_DROP), listOf(Pad.IMPACT, Pad.SUB_DROP, Pad.LASER)),
+    HOUSE("House", 0.4f, listOf(Mix.BLEND, Mix.LOOP, Mix.FILTER, Mix.BUILD), listOf(Trick.SWEEP, Trick.BASS_DROP, Trick.JET, Trick.ECHO, Trick.DRUMS), listOf(Pad.IMPACT, Pad.CHEER)),
+    HIP_HOP("Hip-hop", 0.4f, listOf(Mix.SLAM, Mix.CHOP, Mix.LOOP, Mix.SPIN), listOf(Trick.REPLAY, Trick.ECHO, Trick.STUTTER, Trick.BASS_DROP), listOf(Pad.AIRHORN, Pad.SCRATCH, Pad.TRIPLE_HORN, Pad.SUB_DROP)),
+    POP("Pop", 0.3f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD), listOf(Trick.ECHO, Trick.SWEEP, Trick.REPLAY, Trick.BASS_DROP, Trick.RISE), listOf(Pad.CHEER, Pad.IMPACT)),
+    KPOP("K-pop", 0.4f, listOf(Mix.BUILD, Mix.BLEND, Mix.CHOP, Mix.FILTER), listOf(Trick.REPLAY, Trick.STUTTER, Trick.SWEEP, Trick.RISE, Trick.ECHO), listOf(Pad.CHEER, Pad.IMPACT)),
+    ROCK("Rock", 0.15f, listOf(Mix.SLAM, Mix.FILTER, Mix.BLEND), listOf(Trick.ECHO, Trick.JET, Trick.SWEEP), listOf(Pad.CHEER, Pad.DRUM_ROLL)),
+    REGGAE("Reggae", 0.4f, listOf(Mix.ECHO, Mix.BLEND, Mix.LOOP), listOf(Trick.ECHO, Trick.BASS_DROP, Trick.REPLAY), listOf(Pad.SIREN, Pad.AIRHORN)),
+    RNB("R&B", 0.2f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP), listOf(Trick.ECHO, Trick.SWEEP), emptyList()),
+    JAZZ("Jazz", 0f, listOf(Mix.BLEND, Mix.FILTER), emptyList(), emptyList()),
+    ACOUSTIC("Acoustic", 0f, listOf(Mix.BLEND, Mix.FILTER), emptyList(), emptyList()),
+    CHILL("Chill", 0.15f, listOf(Mix.BLEND, Mix.FILTER), listOf(Trick.ECHO, Trick.SWEEP), emptyList());
+
+    /** Good for jokes and shouts. */
+    val loud get() = shouts.isNotEmpty()
+
+    /** How well a song of this style follows one of [other]: 0f is best. */
+    fun step(other: DjStyle): Float = when {
+        this == other -> 0f
+        loud && other.loud -> 0.03f
+        loud == other.loud -> 0.04f
+        else -> 0.10f
+    }
+
+    companion object {
+        private val words: List<Pair<Regex, DjStyle>> = listOf(
+            "budots|bomb ?(tek|remix)|sayaw remix|dj rowel|disco remix|tekno pinoy" to BUDOTS,
+            "acoustic|unplugged|piano|harana|kundiman|ballad" to ACOUSTIC,
+            "lo-?fi|chill|slowed|sleep|study|relax" to CHILL,
+            "jazz|bossa|swing|saxophone|blues" to JAZZ,
+            "reggae|dancehall|ska\\b|dub\\b|marley" to REGGAE,
+            "k-?pop|\\bbts\\b|blackpink|twice|newjeans|stray kids|seventeen|aespa|le sserafim|\\p{IsHangul}" to KPOP,
+            "hip[- ]?hop|\\brap\\b|\\btrap\\b|\\bdrill\\b|freestyle|cypher|flow g|ex battalion|shanti dope|drake|eminem|kendrick|50 cent|travis scott" to HIP_HOP,
+            "\\br ?& ?b\\b|\\brnb\\b|soul\\b|slow jam" to RNB,
+            "house\\b|disco|funk\\b|garage\\b|80s|90s dance" to HOUSE,
+            "\\bedm\\b|techno|trance|dubstep|hardstyle|festival|electro|drum (and|&|n) bass|\\bdnb\\b|phonk|big room|rave\\b" to EDM,
+            "rock\\b|metal\\b|punk|grunge|guitar|parokya|eraserheads|kamikazee|linkin park" to ROCK,
+            "\\bpop\\b|\\bopm\\b|taylor swift|dua lipa|bruno mars|ariana|justin bieber|bini\\b|sb19" to POP,
+            "party|dance|remix|\\bmix\\b|club" to PARTY,
+        ).map { (r, s) -> Regex(r, RegexOption.IGNORE_CASE) to s }
+
+        private fun named(text: String): DjStyle? = words.firstOrNull { it.first.containsMatchIn(text) }?.second
+
+        /** Goes by the song's name first, then by what you asked for ([wish]), then by how it sounds. */
+        fun of(title: String, artist: String?, wish: String?, info: TrackInfo?): DjStyle {
+            val byName = named("$title ${artist.orEmpty()}")
+            // "Remix" or "dance" in a title says less than what you asked for.
+            if (byName != null && byName != PARTY) return byName
+            return wish?.let(::named) ?: byName ?: info?.let(::heard) ?: PARTY
+        }
+
+        private fun mean(b: ByteArray): Float { var s = 0L; for (x in b) s += x.toInt() and 255; return if (b.isEmpty()) 0f else s.toFloat() / b.size }
+
+        /** How much of the sound is bass, about 0.3f (a guitar) to 1f (a club track). */
+        fun bassShare(info: TrackInfo): Float = mean(info.bass) / mean(info.peaks).coerceAtLeast(1f)
+
+        private fun heard(info: TrackInfo): DjStyle {
+            val bass = bassShare(info)
+            val steady = info.bpm > 0f && SongParts.of(info).steady
+            return when {
+                !steady -> if (bass < 0.45f) ACOUSTIC else PARTY
+                bass < 0.35f -> ACOUSTIC
+                info.bpm in 117f..131f && bass > 0.6f -> HOUSE
+                info.bpm in 131f..152f && bass > 0.7f -> EDM
+                info.bpm in 78f..106f && bass > 0.65f -> HIP_HOP
+                else -> POP
+            }
+        }
+
+        /** The preset's sound, with a little less bass for a song that has plenty, and more for one that lacks it. */
+        fun sound(style: DjStyle, info: TrackInfo?): DjFxParams {
+            val fx = DjPresets.first { it.name == style.preset }.fx
+            if (info == null || info.peaks.isEmpty()) return fx
+            val by = (1.35f - 0.55f * bassShare(info)).coerceIn(0.75f, 1.2f)
+            return fx.copy(bassBoost = (fx.bassBoost * by).coerceAtMost(0.95f))
+        }
+    }
+}
+
+/**
+ * Decides what the DJ does at the end of a phrase, by listening to where the song goes next. Pure, so it's unit tested.
+ */
+internal class DjBrain(var random: Random = Random.Default) {
+    /** What to do: a trick, and a sound right on the beat after it. */
+    class Idea(val trick: Trick, val shout: Pad?)
+
+    private var lastTrick: Trick? = null
+    private var lastMix: Mix? = null
+    private var lastBusy = Int.MIN_VALUE
+    private var shoutedAt = -1_000_000L
+    private var jokedAt = -1_000_000L
+
+    fun newSong() { lastBusy = Int.MIN_VALUE }
+
+    /**
+     * For phrase [n] of a song. Null: leave it alone, which is often best. [now] is a clock in ms, [jokes] allows
+     * the funny sounds.
+     */
+    fun idea(parts: SongParts, n: Int, style: DjStyle, now: Long, jokes: Boolean): Idea? {
+        val here = parts.phrase(n) ?: return null
+        val next = parts.phrase(n + 1) ?: return null
+        // Without beats to count on, whatever is cut off would be cut off in the wrong place.
+        if (!here.steady || !next.steady) return null
+        val rise = next.energy - here.energy
+        val drop = next.energy > 0.72f && next.bass > 0.55f && (rise > 0.12f || next.bass - here.bass > 0.25f)
+        val groove = here.energy > 0.7f && next.energy > 0.7f && !drop
+        val leaving = here.energy > 0.7f && rise < -0.15f
+        // The big ones take the beat away, so they need a real drop to give it back.
+        val fits = when {
+            drop -> listOf(Trick.RISE, Trick.SWEEP, Trick.BASS_DROP, Trick.STUTTER, Trick.JET, Trick.DRUMS)
+            groove -> listOf(Trick.REPLAY, Trick.ECHO, Trick.GATE, Trick.STUTTER, Trick.JET, Trick.BASS_DROP)
+            leaving -> listOf(Trick.ECHO)
+            here.bass < 0.5f && here.energy > 0.35f -> listOf(Trick.DRUMS)
+            else -> emptyList()
+        }.filter { it in style.tricks }
+        val chance = if (drop) (0.5f + style.busy) else if (lastBusy == n - 1) 0f else style.busy
+        if (fits.isEmpty() || random.nextFloat() >= chance) return null
+        val t = fits.filter { it != lastTrick }.ifEmpty { fits }.random(random)
+        lastTrick = t
+        lastBusy = n
+        return Idea(t, if (drop || groove && t != Trick.ECHO) shout(style, now, jokes, drop) else null)
+    }
+
+    /** A sound for the first beat of the drop, not too often. */
+    fun shout(style: DjStyle, now: Long, jokes: Boolean, drop: Boolean): Pad? {
+        if (!style.loud) return null
+        if (jokes && now - jokedAt > JOKE_EVERY_MS && now - shoutedAt > SHOUT_EVERY_MS && random.nextFloat() < 0.5f) {
+            jokedAt = now; shoutedAt = now
+            return listOf(Pad.MEME_BOOM, Pad.TRIPLE_HORN, Pad.BOING, Pad.COWBELL, Pad.LEVEL_UP, Pad.RIMSHOT).random(random)
+        }
+        if (!drop || now - shoutedAt < SHOUT_EVERY_MS || random.nextFloat() < 0.3f) return null
+        shoutedAt = now
+        return style.shouts.random(random)
+    }
+
+    /** How to get from one song to the next. [together]: their beats can be laid over each other. */
+    fun mix(from: DjStyle, to: DjStyle, together: Boolean, keysFit: Boolean): Mix {
+        val calm = !from.loud || !to.loud
+        val all = when {
+            !together -> if (calm) listOf(Mix.ECHO) else listOf(Mix.ECHO, Mix.SPIN, Mix.SLAM)
+            // Two melodies in keys that clash: the songs shouldn't be heard together for long.
+            !keysFit -> to.mixes.filter { it == Mix.CHOP || it == Mix.BUILD || it.apart }.ifEmpty { listOf(Mix.FILTER) }
+            else -> to.mixes
+        }.filter { !calm || it !in listOf(Mix.CHOP, Mix.BUILD, Mix.SPIN, Mix.SLAM) }.ifEmpty { listOf(Mix.FILTER) }
+        return (all.filter { it != lastMix }.ifEmpty { all }).random(random).also { lastMix = it }
+    }
+
+    companion object {
+        private const val SHOUT_EVERY_MS = 40_000L
+        private const val JOKE_EVERY_MS = 100_000L
+
+        /**
+         * How well a song goes after the one that plays: 0f is best. [tempo] is the change of speed it needs,
+         * as a part of its own (or null when unknown).
+         */
+        fun step(tempo: Float?, keyFits: Boolean, style: Float, sameArtist: Boolean, lift: Float, wantLift: Boolean): Float =
+            (tempo?.let { if (abs(it) > 0.08f) 0.3f + abs(it) else abs(it) } ?: 0.35f) + (if (keyFits) 0f else 0.03f) + style +
+                (if (sameArtist) 0.04f else 0f) + (if (wantLift) -lift else lift).coerceIn(-0.5f, 0.5f) * 0.03f
+    }
+}

@@ -286,16 +286,17 @@ object Engine {
      */
     private data class LookupKey(val url: String, val allowHdr: Boolean, val preferH264: Boolean, val secureDns: Boolean)
     private val lookups = java.util.concurrent.ConcurrentHashMap<LookupKey, Pair<Long, Media>>()
-    private val inFlight = java.util.concurrent.ConcurrentHashMap<LookupKey, kotlinx.coroutines.Deferred<Media>>()
+    private val inFlight = SharedWork<LookupKey, Media>(scope)
     private const val LOOKUP_TTL_MS = 20 * 60 * 1000L
 
     /**
      * Looks a link up. Answers from memory for links looked up in the last minutes, and joins a
      * lookup already running for the same link (see [prefetch]), so most taps answer instantly.
+     * With [keep] off it stops when you no longer wait for it, instead of finishing for later.
      */
     suspend fun analyze(
         url: String, allowHdr: Boolean = false, preferH264: Boolean = true, secureDns: Boolean = true,
-        extras: RequestExtras? = null,
+        extras: RequestExtras? = null, keep: Boolean = true,
     ): Media {
         if (extras != null || FacebookUrl.hasSignedUrlParams(url)) {
             return analyzeFresh(url, allowHdr, preferH264, secureDns, extras)
@@ -309,7 +310,7 @@ object Engine {
             if (fresh) return media
             lookups.remove(key)
         }
-        val running = inFlight[key] ?: scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        return inFlight.get(key, keep) {
             try {
                 analyzeFresh(url, allowHdr, preferH264, secureDns, null).also {
                     lookups[key] = System.currentTimeMillis() to it
@@ -319,15 +320,7 @@ object Engine {
                 backoff.failed(url, Errors.classify(e.raw))
                 throw if (YouTubeQuick.videoId(url) != null) e.withQuickReason(url) else e
             }
-        }.let { d ->
-            val other = inFlight.putIfAbsent(key, d)
-            if (other != null) { d.cancel(); other } else {
-                d.invokeOnCompletion { inFlight.remove(key, d) }
-                d.start()
-                d
-            }
         }
-        return running.await()
     }
 
     /** Links that just failed, so automatic lookups don't keep asking for them. */
@@ -795,11 +788,29 @@ object Engine {
      * so users can browse videos directly on Home like YouTube without a single ad.
      */
     suspend fun searchVideos(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
-        quickly("YouTube search", "https://www.youtube.com/", secureDns) { songs.searchYouTube(query.trim(), limit) } ?: search("ytsearch", "https://www.youtube.com/", query, limit, secureDns) { "https://www.youtube.com/watch?v=$it" }
+        quickly("YouTube search", secureDns) { songs.searchYouTube(query.trim(), limit) } ?: search("ytsearch", "https://www.youtube.com/", query, limit, secureDns) { "https://www.youtube.com/watch?v=$it" }
+
+    /** Released songs on YouTube Music. Empty when it doesn't answer: yt-dlp would take too long to say more. */
+    suspend fun searchMusic(query: String, limit: Int = 20, secureDns: Boolean = true): List<SearchVideo> =
+        quickly("YouTube Music search", secureDns) { songs.searchMusic(query.trim(), limit) }.orEmpty()
+
+    /** Songs from the playlists people and YouTube Music made for a mood, by how many of the lists have them. */
+    suspend fun playlistSongs(mood: String, limit: Int = 60, secureDns: Boolean = true): List<SearchVideo> =
+        quickly("YouTube Music playlists", secureDns) { songs.playlistSongs(mood.trim(), limit) }.orEmpty()
+
+    /** What YouTube Music would play after a video. */
+    suspend fun songsLike(videoId: String, secureDns: Boolean = true): List<SearchVideo> =
+        quickly("YouTube Music radio", secureDns) { songs.songsLike(videoId) }.orEmpty()
 
     /** Songs on SoundCloud, which needs no account either. */
     suspend fun searchSoundCloud(query: String, limit: Int = 15, secureDns: Boolean = true): List<SearchVideo> =
-        quickly("SoundCloud search", "https://soundcloud.com/", secureDns) { songs.searchSoundCloud(query.trim(), limit) } ?: search("scsearch", "https://soundcloud.com/", query, limit, secureDns) { "https://api.soundcloud.com/tracks/$it" }
+        quickly("SoundCloud search", secureDns) { songs.searchSoundCloud(query.trim(), limit) } ?: search("scsearch", "https://soundcloud.com/", query, limit, secureDns) { "https://api.soundcloud.com/tracks/$it" }
+
+    /** What SoundCloud would play after a song of its own. */
+    suspend fun soundCloudLike(url: String, secureDns: Boolean = true): List<SearchVideo> =
+        quickly("SoundCloud related", secureDns) { songs.soundCloudLike(url) }.orEmpty()
+
+    @Volatile private var songsSecureDns = true
 
     private val songs by lazy {
         val prefs = appContext.getSharedPreferences("song_search", Context.MODE_PRIVATE)
@@ -807,12 +818,25 @@ object Engine {
             override var soundcloud: String?
                 get() = prefs.getString("soundcloud", null)
                 set(value) = prefs.edit().putString("soundcloud", value).apply()
+        }, dns = object : okhttp3.Dns {
+            // The way around a provider's block is quick here too, so those sites don't need yt-dlp.
+            override fun lookup(hostname: String): List<java.net.InetAddress> = when (dnsFor("https://$hostname/", songsSecureDns)) {
+                Dns.OFF -> okhttp3.Dns.SYSTEM.lookup(hostname)
+                Dns.ALWAYS -> secure(hostname)
+                Dns.FALLBACK -> try {
+                    okhttp3.Dns.SYSTEM.lookup(hostname).filterNot { it.isAnyLocalAddress || it.isLoopbackAddress }.ifEmpty { secure(hostname) }
+                } catch (_: java.net.UnknownHostException) { secure(hostname) }
+            }
+
+            private fun secure(host: String) = com.klipzu.app.net.DohProxy.resolve(host).ifEmpty { throw java.net.UnknownHostException(host) }
         })
     }
 
     /** Does it with the app's own requests, or gives null when yt-dlp should do it. */
-    private suspend fun <T> quickly(what: String, site: String, secureDns: Boolean, how: suspend () -> T): T? {
-        if (!::appContext.isInitialized || !::pluginRoots.isInitialized || dnsFor(site, secureDns) == Dns.ALWAYS) return null
+    private suspend fun <T> quickly(what: String, secureDns: Boolean, how: suspend () -> T): T? {
+        // Doesn't wait for yt-dlp to get ready: right after Klipzu opens, that takes the longest.
+        if (!::appContext.isInitialized) return null
+        songsSecureDns = secureDns
         val started = System.currentTimeMillis()
         fun note(result: String) = "quick $what: $result in ${System.currentTimeMillis() - started} ms".let {
             Log.i(TAG, it)
@@ -831,7 +855,7 @@ object Engine {
     /** DJ Studio opened: opens connections early, like [warmUp]. */
     fun warmUpSongs() {
         warmUp()
-        scope.launch { if (dnsFor("https://soundcloud.com/", true) != Dns.ALWAYS) runCatching { songs.warmUp() } }
+        scope.launch { runCatching { songs.warmUp() } }
     }
 
     /**
@@ -840,7 +864,7 @@ object Engine {
      */
     suspend fun quickSound(url: String, infoFile: String?, dir: File, secureDns: Boolean, onProgress: (Int) -> Unit): File? {
         val soundcloud = infoFile == null
-        return quickly(if (soundcloud) "SoundCloud song" else "YouTube song", url, secureDns) {
+        return quickly(if (soundcloud) "SoundCloud song" else "YouTube song", secureDns) {
             val sound = if (soundcloud) songs.soundCloudSound(url) else withContext(Dispatchers.IO) {
                 SongQuick.soundOf(json.parseToJsonElement(File(infoFile!!).readText()).jsonObject)
             } ?: throw java.io.IOException("no sound on its own")
@@ -854,6 +878,14 @@ object Engine {
     }
 
     private suspend fun search(
+        prefix: String, site: String, query: String, limit: Int, secureDns: Boolean, urlOf: (id: String) -> String,
+    ): List<SearchVideo> {
+        // On its own, so someone who stops waiting is free at once, even while yt-dlp is busy.
+        val looking = scope.async { slowSearch(prefix, site, query, limit, secureDns, urlOf) }
+        try { return looking.await() } finally { looking.cancel() }
+    }
+
+    private suspend fun slowSearch(
         prefix: String, site: String, query: String, limit: Int, secureDns: Boolean, urlOf: (id: String) -> String,
     ): List<SearchVideo> =
         withContext(Dispatchers.IO) {

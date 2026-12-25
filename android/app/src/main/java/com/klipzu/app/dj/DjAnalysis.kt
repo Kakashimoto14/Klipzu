@@ -33,7 +33,12 @@ class TrackInfo(
     val key: Int = DjKey.UNKNOWN,
     /** How loud the loud parts are, in dB below full scale (RMS), or 0 when unknown. */
     val loudness: Float = 0f,
+    /** How loud the bass is next to everything together, in dB, or 0 when unknown. */
+    val depth: Float = 0f,
 ) {
+    /** Hardly any bass at all, like the sound of a video taken with a phone. */
+    val thin: Boolean get() = depth < THIN
+
     /** Brings every song to the same loudness, in dB. */
     val trim: Float get() = if (loudness == 0f) 0f else (EVEN - loudness).coerceIn(-6f, 6f)
 
@@ -41,6 +46,7 @@ class TrackInfo(
         const val PEAKS_PER_SECOND = 50
         /** About as loud as a modern pop song. */
         private const val EVEN = -10.5f
+        private const val THIN = -17f
     }
 }
 
@@ -65,6 +71,8 @@ class TrackAnalyzer(private val sampleRate: Int) {
     /** The power of each stretch of 0.4 s. */
     private val power = Floats()
     private var sumAll = 0.0
+    private var allPower = 0.0
+    private var lowPower = 0.0
     private var inPower = 0
     private var inHop = 0
     private var sumLow = 0.0
@@ -84,12 +92,14 @@ class TrackAnalyzer(private val sampleRate: Int) {
             val x = mono[i].toDouble()
             keys.feed(mono[i])
             sumAll += x * x
+            allPower += x * x
             if (++inPower == sampleRate * 2 / 5) { power += (sumAll / inPower).toFloat(); sumAll = 0.0; inPower = 0 }
             low1 += (x - low1) * lowA
             low2 += (low1 - low2) * lowA
             high += (x - high) * highA
             val h = x - high
             sumLow += low2 * low2
+            lowPower += low2 * low2
             sumHigh += h * h
             midLow += (x - midLow) * midLowA
             midHigh += (x - midHigh) * midHighA
@@ -116,7 +126,7 @@ class TrackAnalyzer(private val sampleRate: Int) {
     fun finish(): TrackInfo {
         val (peaks, bass) = waveform()
         val beat = findBeat()
-        return TrackInfo(beat?.first ?: 0f, beat?.second ?: 0f, peaks, bass, keys.key(), loudness())
+        return TrackInfo(beat?.first ?: 0f, beat?.second ?: 0f, peaks, bass, keys.key(), loudness(), if (allPower > 0) (10 * ln(lowPower / allPower + 1e-9) / ln(10.0)).toFloat() else 0f)
     }
 
     /** Quiet intros and breaks don't count. */
@@ -363,12 +373,12 @@ class TrackStore(private val dir: File) {
             val version = d.readInt()
             if (version !in 1..VERSION) return null
             val cues = List(d.readInt().coerceIn(0, 16)) { d.readLong().takeIf { it >= 0 } }
-            // Version 1 knew no key or loudness: keep your cue points, listen again.
+            // Older versions knew less about a song: keep your cue points, listen again.
             val info = if (d.readBoolean() && version == VERSION) {
                 val bpm = d.readFloat(); val beat = d.readFloat()
                 val size = d.readInt()
                 val peaks = ByteArray(size).also(d::readFully)
-                TrackInfo(bpm, beat, peaks, ByteArray(size).also(d::readFully), d.readInt(), d.readFloat())
+                TrackInfo(bpm, beat, peaks, ByteArray(size).also(d::readFully), d.readInt(), d.readFloat(), d.readFloat())
             } else null
             Saved(info, cues)
         }
@@ -387,7 +397,7 @@ class TrackStore(private val dir: File) {
                 saved.info?.let { i ->
                     d.writeFloat(i.bpm); d.writeFloat(i.beatMs)
                     d.writeInt(i.peaks.size); d.write(i.peaks); d.write(i.bass.copyOf(i.peaks.size))
-                    d.writeInt(i.key); d.writeFloat(i.loudness)
+                    d.writeInt(i.key); d.writeFloat(i.loudness); d.writeFloat(i.depth)
                 }
             }
             part.renameTo(f)
@@ -396,5 +406,5 @@ class TrackStore(private val dir: File) {
         }
     }
 
-    private companion object { const val VERSION = 2; const val KEEP = 400 }
+    private companion object { const val VERSION = 3; const val KEEP = 400 }
 }

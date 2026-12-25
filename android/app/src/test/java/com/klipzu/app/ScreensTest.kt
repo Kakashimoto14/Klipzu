@@ -49,6 +49,9 @@ class ScreensTest {
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
     }
 
+    /** The DJ outlives its screen on purpose. */
+    @org.junit.After fun stopTheDj() { com.klipzu.app.dj.DjSession.current?.close() }
+
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
 
     private inline fun <reified T : Activity> visit(intent: Intent) {
@@ -91,6 +94,26 @@ class ScreensTest {
     }
 
     @Test @Config(qualifiers = "w800dp-h360dp-land") fun everyScreenOpensSideways() = openAll()
+
+    @Test fun theDjGoesOnWithoutItsScreen() {
+        fun leave(playing: Boolean) {
+            val screen = Robolectric.buildActivity(DjStudioActivity::class.java).setup()
+            idle()
+            if (playing) com.klipzu.app.dj.DjSession.current!!.mixer.a.isPlaying = true
+            screen.get().finish()
+            screen.pause().stop().destroy()
+        }
+        leave(playing = false)
+        assertEquals(null, com.klipzu.app.dj.DjSession.current)
+        leave(playing = true)
+        val dj = com.klipzu.app.dj.DjSession.current
+        assertTrue("the music goes on", dj != null)
+        val again = Robolectric.buildActivity(DjStudioActivity::class.java).setup()
+        assertTrue("and you come back to it", dj === com.klipzu.app.dj.DjSession.current)
+        again.pause().stop().destroy()
+        dj!!.close()
+        assertEquals(null, com.klipzu.app.dj.DjSession.current)
+    }
 
     @Test fun screenPlaybackServiceKeepsTheSessionOnlyWhileTheScreenIsThere() {
         val player = ExoPlayer.Builder(app).build()

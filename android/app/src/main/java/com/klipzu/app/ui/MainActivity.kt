@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -270,7 +271,10 @@ private fun Root(
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                if (!(tab == Tab.LIBRARY && nowPlaying)) MiniPlayer(onOpen = { onNowPlaying(true); onTab(Tab.LIBRARY) })
+                Column {
+                    com.klipzu.app.dj.DjBar()
+                    if (!(tab == Tab.LIBRARY && nowPlaying)) MiniPlayer(onOpen = { onNowPlaying(true); onTab(Tab.LIBRARY) })
+                }
             },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {

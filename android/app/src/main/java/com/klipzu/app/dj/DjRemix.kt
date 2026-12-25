@@ -1,9 +1,11 @@
 package com.klipzu.app.dj
 
 import com.klipzu.app.R
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.random.Random
 
 /** How much of each song the DJ plays. */
 enum class SongLength(val label: Int, val ms: Long) {
@@ -11,29 +13,94 @@ enum class SongLength(val label: Int, val ms: Long) {
 }
 
 /**
- * The parts of a song a DJ works with, in song time: [drop], where it lifts off, and beats of [beat] ms counted
- * from there. Pure, so it's unit tested.
+ * The parts of a song a DJ works with, in song time: [drop], where it lifts off, beats of [beat] ms counted from
+ * there, and how full each phrase is. Pure, so it's unit tested.
  */
-class SongParts(val drop: Float, val beat: Float) {
+class SongParts(val drop: Float, val beat: Float, private val before: Int = 0, private val phrases: List<Phrase> = emptyList(),
+    /** How full each bar is, 0f..1f, and which one is the drop. */
+    private val bars: FloatArray = FloatArray(0), private val dropBar: Int = 0,
+) {
+    /** 8 bars. [energy] and [bass]: 0f..1f, next to the fullest parts of this song. [steady]: the beats are where they were counted. */
+    class Phrase(val energy: Float, val bass: Float, val steady: Boolean)
+
     fun beatsAt(ms: Long): Float = (ms - drop) / beat
+
+    /** Phrase [n] after the drop, or before it when negative. Null when unknown. */
+    fun phrase(n: Int): Phrase? = phrases.getOrNull(n + before)
+
+    /** Whether the drop is surely that, so there's no need to hear more of the song first. */
+    val sure: Boolean get() = phrase(0)?.let { it.steady && it.energy > 0.6f } == true
+
+    /** Whether the beats can be trusted for loops and for playing another song on top. */
+    val steady: Boolean get() = phrases.isEmpty() || phrases.count { it.steady } >= phrases.size * 0.6f
+
+    private fun barAt(n: Int) = drop + (n - dropBar) * 4 * beat
+
+    /**
+     * Where the music that leads up to the drop begins. Before that is silence, a very quiet intro, or people talking
+     * in a music video. A short pause right before the drop belongs to the music.
+     */
+    val music: Float = run {
+        var from = dropBar; var quiet = 0
+        for (n in dropBar - 1 downTo 0) if (bars[n] >= QUIET) { from = n; quiet = 0 } else if (++quiet > 2) break
+        // All the way back to the start: also what comes before the first full bar.
+        if (bars.isEmpty() || from == 0) 0f else barAt(from).coerceAtLeast(0f)
+    }
+
+    /** Where there's anything to hear at all. */
+    val sound: Float = bars.indexOfFirst { it >= SILENT }.let { if (it <= 1) 0f else barAt(it).coerceAtLeast(0f) }
+
+    /** Where the music is over: a video may go on without it. */
+    fun over(songMs: Long): Long {
+        val last = bars.indexOfLast { it >= SILENT }
+        return if (last < 0 || last == bars.lastIndex) songMs else min(songMs, barAt(last + 1).toLong() + 1_000)
+    }
+
+    /** The first place after [from] where the music stops for a while, like a scene in the middle of a video. */
+    private fun hole(from: Float): Float? {
+        var quiet = 0
+        for (n in bars.indices) {
+            if (bars[n] < SILENT) quiet++ else quiet = 0
+            if (quiet == 4 && barAt(n - 3) > from) return barAt(n - 3)
+        }
+        return null
+    }
 
     /** Where to start so the drop comes after [beats], or a whole number of bars less in a song with a short intro. */
     fun startBefore(beats: Int): Long {
         val room = (drop / beat).toInt() / 4 * 4
-        return (drop - min(beats, room) * beat).toLong().coerceAtLeast(0)
+        val lead = ((drop - music) / beat + 0.01f).toInt() / 4 * 4
+        return (drop - min(beats, min(room, lead)) * beat).toLong().coerceAtLeast(0)
+    }
+
+    /** Where the song should take over from another one: its drop, or the first half phrase after that which leaves [room] ms of music before it. */
+    fun entry(room: Float): Float {
+        var at = drop
+        while (at < music + room) at += PHRASE / 2 * beat
+        return at
     }
 
     /** Where to begin the mix into the next song: after about [ms], at the end of a phrase, and before the song ends. */
     fun end(ms: Long, songMs: Long, mixMs: Long): Long {
-        val last = songMs - mixMs - 3_000
-        val phrases = max(1, Math.round(ms / (beat * PHRASE)))
-        for (n in phrases downTo 1) (drop + n * PHRASE * beat).let { if (it <= last) return it.toLong() }
+        val last = over(songMs) - mixMs - 3_000
+        val scene = hole(drop + 30_000 + mixMs)?.let { it - mixMs - 4 * beat }
+        if (scene != null && scene < drop + ms + PHRASE * beat) return barAt(((scene - drop) / (4 * beat)).toInt() + dropBar).toLong()
+        val wanted = max(1, Math.round(ms / (beat * PHRASE)))
+        fun at(n: Int) = drop + n * PHRASE * beat
+        // One phrase earlier or later when the song gets quieter there anyway: never out of the middle of a chorus.
+        val best = (max(1, wanted - 1)..wanted + 1).filter { at(it) <= last && phrase(it - 1) != null && phrase(it) != null }
+            .maxByOrNull { n -> phrase(n - 1)!!.energy - phrase(n)!!.energy - 0.12f * abs(n - wanted) }
+        if (best != null) return at(best).toLong()
+        for (n in wanted downTo 1) if (at(n) <= last) return at(n).toLong()
         return last.coerceAtLeast(0)
     }
 
     companion object {
         /** Beats in a phrase: dance and pop music changes every 8 bars. */
         const val PHRASE = 32
+        /** Next to the fullest part of the song, bass included: talking and a lone soft piano are below this. */
+        private const val QUIET = 0.22f
+        private const val SILENT = 0.12f
 
         /** Finds the drop: where the song gets, and stays, clearly louder and fuller than just before. */
         fun of(info: TrackInfo): SongParts {
@@ -44,74 +111,165 @@ class SongParts(val drop: Float, val beat: Float) {
             if (beats < 48) return SongParts(first, beat)
             // Loudness up to each beat, so the mean of any stretch is one subtraction.
             val sums = FloatArray(beats + 1)
+            val lows = FloatArray(beats + 1)
             for (b in 0 until beats) {
                 val from = ((first + b * beat) * perMs).toInt()
                 val to = ((first + (b + 1) * beat) * perMs).toInt().coerceIn(from + 1, info.peaks.size)
-                var s = 0f
-                for (i in from until to) s += (info.peaks[i].toInt() and 255) + 1.5f * (info.bass.getOrElse(i) { 0 }.toInt() and 255)
-                sums[b + 1] = sums[b] + s / (to - from)
+                var s = 0f; var l = 0f
+                for (i in from until to) { s += info.peaks[i].toInt() and 255; l += info.bass.getOrElse(i) { 0 }.toInt() and 255 }
+                lows[b + 1] = lows[b] + l / (to - from)
+                sums[b + 1] = sums[b] + (s + 1.5f * l) / (to - from)
             }
             fun mean(a: Int, b: Int) = (sums[b] - sums[a]) / (b - a)
-            val at = (16..min((beats * 0.6f).toInt(), beats - 32)).maxByOrNull { b ->
-                mean(b, b + 16) - mean(b - 16, b) + 0.35f * mean(b, b + 32)
-            } ?: 0
-            return SongParts(first + at * beat, beat)
+            // Which beat is the 1: songs change at the start of a bar.
+            val bars = FloatArray(4)
+            for (b in 8..beats - 8) (mean(b, b + 8) - mean(b - 8, b)).let { bars[b % 4] += it * it }
+            val one = bars.indices.maxBy { bars[it] }
+            val sure = bars[one] > 1.1f * bars.filterIndexed { i, _ -> i != one }.max()
+            fun lift(b: Int) = mean(b, b + 16) - mean(b - 16, b) + 0.35f * mean(b, b + 32)
+            val best = (16..min((beats * 0.6f).toInt(), beats - 32)).filter { !sure || it % 4 == one }.sortedByDescending(::lift).take(12)
+            // Loud isn't enough: a crash or a shout in a video's story has no beat.
+            val at = best.firstOrNull { info.bpm > 0f && lift(it) > 0.5f * lift(best[0]) && onBeat(info, first + it * beat, beat, PHRASE) } ?: best.firstOrNull() ?: 0
+
+            val before = at / PHRASE
+            val starts = (at - before * PHRASE until beats - PHRASE / 2 step PHRASE).toList()
+            fun end(b: Int) = min(b + PHRASE, beats)
+            val full = starts.maxOf { mean(it, end(it)) }.coerceAtLeast(1f)
+            val low = starts.maxOf { (lows[end(it)] - lows[it]) / (end(it) - it) }.coerceAtLeast(1f)
+            return SongParts(first + at * beat, beat, before, starts.map { b ->
+                Phrase(mean(b, end(b)) / full, (lows[end(b)] - lows[b]) / (end(b) - b) / low, info.bpm > 0f && onBeat(info, first + b * beat, beat, end(b) - b))
+            }, FloatArray((beats - at % 4) / 4) { mean(at % 4 + it * 4, at % 4 + it * 4 + 4) / full }, at / 4)
+        }
+
+        /** Whether the sound really gets louder on the beats counted from [from], and not somewhere in between. */
+        private fun onBeat(info: TrackInfo, from: Float, beat: Float, beats: Int): Boolean {
+            val perMs = TrackInfo.PEAKS_PER_SECOND / 1000f
+            fun loud(i: Int) = (info.peaks.getOrElse(i) { 0 }.toInt() and 255) + 1.5f * (info.bass.getOrElse(i) { 0 }.toInt() and 255)
+            val half = (beat / 2 * perMs).toInt()
+            val rises = FloatArray(half * 2 + 1)
+            for (b in 0 until beats) {
+                val i = ((from + b * beat) * perMs).toInt()
+                for (k in rises.indices) rises[k] += max(0f, loud(i + k - half) - loud(i + k - half - 1))
+            }
+            val top = rises.indices.maxBy { rises[it] }
+            val near = (max(0, half - 3)..min(rises.lastIndex, half + 3)).maxOf { rises[it] }
+            // The off-beat may be as loud (a bass line between the kicks), so on the beat only has to be near the top.
+            return rises[top] > 0f && near >= 0.7f * rises[top] && near > 1.4f * rises.average()
         }
     }
 }
 
-/** What the DJ's own hands do to a deck, on top of the knobs you set yourself. */
-internal data class DjRide(
-    val filter: Float = 0f, val echo: Float = 0f, val flanger: Float = 0f, val bassOut: Float = 0f, val cut: Float = 0f,
-) {
-    fun on(fx: DjFxParams) = fx.copy(
-        filterSweep = if (filter != 0f) filter else fx.filterSweep,
-        echoWet = max(fx.echoWet, echo), flangerWet = max(fx.flangerWet, flanger), bassOut = bassOut, cut = cut,
-    )
-}
-
-/** Ways to get from one song to the next. */
-internal enum class Mix(val label: Int) {
-    /** Both songs in time, the bass changing over halfway. */
+/** Ways to get from one song to the next. Unless they are [apart], both songs play in time with each other. */
+internal enum class Mix(val label: Int, val apart: Boolean = false) {
+    /** Both songs in time; the bass and the singer change over halfway, so two of them never clash. */
     BLEND(R.string.dj_now_blend),
     /** The old song thins out while the new one opens up. */
     FILTER(R.string.dj_now_filter),
     /** The old song stutters faster and faster, then the new one drops. */
     BUILD(R.string.dj_now_build),
-    /** For songs with tempos that don't go together: the old one ends in an echo. */
-    ECHO(R.string.dj_now_echo_out),
-    /** Also for tempos that don't go together: the old record is pulled back and the new song drops. */
-    SPIN(R.string.dj_now_spin);
+    /** The last bar of the old song goes round and round under the new one. */
+    LOOP(R.string.dj_now_loop),
+    /** Quick cuts back and forth between both songs, faster and faster, until the new one drops. */
+    CHOP(R.string.dj_now_chop),
+    /** The old song stops dead on the beat with an echo, and the new one drops. */
+    SLAM(R.string.dj_now_slam, true),
+    /** The old one drowns in its own echo. */
+    ECHO(R.string.dj_now_echo_out, true),
+    /** The old record is pulled back and the new song drops. */
+    SPIN(R.string.dj_now_spin, true);
 
-    /** The new song only starts once the old one is gone. */
-    val apart get() = this == ECHO || this == SPIN
+    /** How long it takes at most, in beats. Half a minute of quick cuts would be tiring. */
+    val beats get() = when (this) { SLAM, ECHO, SPIN -> 8; BUILD, CHOP -> 16; else -> 64 }
+
+    /** The hands on the old song, [b] beats into a mix of [len]. */
+    fun old(b: Float, len: Float): DjRide {
+        val x = (b / len).coerceIn(0f, 1f)
+        val late = (2f * x - 1f).coerceIn(0f, 1f)
+        if (b >= len) return DjRide(cut = 1f, echo = if (this == SLAM || this == ECHO || this == BUILD) 0.6f else 0f, ringOut = true)
+        return when (this) {
+            BLEND -> DjRide(bassOut = if (x >= 0.5f) 1f else 0f, noVoice = x >= 0.5f, cut = fade(late))
+            FILTER -> DjRide(filter = 0.1f + 0.7f * x, bassOut = if (x >= 0.5f) 1f else 0f, cut = fade(late))
+            LOOP -> DjRide(filter = 0.05f + 0.55f * x, bassOut = if (x >= 0.5f) 1f else 0f, cut = fade(late))
+            BUILD -> DjRide(filter = 0.02f + 0.7f * late, bassOut = if (len - b <= 4f) 1f else 0f, echo = if (len - b < 1f) 0.4f else 0f)
+            CHOP -> DjRide(cut = if (chopped(b, len)) 1f else 0f)
+            SLAM -> DjRide(echo = if (len - b <= 1f) 0.6f else 0f)
+            ECHO -> DjRide(echo = 0.6f * ((b - len + 4f) / 3f).coerceIn(0f, 1f), filter = 0.01f + 0.35f * late)
+            SPIN -> DjRide()
+        }
+    }
+
+    /** The hands on the new song. */
+    fun new(b: Float, len: Float): DjRide {
+        val x = (b / len).coerceIn(0f, 1f)
+        if (b >= len) return DjRide()
+        val open = fade(1f - (2f * x).coerceAtMost(1f))
+        return when (this) {
+            BLEND -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f, noVoice = x < 0.5f)
+            LOOP -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f)
+            FILTER -> DjRide(cut = open, filter = -0.8f * (1f - x / 0.5f).coerceAtLeast(0f), bassOut = if (x < 0.5f) 1f else 0f)
+            CHOP -> DjRide(cut = if (chopped(b, len)) 0f else 1f)
+            BUILD, SLAM, ECHO, SPIN -> DjRide(cut = 1f)
+        }
+    }
+
+    /** During the last two bars the songs take turns: two beats each, then one. */
+    private fun chopped(b: Float, len: Float): Boolean {
+        val left = len - b
+        return when { left > 8f -> false; left > 4f -> (8f - left) % 4f >= 2f; else -> (4f - left) % 2f >= 1f }
+    }
+
+    /** Moments, in beats, at which something changes at once. */
+    fun turns(len: Float): List<Float> = listOf(len / 2, len - 8, len - 6, len - 4, len - 3, len - 2, len - 1, len).filter { it >= 0f }
+
+    /** What repeats of the old song: from, to and length, in beats. */
+    fun loops(len: Float): List<Triple<Float, Float, Float>> = when (this) {
+        // Loops of 4, 2, 1, a half and a quarter beat.
+        BUILD -> if (len < 16f) listOf(Triple(len - 4, len - 2, 1f), Triple(len - 2, len, 0.5f))
+        else listOf(Triple(len - 16, len - 8, 4f), Triple(len - 8, len - 4, 2f), Triple(len - 4, len - 2, 1f), Triple(len - 2, len - 1, 0.5f), Triple(len - 1, len, 0.25f))
+        LOOP -> listOf(Triple(0f, len, 4f))
+        else -> emptyList()
+    }
 
     companion object {
-        /** [fits]: the tempos of both songs go together. */
-        fun next(last: Mix?, random: Random, fits: Boolean = true): Mix =
-            (if (fits) listOf(BLEND, FILTER, BUILD) else listOf(ECHO, SPIN)).filter { it != last }.random(random)
+        /** How much to cut for an even change from one song to the other: 0f..1f of the way out. */
+        fun fade(x: Float) = 1f - cos(x.coerceIn(0f, 1f) * PI.toFloat() / 2)
     }
 }
 
 /** Little remixes inside a song. Each starts [from] beats into a phrase and is over when the next phrase begins. */
 enum class Trick(val label: Int, val button: Int, val from: Float) {
-    BASS_DROP(R.string.dj_now_bass, R.string.dj_trick_bass, 24f),
+    BASS_DROP(R.string.dj_now_bass, R.string.dj_trick_bass, 28f),
     RISE(R.string.dj_now_rise, R.string.dj_trick_rise, 24f),
     STUTTER(R.string.dj_now_stutter, R.string.dj_now_stutter, 30f),
     SWEEP(R.string.dj_now_sweep, R.string.dj_now_sweep, 24f),
     JET(R.string.dj_now_jet, R.string.dj_now_jet, 24f),
-    ECHO(R.string.dj_now_echo, R.string.dj_now_echo, 28f);
+    ECHO(R.string.dj_now_echo, R.string.dj_now_echo, 28f),
+    /** Plays a bar twice. */
+    REPLAY(R.string.dj_now_replay, R.string.dj_now_replay, 24f),
+    /** The song goes on and off in time, faster at the end. */
+    GATE(R.string.dj_now_gate, R.string.dj_now_gate, 28f),
+    /** The DJ's own drums on top. */
+    DRUMS(R.string.dj_now_drums, R.string.dj_now_drums, 16f);
+
+    val beats get() = SongParts.PHRASE - from
+
+    /** Beats after the trick during which its echo rings out. */
+    val tail get() = if (this == ECHO) 3f else 0f
 
     /** The DJ's hands at [beat] of the phrase. */
     internal fun ride(beat: Float): DjRide {
-        val x = ((beat - from) / (SongParts.PHRASE - from)).coerceIn(0f, 1f)
+        val x = ((beat - from) / beats).coerceIn(0f, 1f)
+        val left = SongParts.PHRASE - beat
         return when (this) {
-            BASS_DROP -> DjRide(filter = 0.05f + 0.4f * x, bassOut = 1f)
-            SWEEP -> DjRide(filter = -0.75f * (1f - x).coerceAtLeast(0.03f))
+            BASS_DROP -> DjRide(filter = 0.05f + 0.3f * x, bassOut = 1f)
+            SWEEP -> DjRide(filter = -0.7f * (1f - x).coerceAtLeast(0.03f))
             JET -> DjRide(flanger = 0.7f * x)
-            ECHO -> DjRide(echo = 0.6f)
+            // Only the last beat goes into the echo, which then hangs over the start of the next phrase.
+            ECHO -> if (left <= 0f) DjRide(echo = 0.55f, ringOut = true) else DjRide(echo = if (left <= 1f) 0.55f else 0f, reverb = 0.25f * x)
             STUTTER -> DjRide(echo = 0.2f)
-            RISE -> DjRide(filter = 0.1f + 0.6f * x, bassOut = 1f, echo = if (x > 0.9f) 0.4f else 0f)
+            RISE -> DjRide(filter = 0.1f + 0.5f * x, bassOut = if (left <= 4f) 1f else 0f, echo = if (left < 1f) 0.4f else 0f)
+            REPLAY, DRUMS -> DjRide()
+            GATE -> { val step = if (left > 2f) 0.5f else 0.25f; DjRide(cut = if ((beat % step) < step * 0.6f) 0f else 0.92f) }
         }
     }
 
@@ -120,14 +278,54 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         val left = SongParts.PHRASE - beat
         return when (this) {
             STUTTER -> if (left > 1f) 0.5f else 0.25f
-            RISE -> if (left > 4f) 1f else if (left > 2f) 0.5f else 0.25f
+            RISE -> if (left > 4f) 0f else if (left > 2f) 1f else if (left > 1f) 0.5f else 0.25f
+            REPLAY -> 4f
             else -> 0f
         }
     }
 
-    companion object {
-        /** About one phrase in five is left alone. */
-        fun next(last: Trick?, random: Random): Trick? = (entries.filter { it != last } + null).random(random)
+    /**
+     * Written down for the audio thread: the trick ends at [to] ms of the song, with beats of [beat] ms.
+     * [riser] and [kit] are sounds it may use.
+     */
+    internal fun plan(to: Float, beat: Float, extra: List<DjPlan.Hit> = emptyList(), kit: DrumKit? = null, riser: FloatArray? = null): DjPlan {
+        val start = to - beats * beat
+        fun b(ms: Float) = SongParts.PHRASE + (ms - to) / beat
+        // A roll goes on until its length changes.
+        val rolls = ArrayList<DjPlan.Roll>()
+        val steps = (beats * 4).toInt()
+        var since = 0
+        for (i in 1..steps) {
+            val now = roll(from + since / 4f)
+            if (i < steps && roll(from + i / 4f) == now) continue
+            if (now > 0f) rolls += DjPlan.Roll(start + since / 4f * beat, start + i / 4f * beat, now * beat)
+            since = i
+        }
+        val hits = extra.toMutableList()
+        if (this == RISE && riser != null) {
+            val ms = riser.size * 1000f / PartySfxBoard.SAMPLE_RATE
+            hits += DjPlan.Hit((to - ms).coerceAtLeast(start), riser, 0.4f)
+        }
+        if (this == DRUMS && kit != null) hits += kit.pattern(start, beat, beats.toInt())
+        val edges = if (this == GATE) (0..steps).flatMap { val at = start + it * beat / 4; val step = if (beats - it / 4f > 2f) 0.5f else 0.25f; listOf(at, at + step * 0.6f * beat) } else (0..beats.toInt()).map { start + it * beat }
+        return DjPlan(start, to + tail * beat, rolls, hits, cuts = edges + to) { ms -> ride(b(ms)) }
+    }
+}
+
+/** Short drum sounds of the DJ's own, for [Trick.DRUMS]. */
+internal class DrumKit(private val kick: FloatArray, private val clap: FloatArray, private val hat: FloatArray) {
+    /** [beats] beats from [start]: a kick on each, claps on 2 and 4, hats in between, and a fill at the end. */
+    fun pattern(start: Float, beat: Float, beats: Int): List<DjPlan.Hit> = buildList {
+        for (b in 0 until beats) {
+            val at = start + b * beat
+            val fill = b >= beats - 2
+            // Comes in slowly, so it doesn't surprise the singer.
+            val loud = (0.5f + b / 8f).coerceAtMost(1f)
+            if (!fill) add(DjPlan.Hit(at, kick, 0.45f * loud))
+            if (b % 2 == 1 && !fill) add(DjPlan.Hit(at, clap, 0.28f * loud))
+            add(DjPlan.Hit(at + beat / 2, hat, 0.22f * loud))
+            if (fill) for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4, clap, 0.16f + 0.05f * i + if (b == beats - 1) 0.08f else 0f))
+        }
     }
 }
 

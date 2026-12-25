@@ -1,11 +1,11 @@
 package com.klipzu.app.dj
 
 import android.Manifest
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
-import android.media.AudioManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,56 +17,33 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.audio.AudioFocusRequestCompat
-import androidx.media3.common.audio.AudioManagerCompat
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.MediaSession
 import com.klipzu.app.R
 import com.klipzu.app.data.ThemeMode
 import com.klipzu.app.library.LocalMedia
 import com.klipzu.app.library.MediaRepo
 import com.klipzu.app.music.MusicPlayer
-import com.klipzu.app.playback.ScreenPlaybackService
 import com.klipzu.app.ui.theme.KlipzuTheme
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Klipzu DJ Party Studio. The console itself is [DjMixer] (sound) and [DjConsole] (screen); this ties them to
- * the phone: sound focus, calls, the notification, permissions and picking files.
+ * The screen of Klipzu DJ Party Studio: [DjConsole], permissions and picking files. The music itself belongs to
+ * [DjSession], and goes on without this screen.
  */
-@OptIn(UnstableApi::class)
 class DjStudioActivity : ComponentActivity() {
-    private lateinit var mixer: DjMixer
-    private lateinit var online: DjOnline
-    private var session: MediaSession? = null
-
-    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
-    private var hasFocus = false
-    /** Decks a phone call (or another short interruption) paused, to start again after it. */
-    private val interrupted = mutableListOf<Deck>()
-    private val focusRequest by lazy {
-        AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build())
-            .setOnAudioFocusChangeListener(::onFocusChange)
-            .build()
-    }
+    private lateinit var dj: DjSession
+    private val mixer get() = dj.mixer
+    private val online get() = dj.online
 
     private var stage by mutableStateOf(false)
-    private var leaving by mutableStateOf(false)
     private var library by mutableStateOf<List<LocalMedia>>(emptyList())
 
     /** The open song picker: for a deck, or for Up next when [deck] is null. */
@@ -92,54 +69,37 @@ class DjStudioActivity : ComponentActivity() {
 
         runCatching { if (MusicPlayer.state.value.isPlaying) MusicPlayer.toggle() }
 
-        mixer = DjMixer(this, lifecycleScope, ::requestFocus) { Toast.makeText(this, getString(R.string.dj_cant_play, it.title), Toast.LENGTH_LONG).show() }
-        online = DjOnline(this, mixer, lifecycleScope)
+        dj = DjSession.open(this)
+        dj.screens++
         com.klipzu.app.engine.Engine.warmUpSongs()
-        session = MediaSession.Builder(this, mixer.a.player).setId("dj-studio")
-            .setSessionActivity(
-                PendingIntent.getActivity(
-                    this, 8, Intent(this, DjStudioActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            )
-            .build().also { ScreenPlaybackService.attach(this, it) }
-        mixer.pads.warmup(lifecycleScope)
-        mixer.mic.startMonitoringDevices()
 
-        intent.data?.let { uri ->
+        // Not again when Android only makes the screen anew.
+        if (savedInstanceState == null) intent.data?.let { uri ->
             val mime = intent.getStringExtra(EXTRA_MIME) ?: contentResolver.getType(uri) ?: "audio/*"
-            mixer.load(mixer.a, DjTrack(uri, intent.getStringExtra(EXTRA_TITLE) ?: nameOf(uri), null, mime.startsWith("video/", true)))
+            // Never over a song that plays.
+            val deck = if (dj.playing) mixer.other(mixer.leading()) else mixer.a
+            mixer.load(deck, DjTrack(uri, intent.getStringExtra(EXTRA_TITLE) ?: nameOf(uri), null, mime.startsWith("video/", true)))
         }
         scanLibrary()
-
-        lifecycleScope.launch {
-            while (true) {
-                mixer.tick()
-                // The notification controls the deck you hear.
-                session?.let { s -> mixer.leading().player.let { if (s.player !== it) s.player = it } }
-                delay(50)
-            }
-        }
 
         setContent { KlipzuTheme(ThemeMode.DARK, dynamic = false) { Screen() } }
     }
 
     @Composable
     private fun Screen() {
-        val playing = mixer.a.isPlaying || mixer.b.isPlaying
-        BackHandler(stage || playing || mixer.recording) { if (stage) stage = false else leaving = true }
-        if (stage) PartyStage(mixer) { stage = false }
+        BackHandler(stage) { stage(false) }
+        if (stage) PartyStage(mixer, ::turn) { stage(false) }
         else DjConsole(
             mixer, online,
             DjActions(
-                back = { if (playing || mixer.recording) leaving = true else finish() },
+                back = ::finish,
                 pick = { picking = Picking(it) },
                 addToQueue = { picking = Picking(null) },
                 toggleMic = ::toggleMic,
                 toggleRecord = ::toggleRecord,
                 say = ::say,
             ),
-        ) { stage = true }
+        ) { stage(true) }
 
         picking?.let { p ->
             DjSongPicker(
@@ -160,13 +120,20 @@ class DjStudioActivity : ComponentActivity() {
                 onDismiss = { picking = null },
             )
         }
-        if (leaving) AlertDialog(
-            onDismissRequest = { leaving = false },
-            title = { Text(stringResource(R.string.dj_leave_title)) },
-            text = { Text(stringResource(if (mixer.recording) R.string.dj_leave_text_rec else R.string.dj_leave_text)) },
-            confirmButton = { TextButton({ mixer.stopRecording(); finish() }) { Text(stringResource(R.string.dj_leave_stop)) } },
-            dismissButton = { TextButton({ leaving = false }) { Text(stringResource(R.string.dj_leave_stay)) } },
-        )
+    }
+
+    private fun stage(on: Boolean) {
+        stage = on
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+        }
+        if (!on) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
+    private fun turn() {
+        val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
     private fun kind(video: Boolean) = if (video) LocalMedia.Kind.VIDEO else LocalMedia.Kind.AUDIO
@@ -201,38 +168,13 @@ class DjStudioActivity : ComponentActivity() {
 
     private fun startMic() {
         mixer.mic.refreshDevices()
-        if (!requestFocus() || !mixer.mic.startMic()) say(R.string.dj_mic_failed)
+        if (!dj.requestFocus() || !mixer.mic.startMic()) say(R.string.dj_mic_failed)
     }
 
     private fun toggleRecord() {
         if (mixer.recording) { mixer.stopRecording(); return }
         val app = applicationContext
         mixer.startRecording { saved -> Toast.makeText(app, if (saved != null) R.string.dj_record_saved else R.string.dj_record_failed, Toast.LENGTH_LONG).show() }
-    }
-
-    /** Asks other apps to stop their sound. False if they can't now (a call is going on). */
-    private fun requestFocus(): Boolean {
-        if (!hasFocus) {
-            hasFocus = AudioManagerCompat.requestAudioFocus(audioManager, focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
-        return hasFocus
-    }
-
-    private fun onFocusChange(change: Int) {
-        when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                hasFocus = true
-                interrupted.toList().also { interrupted.clear() }.forEach { it.player.play() }
-            }
-            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                hasFocus = false
-                interrupted.clear()
-                if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) interrupted += mixer.decks.filter { it.player.playWhenReady }
-                mixer.decks.forEach { it.player.pause() }
-                mixer.mic.stopMic()
-            }
-            // For a short beep (AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) Android turns us down by itself.
-        }
     }
 
     /** The decks may go on playing, but never leave a live microphone behind. */
@@ -242,10 +184,9 @@ class DjStudioActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest)
-        session?.let { ScreenPlaybackService.detach(it); it.release() }
-        session = null
-        mixer.release()
+        dj.screens--
+        // The music goes on while you use the rest of Klipzu; its bar there brings you back, or stops it.
+        if (isFinishing && !dj.busy) dj.close()
         super.onDestroy()
     }
 

@@ -11,6 +11,8 @@ import com.klipzu.app.dj.DjFxParams
 import com.klipzu.app.dj.DjDsp
 import com.klipzu.app.dj.DjLooper
 import com.klipzu.app.dj.DjMath
+import com.klipzu.app.dj.DjVoice
+import com.klipzu.app.dj.MicStyle
 import com.klipzu.app.dj.MixRecorder
 import com.klipzu.app.dj.MixTimeline
 import com.klipzu.app.dj.PcmTap
@@ -32,6 +34,50 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class DjSoundTest {
+    private fun note(hz: Double, seconds: Double, loud: Float = 0.3f) = FloatArray((48_000 * seconds).toInt()) { (loud * kotlin.math.sin(2 * Math.PI * hz * it / 48_000)).toFloat() }
+    private fun power(x: FloatArray, hz: Double): Double {
+        var a = 0.0; var b = 0.0
+        x.forEachIndexed { i, v -> a += v * kotlin.math.cos(2 * Math.PI * hz * i / 48_000); b += v * kotlin.math.sin(2 * Math.PI * hz * i / 48_000) }
+        return kotlin.math.hypot(a, b) / x.size
+    }
+    /** A changed voice is put together from short pieces, which moves a pure tone by a few Hz. */
+    private fun near(x: FloatArray, hz: Double) = (-6..6).maxOf { power(x, hz + it) }
+
+    @Test fun everyVoiceIsHeardAndNeverTooLoud() {
+        for (s in MicStyle.entries) {
+            val voice = DjVoice(48_000)
+            for (loud in listOf(0.1f, 2.5f)) {
+                val out = note(700.0, 0.6, loud).map { voice.next(it, s, s.echo, s.hall, 480f) }
+                assertTrue("$s at $loud: ${out.max()}", out.all { it.isFinite() && kotlin.math.abs(it) <= 0.93f } && out.drop(9_600).max() > 0.03f)
+            }
+        }
+    }
+
+    @Test fun deepAndHighVoicesMoveTheTone() {
+        fun out(s: MicStyle): FloatArray { val v = DjVoice(48_000); return note(440.0, 1.2).map { v.next(it, s, 0f, 0f, 0f) }.drop(9_600).toFloatArray() }
+        val deep = out(MicStyle.DEEP); val high = out(MicStyle.CHIPMUNK); val clear = out(MicStyle.CLEAR)
+        assertTrue(near(clear, 440.0) > 20 * near(clear, 311.1))
+        assertTrue("half an octave down", near(deep, 311.1) > 3 * near(deep, 440.0))
+        assertTrue("up", near(high, 698.5) > 3 * near(high, 440.0))
+    }
+
+    @Test fun theSlidersChangePitchAndSizeByThemselves() {
+        fun out(pitch: Float, size: Float): FloatArray { val v = DjVoice(48_000); return note(440.0, 1.2).map { v.next(it, MicStyle.CLEAR, 0f, 0f, 0f, pitch, size) }.drop(9_600).toFloatArray() }
+        assertTrue(out(-12f, 0f).let { near(it, 220.0) > 3 * near(it, 440.0) })
+        assertTrue(out(7f, 0f).let { near(it, 659.3) > 3 * near(it, 440.0) })
+        assertTrue("a bigger voice under your own", out(0f, 1f).let { near(it, 440.0) > near(it, 311.1) && near(it, 311.1) > 0.2 * near(it, 440.0) })
+        assertTrue("a smaller one over it", out(0f, -1f).let { near(it, 622.2) > 0.2 * near(it, 440.0) })
+    }
+
+    @Test fun theEchoOfAVoiceFollowsTheBeatAndDiesAway() {
+        val v = DjVoice(48_000)
+        repeat(96_000) { v.next(0f, MicStyle.ECHO, 0.6f, 0f, 400f) } // the time glides to 300 ms
+        val out = FloatArray(48_000 * 3) { v.next(if (it < 960) (0.4 * kotlin.math.sin(it * 0.1)).toFloat() else 0f, MicStyle.ECHO, 0.6f, 0f, 400f) }
+        fun loud(ms: Int) = (ms * 48 until (ms + 30) * 48).maxOf { kotlin.math.abs(out[it]) }
+        assertTrue(loud(300) > 5 * loud(200)); assertTrue(loud(600) < loud(300)); assertTrue(loud(2_900) < 0.01f)
+    }
+
+
     private val rate = 44_100
 
     /** A simple dance track: kick on every beat, hi-hat between them, a bass line and a held chord. */

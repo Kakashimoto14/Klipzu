@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Emulator smoke test: install, open, share links, download, and check nothing crashes.
+# smoke.sh [app|mix|live] runs one part of it, so the parts can run next to each other; without a word, all of it.
 set -u
+PART=${1:-all}
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 PKG=com.klipzu.app
 UI="python3 android/scripts/ui.py"
 fail=0
 
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+# Android's own tip about full screen would cover the video player.
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 adb install -r dist/klipzu-*-x86_64.apk || exit 1
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
@@ -14,6 +19,7 @@ $UI wait "Paste" 60 || fail=1
 sleep 8
 echo "--- home screen:"; $UI texts; $UI shot home
 
+if part app; then
 try_link() {
   local name=$1 url=$2 button=$3
   echo "=== $name: $url"
@@ -25,7 +31,7 @@ try_link() {
     $UI tap "Downloads"
     for i in $(seq 1 20); do
       t=$($UI texts)
-      if echo "$t" | grep -qE "Saved|Open|failed|Retry|Couldn"; then break; fi
+      if echo "$t" | grep -qE "Saved|Open|failed|Retry|Couldn|[KM]B \| More"; then break; fi
       sleep 3
     done
     echo "--- downloads screen:"; $UI texts; $UI shot "$name-downloads"
@@ -61,20 +67,32 @@ if $UI tap "Watermark Studio"; then
   adb shell input keyevent KEYCODE_BACK; sleep 2
 else echo "No Watermark Studio entry in Settings"; fail=1; fi
 
+fi
 # Screens that only Klipzu itself may open. The emulator lets root start them directly.
 adb root >/dev/null; sleep 3; adb wait-for-device
 # open_screen NAME TEXT-TO-WAIT-FOR am-arguments...
 open_screen() {
   local name=$1 expect=$2; shift 2
   adb shell am start -W "$@"
-  if $UI wait "$expect" 40; then echo "--- $name:"; t=$($UI texts); echo "$t"; $UI shot "$name"
+  # The player hides its buttons after a moment. One tap brings them back, a second one pauses, and then they stay.
+  local seen=1
+  if [ "$name" = player ]; then
+    for i in 1 2 3 4 5; do
+      $UI wait "$expect" 1 && seen=0 && break
+      adb shell input tap 1200 540; sleep 0.7; adb shell input tap 1200 540; sleep 1
+    done
+  else $UI wait "$expect" 40; seen=$?; fi
+  if [ $seen = 0 ]; then echo "--- $name:"; t=$($UI texts); echo "$t"; $UI shot "$name"
     if echo "$t" | grep -qE "can't open this photo|Can't play"; then echo "$name couldn't show the file"; fail=1; fi
   else echo "$name didn't open"; $UI texts; $UI shot "$name"; fail=1; fi
   adb shell input keyevent KEYCODE_BACK; sleep 2
 }
+if part app; then
 open_screen browser "Bookmark this page" -n $PKG/.ui.browser.BrowserActivity
 open_screen browser-page "Example Domain" -n $PKG/.ui.browser.BrowserActivity --es url https://example.com/
 open_screen dj "Auto-Mix" -n $PKG/.dj.DjStudioActivity
+fi
+mkdir -p /tmp/dj
 
 # DJ Studio for real: two made-up songs at 128 and 120 BPM, mixed together in time and recorded.
 dj_mix() {
@@ -90,7 +108,7 @@ dj_mix() {
   $UI tap "Tap to choose" && $UI wait "smoke-b" 20 && $UI tap "smoke-b" && $UI wait "120.0" 60 || { $UI texts; $UI shot dj-pick; return 1; }
   $UI tap "Auto DJ" && $UI tap "64" || return 1
   $UI tap "REC" && $UI tap "Play" && sleep 5 && $UI tap "Auto-Mix" || { $UI texts; return 1; }
-  sleep 12; $UI shot dj-mixing; sleep 24
+  sleep 12; $UI shot dj-mixing; sleep 32
   adb exec-out screencap -p >/dev/null
   echo "--- after the mix:"; $UI texts
   $UI tap "Stop recording" || $UI tap "0:" || return 1
@@ -100,8 +118,22 @@ dj_mix() {
   adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
   $dj check /tmp/dj/mix.m4a
 }
-if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
-adb shell am force-stop $PKG; sleep 2
+if part mix; then
+  # What follows when you name one song. The sites may refuse a server, so this only shows it.
+  one_song() {
+    adb logcat -c
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return
+    $UI tap "What should I play" && adb shell input text "palayo%ssa%smundo" && adb shell input keyevent KEYCODE_ENTER || return
+    for i in $(seq 1 20); do [ "$(adb logcat -d -s KlipzuDj | grep -c 'got a song')" -ge 3 ] && break; sleep 3; done
+    adb shell input swipe 500 1900 500 1300 300; sleep 1
+    adb shell input swipe 500 1900 500 1300 300; sleep 1
+    echo "--- after one song:"; $UI texts; $UI shot dj-one-song
+    adb logcat -d -s KlipzuDj KlipzuEngine | sed 's/.*Klipzu[DE][a-z]*: //'
+  }
+  if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+  one_song; adb shell am force-stop $PKG; sleep 2
+fi
 
 # The live DJ: finds real songs (SoundCloud; YouTube blocks GitHub's servers), plays them and mixes to the next.
 live_dj() {
@@ -109,7 +141,10 @@ live_dj() {
   adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
   $UI tap "Tap to choose" && $UI wait "Online" 20 && $UI tap "Online" && $UI tap "Search songs and videos online" || { $UI texts; $UI shot dj-online; return 1; }
   adb shell input text "house%smusic"; adb shell input keyevent KEYCODE_ENTER
-  $UI wait "House" 90 || echo "no results"; echo "--- found online:"; $UI texts; $UI shot dj-online
+  local asked; asked=$(date +%s%N)
+  # A mood it knows has songs at once; what the sites answer comes below.
+  $UI wait "One More Time" 15 || { $UI texts; echo "no songs for a mood"; return 1; }
+  echo "first songs seen after $(( ($(date +%s%N) - asked) / 1000000 )) ms"; sleep 6; echo "--- found online:"; $UI texts; $UI shot dj-online
   adb shell input keyevent KEYCODE_BACK; sleep 2
   $UI texts | grep -q "Live DJ" || adb shell input keyevent KEYCODE_BACK
   $UI wait "House" 20 || { $UI texts; adb shell input swipe 900 1430 200 1430 300; sleep 1; }
@@ -128,15 +163,24 @@ live_dj() {
   echo "--- live:"; $UI texts; $UI tap "Stop recording"; sleep 6
   adb logcat -d -s KlipzuDj KlipzuEngine | sed 's/.*Klipzu[DE][a-z]*: //'
   adb logcat -d -s KlipzuDj | grep -q "KlipzuDj: mix" || { echo "the live DJ never mixed"; return 1; }
+  # The music goes on in the rest of Klipzu, with a bar that leads back to it.
+  adb shell input keyevent KEYCODE_BACK; sleep 1
+  adb shell am start -W -n $PKG/.ui.MainActivity; $UI wait "Stop the DJ" 20 || { $UI texts; echo "no DJ bar on Home"; return 1; }
+  sleep 6; $UI shot dj-home
+  adb shell dumpsys media_session | grep -A12 "dj-studio" | grep -q "state=PLAYING\|state=3" || { adb shell dumpsys media_session | grep -A12 "dj-studio"; echo "the DJ stopped on Home"; return 1; }
+  adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 20 || return 1
   # Your own hands: a trick, and a record pulled back so the next song starts.
   $UI tap "Tricks" && $UI tap "Bass drop" && sleep 1 && $UI shot dj-tricks && sleep 6 && $UI tap "Backspin" || { $UI texts; return 1; }
-  sleep 5; $UI tap "Sound" && $UI shot dj-sound || return 1
+  sleep 5; $UI tap "Sound" && $UI shot dj-sound && $UI tap "Pads" && sleep 1 && $UI shot dj-pads && $UI tap "Mic" && sleep 1 && $UI shot dj-voices || return 1
   adb logcat -d -s KlipzuDj | grep -q "ending SPIN" || { echo "the backspin did nothing"; return 1; }
   local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
   adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/live.m4a && python3 android/scripts/dj_check.py sound /tmp/dj/live.m4a
 }
-if live_dj; then echo "live DJ is fine"; else echo "live DJ failed"; $UI shot dj-live-failed; fail=1; fi
-adb shell am force-stop $PKG; sleep 2
+if part live; then
+  if live_dj; then echo "live DJ is fine"; else echo "live DJ failed"; $UI shot dj-live-failed; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+fi
+if part app; then
 open_screen watch "Smoke video" -n $PKG/.watch.WatchActivity --es watch_item \
   "'{\"id\":\"aqz-KE-bpKQ\",\"title\":\"Smoke video\",\"url\":\"https://www.youtube.com/watch?v=aqz-KE-bpKQ\",\"thumbnail\":\"\"}'"
 # The video downloaded above, and a photo (a screenshot of the phone), opened the way another app would.
@@ -147,6 +191,7 @@ video_id=$(media_id video); photo_id=$(media_id images)
 open_screen player "Back" -a android.intent.action.VIEW -t video/mp4 -d "content://media/external/video/media/$video_id" --grant-read-uri-permission -n $PKG/.player.PlayerActivity
 adb shell pm grant $PKG android.permission.READ_MEDIA_IMAGES
 open_screen viewer "Back" -a android.intent.action.VIEW -t image/png -d "content://media/external/images/media/$photo_id" --grant-read-uri-permission -n $PKG/.viewer.MediaViewerActivity
+fi
 adb shell am start -W -n $PKG/.ui.MainActivity
 
 echo "--- saved files:"
@@ -154,6 +199,7 @@ adb shell ls -la /sdcard/Movies/Klipzu /sdcard/Music/Klipzu /sdcard/Pictures/Kli
 
 echo "--- app log:"
 adb logcat -d | grep -iE "klipzu|youtubedl|AndroidRuntime|FATAL" | tail -150
-if adb logcat -d | grep -q "FATAL EXCEPTION"; then echo "App crashed"; fail=1; fi
+# Only Klipzu's own crashes: the tool that reads the screen crashes now and then too.
+if adb logcat -d | grep -A3 "FATAL EXCEPTION" | grep -q "Process: $PKG"; then echo "App crashed"; fail=1; fi
 adb shell pidof $PKG >/dev/null || { echo "App is not running"; fail=1; }
 exit $fail
