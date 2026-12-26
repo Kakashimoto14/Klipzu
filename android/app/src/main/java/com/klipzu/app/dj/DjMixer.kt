@@ -1112,6 +1112,8 @@ class DjMixer(
         val unheard = f.started && f.from.player.currentPosition < f.at && f.to.plan?.before?.cut == 1f
         decks.forEach { it.plan = null; it.anchor = null }
         f.from.processor.letGo()
+        // It never began, so it isn't held to the other song's tempo either.
+        if (!f.started && !f.to.isPlaying) f.to.synced = false
         if (unheard) {
             f.to.player.pause()
             f.to.isPlaying = false
@@ -1220,6 +1222,14 @@ class DjMixer(
     val coming: List<DjTrack> get() = listOfNotNull(upNext?.track) + queue
     /** Whether the first of [coming] is on a deck already. */
     val readied get() = upNext != null
+
+    /** The song that plays is nearly over, or over already, and nothing comes after it. */
+    internal val runningOut: Boolean get() {
+        if (!autoDj || fade != null || queue.isNotEmpty()) return false
+        val live = leading()
+        if (other(live).let { it.fresh || it.isPlaying || it.coming != null }) return false
+        return ranOut || live.isPlaying && live.durMs > 0 && live.durMs - live.player.currentPosition < RUNNING_OUT_MS
+    }
 
     /** Adds a song you chose: after your others, before those the DJ chose. */
     fun enqueue(track: DjTrack) { queue.add(queue.indexOfLast { !it.free } + 1, track) }
@@ -1482,6 +1492,8 @@ class DjMixer(
         private const val SHOUT = 0.5f
         /** What is left of the songs while music to talk over plays. */
         private const val UNDER_BED = 0.06f
+        /** Time enough to get a song that is on the phone and mix into it, ms. */
+        private const val RUNNING_OUT_MS = 45_000L
         /** How long "play now" waits for the beats of a song it doesn't know, ms. */
         private const val HURRY_MS = 6_000L
         private const val GLANCE_SEC = 45

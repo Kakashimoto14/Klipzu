@@ -968,6 +968,7 @@
     <string name="dj_bar_stop">Stop the DJ</string>
     <string name="dj_slow_internet">The internet is too slow right now.</string>
     <string name="dj_live_next">Finding the next song…</string>
+    <string name="dj_youtube_rests">YouTube is refusing songs right now, so Klipzu looks on SoundCloud first.</string>
     <string name="dj_live_retry">%1$s Trying again…</string>
     <string name="dj_on_phone">On this phone</string>
     <string name="dj_voices">Your voice</string>

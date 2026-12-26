@@ -7,3 +7,4 @@ Klipzu 1.8.0 gives DJ Studio real sounds and puts you in charge of Auto DJ:
 - Change what comes next while Auto DJ plays: drag songs into the order you want, tap one to play it now or next, or take it out. The song that is ready on the other deck is in the list too.
 - Songs you add play before the ones the DJ picked, in your order.
 - One button stops all sounds.
+- When YouTube refuses songs, Live DJ looks on SoundCloud first, tells you why songs are skipped, and brings back a song that is still on your phone instead of going silent.

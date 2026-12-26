@@ -965,6 +965,7 @@ dj_bar_recording	DJ Studio is recording	Nagre-record ang DJ Studio
 dj_bar_stop	Stop the DJ	Ihinto ang DJ
 dj_slow_internet	The internet is too slow right now.	Masyadong mabagal ang internet ngayon.
 dj_live_next	Finding the next song…	Hinahanap ang susunod na kanta…
+dj_youtube_rests	YouTube is refusing songs right now, so Klipzu looks on SoundCloud first.	Tinatanggihan ng YouTube ang mga kanta ngayon, kaya sa SoundCloud muna naghahanap ang Klipzu.
 dj_live_retry	%1$s Trying again…	%1$s Sinusubukan ulit…
 dj_on_phone	On this phone	Nasa phone mo
 dj_voices	Your voice	Boses mo

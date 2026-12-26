@@ -967,6 +967,7 @@
     <string name="dj_bar_stop">Ihinto ang DJ</string>
     <string name="dj_slow_internet">Masyadong mabagal ang internet ngayon.</string>
     <string name="dj_live_next">Hinahanap ang susunod na kanta…</string>
+    <string name="dj_youtube_rests">Tinatanggihan ng YouTube ang mga kanta ngayon, kaya sa SoundCloud muna naghahanap ang Klipzu.</string>
     <string name="dj_live_retry">%1$s Sinusubukan ulit…</string>
     <string name="dj_on_phone">Nasa phone mo</string>
     <string name="dj_voices">Boses mo</string>

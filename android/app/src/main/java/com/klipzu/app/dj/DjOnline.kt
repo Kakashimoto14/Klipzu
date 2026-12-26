@@ -222,10 +222,46 @@ interface SongSource {
     suspend fun playlists(words: String): List<DjSong> = emptyList()
     /** Songs that go well with [song]. Empty when nobody knows. */
     suspend fun like(song: DjSong): List<DjSong> = emptyList()
+    /** YouTube doesn't hand out songs for now, so those of other sites are a better choice. */
+    val youTubeRests: Boolean get() = false
     /** Gets the song into [dir]. [onProgress] gets 0..100. */
     suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): Got
 
     class Got(val file: File, val title: String, val artist: String?)
+}
+
+/**
+ * Notices when a site refuses one song after another. Asking it even more would only make that last longer, so it's
+ * left alone for a while, besides a try now and then.
+ */
+internal class SiteRest(private val now: () -> Long = SystemClock::elapsedRealtime) {
+    private var refused = 0
+    private var until = 0L
+    private var tried = 0L
+
+    @get:Synchronized val resting get() = now() < until
+
+    @Synchronized fun worked() { refused = 0; until = 0L }
+
+    @Synchronized fun failed() {
+        if (++refused < ENOUGH) return
+        until = now() + REST_MS
+        tried = now()
+    }
+
+    /** Whether to ask the site for a song now. */
+    @Synchronized fun mayTry(): Boolean {
+        if (now() >= until) return true
+        if (now() - tried < TRY_MS) return false
+        tried = now()
+        return true
+    }
+
+    private companion object {
+        const val ENOUGH = 2
+        const val REST_MS = 10 * 60_000L
+        const val TRY_MS = 60_000L
+    }
 }
 
 /** Songs through Klipzu's own search and download engine. */
@@ -294,14 +330,32 @@ class EngineSongs(private val context: Context) : SongSource {
         val named = song.site == DjSong.Site.NAMED
         if (video) return get(if (named) find(Engine.searchVideos("$words official video", 8, s.secureDns).map { it.song(DjSong.Site.YOUTUBE) }) else song, true, dir, s.secureDns, song, onProgress)
         if (song.site == DjSong.Site.LINK) return get(song, false, dir, s.secureDns, song, onProgress)
-        return firstOf(PATIENCE_MS, { moving -> get(if (named) fromMusic() else song, false, dir, s.secureDns, song) { moving(); onProgress(it) } }) {
-            Log.i("KlipzuDj", "looking for the song on another site than ${song.site}")
-            get(if (song.site == DjSong.Site.SOUNDCLOUD) fromMusic() else fromSoundCloud(), false, dir, s.secureDns, song, onProgress)
+        suspend fun soundCloud(onProgress: (Int) -> Unit) = try {
+            get(if (song.site == DjSong.Site.SOUNDCLOUD) song else fromSoundCloud(), false, dir, s.secureDns, song, onProgress)
+        } catch (e: Exception) {
+            if (e !is CancellationException) com.klipzu.app.data.Diagnostics.log("dj", "SoundCloud didn't have it: ${e.message}")
+            throw e
+        }
+        suspend fun youTube(onProgress: (Int) -> Unit): SongSource.Got {
+            if (!youTube.mayTry()) error(context.getString(R.string.dj_youtube_rests))
+            val from = if (named || song.site == DjSong.Site.SOUNDCLOUD) fromMusic() else song
+            return try {
+                get(from, false, dir, s.secureDns, song, onProgress).also { youTube.worked() }
+            } catch (e: Exception) {
+                if (e !is CancellationException) { youTube.failed(); com.klipzu.app.data.Diagnostics.log("dj", "YouTube refused a song: ${e.message}") }
+                throw e
+            }
+        }
+        val soundCloudFirst = song.site == DjSong.Site.SOUNDCLOUD || youTube.resting
+        return firstOf(PATIENCE_MS, { moving -> val on = { p: Int -> moving(); onProgress(p) }; if (soundCloudFirst) soundCloud(on) else youTube(on) }) {
+            Log.i("KlipzuDj", "looking for the song on another site than ${if (soundCloudFirst) DjSong.Site.SOUNDCLOUD else song.site}")
+            if (soundCloudFirst) youTube(onProgress) else soundCloud(onProgress)
         }
     }
 
-    /** Gets [song] and keeps it as [wanted], so it's found again the next time. */
+    override val youTubeRests get() = youTube.resting
 
+    /** Gets [song] and keeps it as [wanted], so it's found again the next time. */
     private suspend fun get(song: DjSong, video: Boolean, dir: File, dns: Boolean, wanted: DjSong, onProgress: (Int) -> Unit): SongSource.Got {
         val id = "dj-${song.url.hashCode()}-${System.nanoTime()}"
         val part = File(dir, id).apply { mkdirs() }
@@ -329,6 +383,8 @@ class EngineSongs(private val context: Context) : SongSource {
     }
 
     companion object {
+        /** The same for every session: the site doesn't forget either. */
+        private val youTube = SiteRest()
         private const val SEARCH_MS = 20_000L
         /** A song that hasn't begun to arrive by then is looked for on another site as well. */
         private const val PATIENCE_MS = 5_000L
@@ -661,7 +717,8 @@ class DjOnline(
                 good.lastOrNull { it.url !in liked }?.let { s -> liked += s.url; looking += launch { add(source.like(s)) } }
             }
             // The best known songs aren't always to be had: then anything that suits will do.
-            val scarce = starting && unnamed >= AT_START && pool.count { it.site != DjSong.Site.NAMED } < AT_START
+            val scarce = starting && unnamed >= AT_START && pool.count { it.site != DjSong.Site.NAMED } < AT_START ||
+                source.youTubeRests && !video && pool.none { it.site == DjSong.Site.SOUNDCLOUD }
             // The next search doesn't wait for a slow one: running out of songs is worse than one question too many.
             if ((pool.size < LOW || scarce) && words.isNotEmpty() && (looking.isEmpty() || looking.size < 2 && (starting || now - lookedAt > SLOW_MS))) {
                 lookedAt = now
@@ -681,11 +738,28 @@ class DjOnline(
                 val here = pool.toList().let { all -> withContext(Dispatchers.IO) { all.filter { savedFile(it, video) != null } } }
                 if (star == null) here.filter { it.url != lastFirst }.randomOrNull()?.let { pool.remove(it); pool.add(0, it) }
             }
+            // The next song won't come in time: rather one again that is still on the phone than silence.
+            if (!starting && mixer.runningOut) {
+                val now = mixer.leading().track?.uri?.path
+                val waiting = mixer.decks.mapNotNull { it.track?.uri?.path }
+                val here = (good + starters.of(wish, video)).distinctBy { it.url }.let { all ->
+                    withContext(Dispatchers.IO) { all.mapNotNull { s -> savedFile(s, video)?.path?.takeIf { it != now }?.let { s to it } } }
+                }
+                // The one that played just before only when there's no other.
+                val again = (here.firstOrNull { it.second !in waiting } ?: here.firstOrNull())?.first
+                if (again != null) try {
+                    val track = fetch(again, video, {}, true)
+                    good.removeAll { it.url == again.url }
+                    good += again
+                    if (mixer.runningOut) { mixer.queue += track; Log.i("KlipzuDj", "a song again, for lack of others") }
+                } catch (e: Exception) { if (e is CancellationException) throw e }
+            }
             // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
             // The song you asked for starts, so the others wait for it.
             while (!(starting && coming.any { it.song.url == star?.url }) && now >= restUntil && pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
                 // Not all from one site: it may be slow today, or refuse.
-                val next = if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) pool.indexOfFirst { it.site != DjSong.Site.NAMED }
+                val next = if (source.youTubeRests && !video && star == null && pool.any { it.site == DjSong.Site.SOUNDCLOUD }) pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD }
+                else if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) pool.indexOfFirst { it.site != DjSong.Site.NAMED }
                 else if (!starting) 0 else pool.indexOfFirst { s -> s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2 }
                 if (next < 0) break
                 val c = Coming(pool.removeAt(next), true)
@@ -711,6 +785,8 @@ class DjOnline(
                         com.klipzu.app.data.Diagnostics.log("dj", "skipped a ${c.song.site.label} song: ${e.message}")
                         lastProblem = e.message ?: lastProblem
                         if (c.song.site == DjSong.Site.NAMED && unnamed < 2 * AT_START) unnamed++ else failed++
+                        // Songs that come and go without a word look like a fault.
+                        if (!starting && unnamed + failed >= AT_START) problem = lastProblem
                     } finally {
                         coming.remove(c)
                     }
