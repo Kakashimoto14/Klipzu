@@ -549,6 +549,17 @@ private fun FxPanel(mixer: DjMixer) {
             Knob(stringResource(R.string.dj_fx_wide), fx.spatialWidth, { v -> edit { it.copy(spatialWidth = v) } }, accent, m)
         }
         Text(stringResource(R.string.dj_fx_hint), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+        PanelLabel("Stems (Real-Time Isolation)")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DjButton({ edit { it.copy(stemVocal = if (it.stemVocal > 0.5f) 0f else 1f) } }, Modifier.weight(1f), "Vocals", on = fx.stemVocal > 0.5f, accent = Color(0xFF10B981))
+            DjButton({ edit { it.copy(stemDrum = if (it.stemDrum > 0.5f) 0f else 1f) } }, Modifier.weight(1f), "Drums", on = fx.stemDrum > 0.5f, accent = Color(0xFFFF6B35))
+            DjButton({ edit { it.copy(stemMusic = if (it.stemMusic > 0.5f) 0f else 1f) } }, Modifier.weight(1f), "Music", on = fx.stemMusic > 0.5f, accent = Color(0xFF60A5FA))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val allKeyLock = on.all { it.keyLock }
+            DjButton({ on.forEach { mixer.setKeyLock(it, !allKeyLock) } }, Modifier.weight(1f), "Key Lock", on = allKeyLock, accent = accent)
+            DjButton({ mixer.toggleSplitCue() }, Modifier.weight(1f), if (mixer.splitCue) "Split Cue: ON" else "Split Cue", on = mixer.splitCue, accent = MaterialTheme.colorScheme.primary)
+        }
         SwitchRow(stringResource(R.string.dj_no_voice), stringResource(R.string.dj_no_voice_desc), fx.noVoice) { v -> mixer.lessVoice(on, v) }
     }
 }

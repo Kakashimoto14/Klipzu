@@ -429,7 +429,10 @@ internal fun CrossfaderSlider(value: Float, onChange: (Float) -> Unit, descripti
 internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier: Modifier = Modifier) {
     val soft = remember { Paint().apply { isAntiAlias = false; color = deck.accent.copy(alpha = 0.42f).toArgb() } }
     val strong = remember { Paint().apply { isAntiAlias = false; color = deck.accent.toArgb() } }
-    val lines = remember { arrayOf(FloatArray(0), FloatArray(0)) }
+    val bassPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFFFF6B35).toArgb() } }
+    val midPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFF10B981).copy(alpha = 0.78f).toArgb() } }
+    val highPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFF60A5FA).copy(alpha = 0.90f).toArgb() } }
+    val lines = remember { arrayOf(FloatArray(0), FloatArray(0), FloatArray(0)) }
     Canvas(
         modifier
             .background(DjColors.well)
@@ -466,25 +469,65 @@ internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier:
         }
         val peaks = deck.peaks
         val bass = deck.bass
+        val highs = deck.highs
         if (peaks != null && bass != null) {
             val step = 1000f / TrackInfo.PEAKS_PER_SECOND
             val first = (from / step).toInt().coerceAtLeast(0)
+            val hasHighs = highs != null && highs.size >= minOf(peaks.size, bass.size)
             val last = ((from + window) / step).toInt().coerceAtMost(minOf(peaks.size, bass.size) - 1)
             val n = (last - first + 1).coerceAtLeast(0)
-            if (lines[0].size < n * 4) { lines[0] = FloatArray(n * 4 + 256); lines[1] = FloatArray(n * 4 + 256) }
-            for (i in 0 until n) {
-                val px = x((first + i) * step)
-                val h = (peaks[first + i].toInt() and 255) / 255f * mid * 0.94f + 1f
-                val l = (bass[first + i].toInt() and 255) / 255f * h
-                val o = i * 4
-                lines[0][o] = px; lines[0][o + 1] = mid - h; lines[0][o + 2] = px; lines[0][o + 3] = mid + h
-                lines[1][o] = px; lines[1][o + 1] = mid - l; lines[1][o + 2] = px; lines[1][o + 3] = mid + l
+            if (lines[0].size < n * 4) {
+                lines[0] = FloatArray(n * 4 + 256)
+                lines[1] = FloatArray(n * 4 + 256)
+                lines[2] = FloatArray(n * 4 + 256)
             }
             val w = (step / window * size.width * 0.72f).coerceAtLeast(1f)
-            soft.strokeWidth = w; strong.strokeWidth = w
-            drawIntoCanvas {
-                it.nativeCanvas.drawLines(lines[0], 0, n * 4, soft)
-                it.nativeCanvas.drawLines(lines[1], 0, n * 4, strong)
+            if (hasHighs) {
+                // Zero-overdraw 3-color Pioneer CDJ / VirtualDJ waveform: each bar drawn once in its dominant band.
+                var nMid = 0; var nBass = 0; var nHigh = 0
+                val hiArr = highs!!
+                for (i in 0 until n) {
+                    val idx = first + i
+                    val px = x(idx * step)
+                    val pk = (peaks[idx].toInt() and 255)
+                    val h = pk / 255f * mid * 0.94f + 1f
+                    val bVal = bass[idx].toInt() and 255
+                    val hVal = hiArr[idx].toInt() and 255
+                    when {
+                        bVal >= 135 && bVal >= hVal -> {
+                            lines[1][nBass] = px; lines[1][nBass + 1] = mid - h; lines[1][nBass + 2] = px; lines[1][nBass + 3] = mid + h
+                            nBass += 4
+                        }
+                        hVal >= 145 && hVal > bVal -> {
+                            lines[2][nHigh] = px; lines[2][nHigh + 1] = mid - h; lines[2][nHigh + 2] = px; lines[2][nHigh + 3] = mid + h
+                            nHigh += 4
+                        }
+                        else -> {
+                            lines[0][nMid] = px; lines[0][nMid + 1] = mid - h; lines[0][nMid + 2] = px; lines[0][nMid + 3] = mid + h
+                            nMid += 4
+                        }
+                    }
+                }
+                midPaint.strokeWidth = w; bassPaint.strokeWidth = w; highPaint.strokeWidth = w
+                drawIntoCanvas {
+                    if (nMid > 0) it.nativeCanvas.drawLines(lines[0], 0, nMid, midPaint)
+                    if (nBass > 0) it.nativeCanvas.drawLines(lines[1], 0, nBass, bassPaint)
+                    if (nHigh > 0) it.nativeCanvas.drawLines(lines[2], 0, nHigh, highPaint)
+                }
+            } else {
+                for (i in 0 until n) {
+                    val px = x((first + i) * step)
+                    val h = (peaks[first + i].toInt() and 255) / 255f * mid * 0.94f + 1f
+                    val l = (bass[first + i].toInt() and 255) / 255f * h
+                    val o = i * 4
+                    lines[0][o] = px; lines[0][o + 1] = mid - h; lines[0][o + 2] = px; lines[0][o + 3] = mid + h
+                    lines[1][o] = px; lines[1][o + 1] = mid - l; lines[1][o + 2] = px; lines[1][o + 3] = mid + l
+                }
+                soft.strokeWidth = w; strong.strokeWidth = w
+                drawIntoCanvas {
+                    it.nativeCanvas.drawLines(lines[0], 0, n * 4, soft)
+                    it.nativeCanvas.drawLines(lines[1], 0, n * 4, strong)
+                }
             }
         } else {
             drawLine(DjColors.line, Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx())

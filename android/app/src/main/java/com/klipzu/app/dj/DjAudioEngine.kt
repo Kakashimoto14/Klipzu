@@ -90,8 +90,10 @@ object DjMath {
      */
     fun beatError(posA: Long, beatA: Float, speedA: Float, bpmA: Float, posB: Long, beatB: Float, speedB: Float, bpmB: Float): Float {
         if (bpmA <= 0f || bpmB <= 0f) return 0f
-        // At half and double tempo, every beat of the slow song falls on one of the fast song.
-        val beat = 60_000f / max(bpmA, bpmB)
+        val hi = max(bpmA, bpmB)
+        val lo = minOf(bpmA, bpmB)
+        // When matching half-time vs double-time (~2x ratio), lock to the slower beat grid so Beat 1 never lands on an off-beat.
+        val beat = if (hi / lo > 1.45f) 60_000f / lo else 60_000f / hi
         val a = ((posA - beatA) / speedA).mod(beat)
         val b = ((posB - beatB) / speedB).mod(beat)
         val e = (a - b).mod(beat)
@@ -146,9 +148,16 @@ data class DjFxParams(
     /** The song's beat, in ms, and the moment of one of its beats. Effects that move in time go by these. */
     val beat: Float = 0f,
     val beatAt: Float = 0f,
+    /** Real-time 3-band stem levels (1f = normal, 0f = muted). */
+    val stemVocal: Float = 1f,
+    val stemDrum: Float = 1f,
+    val stemMusic: Float = 1f,
+    /** Split-cue headphone routing: 0 = stereo normal, 1 = mono Master on Left, 2 = mono Cue/PFL on Right. */
+    val cueChannel: Int = 0,
 ) {
     val isBypass: Boolean
         get() = unit == null && !noVoice && !orbit && !killLow && !killMid && !killHigh &&
+            cueChannel == 0 && stemVocal >= 0.99f && stemDrum >= 0.99f && stemMusic >= 0.99f &&
             abs(low) < 0.01f && abs(mid) < 0.01f && abs(high) < 0.01f &&
             bassBoost < 0.01f && spatialWidth < 0.01f && abs(filterSweep) < 0.02f &&
             echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f && cut < 0.01f && abs(trim) < 0.05f
@@ -178,6 +187,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private val volumeAlpha = 1f / (0.4f * sampleRate)
     private val sweep = DjSweep(sampleRate, channels)
     private val units = DjUnits(sampleRate)
+    private val stems = StemIsolator(sampleRate)
     private val noVoiceLow = Biquad(1).apply { coefs = lowPass(170.0, 0.707, sampleRate) }
     private val noVoiceHigh = Biquad(1).apply { coefs = highPass(7_500.0, 0.707, sampleRate) }
     private var curNoVoice = 0f
@@ -231,6 +241,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     /** True once every FX smoother, filter, delay tail, and unit has settled to silence. */
     fun isIdle(p: DjFxParams): Boolean =
         p.isBypass && !sweep.on && !units.wants(p.unit) &&
+            stems.isIdle(p.stemVocal, p.stemDrum, p.stemMusic) &&
             curEcho < 0.004f && curFlanger < 0.004f && curReverb < 0.004f &&
             curWidth < 0.004f && curCut < 0.002f && curBass < 0.004f &&
             curNoVoice < 0.004f && curOrbit < 0.004f &&
@@ -266,7 +277,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     }
 
     fun reset() {
-        eqLow.reset(); eqMid.reset(); eqHigh.reset(); punch.reset(); sweep.reset(); units.reset(); noVoiceLow.reset(); noVoiceHigh.reset()
+        eqLow.reset(); eqMid.reset(); eqHigh.reset(); punch.reset(); sweep.reset(); units.reset(); stems.reset(); noVoiceLow.reset(); noVoiceHigh.reset()
         echoL.fill(0f); echoR.fill(0f); echoIdx = 0
         flangerL.fill(0f); flangerR.fill(0f); flangerIdx = 0
         hall.reset(); echoSoftL = 0f; echoSoftR = 0f; echoDeepL = 0f; echoDeepR = 0f; curBeat = 0f
@@ -324,6 +335,12 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
 
             var l = buf[idx]
             var r = if (ch >= 2) buf[idx + 1] else l
+            // Real-time 3-band Stem Isolation (Vocals / Drums / Music) — bypassed at unity.
+            if (!stems.isIdle(p.stemVocal, p.stemDrum, p.stemMusic)) {
+                stems.next(l, r, p.stemVocal, p.stemDrum, p.stemMusic)
+                l = stems.l
+                r = stems.r
+            }
             // Voices sit mostly in the center between sub-bass (<170Hz) and air (>7.5kHz).
             if (ch >= 2 && curNoVoice > 0.005f) {
                 val m = 0.5f * (l + r)
@@ -404,12 +421,24 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
                 l = (l + (m - l) * toMid) * (1f - max(0f, side))
                 r = (r + (m - r) * toMid) * (1f + minOf(0f, side))
             }
-            if (extra != null) { l += extra[f]; r += extra[f] }
+            if (extra != null) {
+                // Keep -1.5 dB headroom when drum/pad overlays sum onto the deck so Bluetooth A2DP never pumps.
+                l = l * 0.86f + extra[f]
+                r = r * 0.86f + extra[f]
+            }
 
             // 7. Linked Stereo Peak Limiter
             val gain = limiter.next(if (ch >= 2) max(abs(l), abs(r)) else abs(l))
-            buf[idx] = l * gain
-            if (ch >= 2) buf[idx + 1] = r * gain
+            var outL = l * gain
+            var outR = r * gain
+            // 8. Split-Cue Headphone Routing (1 = mono Master on Left, 2 = mono Cue/PFL on Right)
+            if (ch >= 2 && p.cueChannel != 0) {
+                val mono = 0.5f * (outL + outR)
+                if (p.cueChannel == 1) { outL = mono; outR = 0f }
+                else if (p.cueChannel == 2) { outL = 0f; outR = mono }
+            }
+            buf[idx] = outL
+            if (ch >= 2) buf[idx + 1] = outR
             idx += ch
         }
     }

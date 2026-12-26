@@ -125,6 +125,12 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: klipzu-${{ steps.version.outputs.version }}-r8-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
+          retention-days: 7
       # The database schema Room generated, so a future migration can be tested against it.
       - name: Database schema matches the committed one
         run: python3 scripts/check_schema.py

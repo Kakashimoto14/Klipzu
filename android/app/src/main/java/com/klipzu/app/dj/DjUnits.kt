@@ -467,3 +467,75 @@ internal class DjUnits(private val rate: Int) {
         val GRIDS = listOf("x.x.x.x.x.x.xxxx", "x..x..x.x..x..x.", "xx.xx.x.xx.xx.xx", "x.xxx.x.x.xxx.xx", "x..xx.x..xx.xxxx")
     }
 }
+
+/**
+ * Zero-allocation real-time 3-band DJ Stem Isolator (Vocals / Drums / Music).
+ * Splits stereo audio into:
+ * - **Drums/Bass:** sub-bass (< 240 Hz) + high-frequency transient shimmer (> 5.5 kHz)
+ * - **Vocals:** center-panned mid-band (240 Hz – 5.5 kHz) via Mid/Side separation
+ * - **Music/Harmony:** stereo side energy + residual harmonic bed in the mid-band
+ * When all three stem gains are unity (1.0), bypassed with exact dry passthrough.
+ */
+class StemIsolator(sampleRate: Int) {
+    private val lowA = (1.0 - exp(-2.0 * PI * 240.0 / sampleRate)).toFloat()
+    private val highA = (1.0 - exp(-2.0 * PI * 5_500.0 / sampleRate)).toFloat()
+    // 35 ms smooth ramp (~40-50 ms settle) so vocal/drum/music stem changes never click or pop.
+    private val smoothA = (1.0 - exp(-1.0 / (0.035 * sampleRate))).toFloat()
+
+    // 2nd-order cascaded one-pole states (zero heap allocations)
+    private var lp1L = 0f; private var lp2L = 0f
+    private var lp1R = 0f; private var lp2R = 0f
+    private var hp1L = 0f; private var hp2L = 0f
+    private var hp1R = 0f; private var hp2R = 0f
+
+    private var curVocal = 1f
+    private var curDrum = 1f
+    private var curMusic = 1f
+
+    var l = 0f
+        private set
+    var r = 0f
+        private set
+
+    fun isIdle(vocal: Float, drum: Float, music: Float): Boolean =
+        vocal >= 0.99f && drum >= 0.99f && music >= 0.99f &&
+            curVocal >= 0.99f && curDrum >= 0.99f && curMusic >= 0.99f
+
+    fun reset() {
+        lp1L = 0f; lp2L = 0f; lp1R = 0f; lp2R = 0f
+        hp1L = 0f; hp2L = 0f; hp1R = 0f; hp2R = 0f
+        curVocal = 1f; curDrum = 1f; curMusic = 1f
+        l = 0f; r = 0f
+    }
+
+    fun next(inL: Float, inR: Float, vocal: Float, drum: Float, music: Float) {
+        curVocal += (vocal.coerceIn(0f, 1.25f) - curVocal) * smoothA
+        curDrum += (drum.coerceIn(0f, 1.25f) - curDrum) * smoothA
+        curMusic += (music.coerceIn(0f, 1.25f) - curMusic) * smoothA
+        if (curVocal in 0.995f..1.005f && curDrum in 0.995f..1.005f && curMusic in 0.995f..1.005f) {
+            l = inL; r = inR
+            return
+        }
+        // Low band (< 240 Hz): kick & bassline
+        lp1L += (inL - lp1L) * lowA; lp2L += (lp1L - lp2L) * lowA
+        lp1R += (inR - lp1R) * lowA; lp2R += (lp1R - lp2R) * lowA
+        // High band (> 5.5 kHz): hi-hats & crisp percussion
+        hp1L += (inL - hp1L) * highA; hp2L += (hp1L - hp2L) * highA
+        hp1R += (inR - hp1R) * highA; hp2R += (hp1R - hp2R) * highA
+        val hiL = inL - hp2L
+        val hiR = inR - hp2R
+        // Mid band (240 Hz .. 5.5 kHz): vocals (center) + instruments (stereo sides)
+        val midL = hp2L - lp2L
+        val midR = hp2R - lp2R
+        val center = 0.5f * (midL + midR)
+        val side = 0.5f * (midL - midR)
+        // Blend center vocal vs stereo music + drums (low + hi percussion)
+        val vocalPart = center * 0.82f * curVocal
+        val musicCenter = center * 0.18f * curMusic
+        val musicSide = side * curMusic
+        val drumL = (lp2L + hiL) * curDrum
+        val drumR = (lp2R + hiR) * curDrum
+        l = drumL + vocalPart + musicCenter + musicSide
+        r = drumR + vocalPart + musicCenter - musicSide
+    }
+}

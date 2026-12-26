@@ -767,10 +767,28 @@ class DjOnline(
             // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
             // The song you asked for starts, so the others wait for it.
             while (!(starting && coming.any { it.song.url == star?.url }) && failed < GIVE_UP && now >= restUntil && pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
+                // Avoid queuing the same artist back-to-back or within the recent window when other artists are in the pool.
+                val busyArtists = buildSet {
+                    mixer.recentArtists().forEach { add(it.lowercase()) }
+                    mixer.decks.mapNotNull { it.track?.artist?.trim()?.lowercase() }.forEach { add(it) }
+                    mixer.queue.mapNotNull { it.artist?.trim()?.lowercase() }.forEach { add(it) }
+                    coming.mapNotNull { it.song.artist?.trim()?.lowercase() }.forEach { add(it) }
+                }
+                fun freshArtist(s: DjSong) = s.artist.isNullOrBlank() || s.artist.trim().lowercase() !in busyArtists
                 // Not all from one site: it may be slow today, or refuse.
-                val next = if (source.youTubeRests && !video && star == null && pool.any { it.site == DjSong.Site.SOUNDCLOUD }) pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD }
-                else if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) pool.indexOfFirst { it.site != DjSong.Site.NAMED }
-                else if (!starting) 0 else pool.indexOfFirst { s -> s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2 }
+                val next = if (source.youTubeRests && !video && star == null && pool.any { it.site == DjSong.Site.SOUNDCLOUD }) {
+                    pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD && freshArtist(it) }
+                        .takeIf { it >= 0 } ?: pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD }
+                } else if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) {
+                    pool.indexOfFirst { it.site != DjSong.Site.NAMED && freshArtist(it) }
+                        .takeIf { it >= 0 } ?: pool.indexOfFirst { it.site != DjSong.Site.NAMED }
+                } else if (!starting) {
+                    pool.indexOfFirst(::freshArtist).takeIf { it >= 0 } ?: 0
+                } else {
+                    pool.indexOfFirst { s -> (s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2) && freshArtist(s) }
+                        .takeIf { it >= 0 }
+                        ?: pool.indexOfFirst { s -> s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2 }
+                }
                 if (next < 0) break
                 val c = Coming(pool.removeAt(next), true)
                 coming += c

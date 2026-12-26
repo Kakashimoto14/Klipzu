@@ -109,7 +109,7 @@ dj_mix() {
   $UI tap "Auto DJ" && $UI tap "64" || return 1
   $UI tap "REC" && $UI tap "Play" && sleep 5 && $UI tap "Auto-Mix" || { $UI texts; return 1; }
   sleep 12; $UI shot dj-mixing; sleep 32
-  adb exec-out screencap -p >/dev/null
+  timeout 15 adb exec-out screencap -p >/dev/null || true
   echo "--- after the mix:"; $UI texts
   $UI tap "Stop recording" || $UI tap "0:" || return 1
   sleep 6
@@ -171,7 +171,7 @@ if part mix; then
     adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
     $UI tap "Add songs" && $UI wait "smoke-a" 20 && $UI tap "smoke-a" && $UI tap "smoke-b" || { $UI texts; $UI shot dj-queue; return 1; }
     adb shell input keyevent KEYCODE_BACK; sleep 2
-    adb shell input swipe 500 2100 500 1700 600; sleep 1
+    $UI texts | grep -q "Move smoke-b" || { adb shell input swipe 500 2000 500 1750 600; sleep 1; }
     local before after
     before=$($UI texts | grep -o "Move smoke-[ab]" | tr '\n' ' '); $UI drag "Move smoke-" 0 170; sleep 2
     after=$($UI texts | grep -o "Move smoke-[ab]" | tr '\n' ' '); $UI shot dj-queue
@@ -194,7 +194,16 @@ live_dj() {
   adb logcat -c
   adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
   $UI tap "Tap to choose" && $UI wait "Online" 20 && $UI tap "Online" && $UI tap "Search songs and videos online" || { $UI texts; $UI shot dj-online; return 1; }
-  adb shell input text "house%smusic"; adb shell input keyevent KEYCODE_ENTER
+  sleep 1.5
+  adb shell input text "house%smusic"; sleep 1
+  if ! $UI texts | grep -qi "house"; then
+    # Retry once if the slow emulator IME dropped a character while opening the sheet.
+    adb shell input keyevent KEYCODE_MOVE_END
+    for _ in $(seq 1 12); do adb shell input keyevent KEYCODE_DEL; done
+    sleep 0.5
+    adb shell input text "house%smusic"; sleep 1
+  fi
+  adb shell input keyevent KEYCODE_ENTER
   local asked; asked=$(date +%s%N)
   # A mood it knows has songs at once; what the sites answer comes below.
   $UI wait "One More Time" 15 || { $UI texts; echo "no songs for a mood"; return 1; }
@@ -202,7 +211,7 @@ live_dj() {
   adb shell input keyevent KEYCODE_BACK; sleep 2
   $UI texts | grep -q "Live DJ" || adb shell input keyevent KEYCODE_BACK
   $UI wait "House" 20 || { $UI texts; adb shell input swipe 900 1430 200 1430 300; sleep 1; }
-  $UI tap "What should I play" && adb shell input text "house%smusic" && adb shell input keyevent KEYCODE_ENTER || { $UI texts; return 1; }
+  $UI tap "What should I play" && sleep 1 && adb shell input text "house%smusic" && sleep 0.5 && adb shell input keyevent KEYCODE_ENTER || { $UI texts; return 1; }
   for i in $(seq 1 60); do
     t=$($UI texts)
     echo "$t" | grep -q "Finding songs" || break

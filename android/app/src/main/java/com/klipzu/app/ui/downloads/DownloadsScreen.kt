@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.Movie
@@ -56,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -175,9 +177,17 @@ fun DownloadsScreen() {
             return@Column
         }
 
+        val speedLimit by Downloads.speedLimitKbps.collectAsState()
         LazyColumn(contentPadding = PaddingValues(horizontal = Space.screen, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             if (inProgress.isNotEmpty()) {
                 item("qh") { SectionHeader(stringResource(R.string.in_progress, inProgress.size), side = 0.dp) }
+                item("speedcap") {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        listOf(0 to "Max speed", 1024 to "1 MB/s", 2048 to "2 MB/s", 5120 to "5 MB/s").forEach { (kbps, label) ->
+                            FilterChip(selected = speedLimit == kbps, onClick = { Downloads.setSpeedLimit(kbps) }, label = { Text(label) })
+                        }
+                    }
+                }
                 items(inProgress, key = { it.id }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
@@ -413,7 +423,22 @@ private fun DownloadRow(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Status.FAILED -> StatusLine(Icons.Rounded.ErrorOutline, item.error ?: status, MaterialTheme.colorScheme.error)
+                Status.FAILED -> {
+                    StatusLine(Icons.Rounded.ErrorOutline, item.error ?: status, MaterialTheme.colorScheme.error)
+                    if (item.errorKind == "BOT_CHECK" || item.errorKind == "LOGIN_REQUIRED" || item.errorKind == "PRIVATE") {
+                        val siteKey = remember(item.url) { com.klipzu.app.engine.Engine.siteKey(item.url) }
+                        if (siteKey != null) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { com.klipzu.app.ui.browser.BrowserActivity.signIn(context, siteKey) },
+                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            ) {
+                                Text("Sign in to fix ($siteKey)", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
                 Status.CANCELLED -> StatusLine(Icons.Rounded.Close, status, MaterialTheme.colorScheme.onSurfaceVariant)
                 Status.DONE -> {
                     if (missing) StatusLine(Icons.Rounded.Warning, stringResource(R.string.file_missing), MaterialTheme.colorScheme.error)
@@ -440,7 +465,12 @@ private fun RowActions(
     onDetails: () -> Unit, onDelete: () -> Unit, menu: Boolean, setMenu: (Boolean) -> Unit,
 ) {
     when (item.status) {
-        Status.QUEUED, Status.PREPARING, Status.RUNNING -> Row {
+        Status.QUEUED -> Row {
+            IconButton(onClick = { Downloads.promoteToTop(context, item.id) }) { Icon(Icons.Rounded.KeyboardArrowUp, "Move to top") }
+            IconButton(onClick = { Downloads.pause(item.id) }) { Icon(Icons.Rounded.Pause, stringResource(R.string.pause)) }
+            IconButton(onClick = { Downloads.cancel(item.id) }) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel)) }
+        }
+        Status.PREPARING, Status.RUNNING -> Row {
             IconButton(onClick = { Downloads.pause(item.id) }) { Icon(Icons.Rounded.Pause, stringResource(R.string.pause)) }
             IconButton(onClick = { Downloads.cancel(item.id) }) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel)) }
         }

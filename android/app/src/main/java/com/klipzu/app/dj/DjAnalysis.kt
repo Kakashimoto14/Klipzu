@@ -35,6 +35,10 @@ class TrackInfo(
     val loudness: Float = 0f,
     /** How loud the bass is next to everything together, in dB, or 0 when unknown. */
     val depth: Float = 0f,
+    /** High-frequency energy (hi-hats / air > 4 kHz), [PEAKS_PER_SECOND] a second, 0..255 (empty on older caches). */
+    val highs: ByteArray = ByteArray(0),
+    /** Vocal-band mid energy (300 Hz - 2.5 kHz), [PEAKS_PER_SECOND] a second, 0..255 (empty on older caches). */
+    val mids: ByteArray = ByteArray(0),
 ) {
     /** Hardly any bass at all, like the sound of a video taken with a phone. */
     val thin: Boolean get() = depth < THIN
@@ -80,11 +84,15 @@ class TrackAnalyzer(private val sampleRate: Int) {
     private var sumMid = 0.0
     private var peak = 0f
     private var peakLow = 0f
+    private var peakHigh = 0f
+    private var peakMid = 0f
     private val lowEnv = Floats()
     private val highEnv = Floats()
     private val midEnv = Floats()
     private val hopPeaks = Floats()
     private val hopBass = Floats()
+    private val hopHigh = Floats()
+    private val hopMid = Floats()
 
     /** Feeds [n] mono samples in -1f..1f. */
     fun feed(mono: FloatArray, n: Int = mono.size) {
@@ -103,16 +111,21 @@ class TrackAnalyzer(private val sampleRate: Int) {
             sumHigh += h * h
             midLow += (x - midLow) * midLowA
             midHigh += (x - midHigh) * midHighA
-            sumMid += (midHigh - midLow) * (midHigh - midLow)
+            val m = midHigh - midLow
+            sumMid += m * m
             peak = max(peak, abs(mono[i]))
             peakLow = max(peakLow, abs(low2).toFloat())
+            peakHigh = max(peakHigh, abs(h).toFloat())
+            peakMid = max(peakMid, abs(m).toFloat())
             if (++inHop == hop) {
                 lowEnv += ln(1.0 + 1e4 * sumLow / hop).toFloat()
                 highEnv += ln(1.0 + 1e4 * sumHigh / hop).toFloat()
                 midEnv += ln(1.0 + 1e4 * sumMid / hop).toFloat()
                 hopPeaks += peak
                 hopBass += peakLow
-                inHop = 0; sumLow = 0.0; sumHigh = 0.0; sumMid = 0.0; peak = 0f; peakLow = 0f
+                hopHigh += peakHigh
+                hopMid += peakMid
+                inHop = 0; sumLow = 0.0; sumHigh = 0.0; sumMid = 0.0; peak = 0f; peakLow = 0f; peakHigh = 0f; peakMid = 0f
             }
         }
     }
@@ -123,10 +136,22 @@ class TrackAnalyzer(private val sampleRate: Int) {
         return squeeze(hopPeaks, top) to squeeze(hopBass, max(0.05f, hopBass.max()))
     }
 
+    /** High-frequency energy waveform for 3-color CDJ/VirtualDJ frequency-coded rendering. */
+    fun highWaveform(): ByteArray = squeeze(hopHigh, max(0.05f, hopHigh.max()))
+
+    /** Vocal-band mid energy waveform (300 Hz - 2.5 kHz) for per-phrase vocal pocket detection. */
+    fun midWaveform(): ByteArray = squeeze(hopMid, max(0.05f, hopMid.max()))
+
     fun finish(): TrackInfo {
         val (peaks, bass) = waveform()
+        val highs = highWaveform()
+        val mids = midWaveform()
         val beat = findBeat()
-        return TrackInfo(beat?.first ?: 0f, beat?.second ?: 0f, peaks, bass, keys.key(), loudness(), if (allPower > 0) (10 * ln(lowPower / allPower + 1e-9) / ln(10.0)).toFloat() else 0f)
+        return TrackInfo(
+            beat?.first ?: 0f, beat?.second ?: 0f, peaks, bass, keys.key(), loudness(),
+            if (allPower > 0) (10 * ln(lowPower / allPower + 1e-9) / ln(10.0)).toFloat() else 0f,
+            highs, mids,
+        )
     }
 
     /** Quiet intros and breaks don't count. */
@@ -201,9 +226,9 @@ class TrackAnalyzer(private val sampleRate: Int) {
         var bpm = MIN_BPM
         while (bpm <= MAX_BPM) {
             val lag = hopRate * 60 / bpm
-            // People hear most music near 120, so prefer that over half or double the tempo.
-            val octaves = ln(bpm / 120.0) / ln(2.0)
-            val score = (at(lag) + 0.7 * at(lag * 2) + 0.5 * at(lag * 4)) * exp(-0.5 * (octaves / 0.75) * (octaves / 0.75))
+            // Softened prior around 114 BPM so slow R&B / hip-hop (60-76 BPM) isn't forced to double-time.
+            val octaves = ln(bpm / 114.0) / ln(2.0)
+            val score = (at(lag) + 0.7 * at(lag * 2) + 0.5 * at(lag * 4)) * exp(-0.5 * (octaves / 0.88) * (octaves / 0.88))
             if (score > best) { best = score; bestBpm = bpm }
             bpm += 0.25
         }
@@ -219,15 +244,32 @@ class TrackAnalyzer(private val sampleRate: Int) {
             if (s > sharpest) { sharpest = s; exact = b }
             b += 0.02
         }
+        // Half-time groove check: if a slow R&B / ballad track (>= 122 BPM) has kicks strongly alternating
+        // on beats 1 & 3 (with weak kicks on 2 & 4), report its true felt half-time BPM (61-74 BPM).
+        if (exact in 122.0..148.0) {
+            val half = exact / 2.0
+            val lowHalf = fold(low, half)
+            val topIdx = lowHalf.indices.maxBy { lowHalf[it] }
+            val oppIdx = (topIdx + BINS / 2) % BINS
+            if (lowHalf[topIdx] > 0.0 && lowHalf[oppIdx] < lowHalf[topIdx] * 0.42) {
+                exact = half
+            }
+        }
         // Music made on a computer has a whole tempo.
         if (abs(exact - exact.roundToInt()) < 0.07) exact = exact.roundToInt().toDouble()
 
-        // 3. Where the beat falls, led by the kick drum.
-        val bins = fold(FloatArray(n) { low[it] + 0.35f * mid[it] + 0.25f * high[it] }, exact)
+        // 3. Where the beat falls, led tightly by low-end kick transients.
+        val kickWeighted = FloatArray(n) { low[it] + 0.28f * mid[it] + 0.18f * high[it] }
+        val bins = fold(kickWeighted, exact)
         val top = bins.indices.maxBy { bins[it] }
+        // Sub-bin parabolic interpolation + compensation for 2-hop onset diff and 150 Hz 2-pole LPF group delay (~2.1 ms).
+        val prevB = bins[(top + BINS - 1) % BINS]
+        val nextB = bins[(top + 1) % BINS]
+        val denom = prevB - 2.0 * bins[top] + nextB
+        val frac = if (abs(denom) > 1e-9) (0.5 * (prevB - nextB) / denom).coerceIn(-0.5, 0.5) else 0.0
         val period = 60_000.0 / exact
-        // The rise is seen about one step after it starts.
-        val beat = ((top + 0.5) / bins.size * period - 1000.0 / hopRate).mod(period)
+        val delayCompMs = 1500.0 / hopRate + 2.1
+        val beat = ((top + 0.5 + frac) / bins.size * period - delayCompMs).mod(period)
         return exact.toFloat() to beat.toFloat()
     }
 
@@ -256,7 +298,7 @@ class TrackAnalyzer(private val sampleRate: Int) {
     private companion object {
         const val HOPS = 200
         const val BINS = 96
-        const val MIN_BPM = 78.0
+        const val MIN_BPM = 58.0
         const val MAX_BPM = 180.0
     }
 }
@@ -348,7 +390,7 @@ object TrackReader {
                             a.finish().also { lastBeatInfo = it }
                         } else {
                             val (peaks, bass) = a.waveform()
-                            TrackInfo(lastBeatInfo.bpm, lastBeatInfo.beatMs, peaks, bass, lastBeatInfo.key, lastBeatInfo.loudness, lastBeatInfo.depth)
+                            TrackInfo(lastBeatInfo.bpm, lastBeatInfo.beatMs, peaks, bass, lastBeatInfo.key, lastBeatInfo.loudness, lastBeatInfo.depth, a.highWaveform(), a.midWaveform())
                         }
                         nextShow *= 2
                         onSoFar(snap)
@@ -380,13 +422,20 @@ class TrackStore(private val dir: File) {
             val version = d.readInt()
             if (version !in 1..VERSION) return null
             val cues = List(d.readInt().coerceIn(0, 16)) { d.readLong().takeIf { it >= 0 } }
-            // Older versions knew less about a song: keep your cue points, listen again.
-            val info = if (d.readBoolean() && version == VERSION) {
+            // Preserve cue points across all versions; v3 loads immediately (non-blocking) with empty highs/mids.
+            val hasInfo = d.readBoolean()
+            val info = if (hasInfo && version >= 3) {
                 val bpm = d.readFloat(); val beat = d.readFloat()
                 val size = d.readInt()
                 if (size !in 0..MAX_PEAKS) return null
                 val peaks = ByteArray(size).also(d::readFully)
-                TrackInfo(bpm, beat, peaks, ByteArray(size).also(d::readFully), d.readInt(), d.readFloat(), d.readFloat())
+                val bass = ByteArray(size).also(d::readFully)
+                val key = d.readInt()
+                val loudness = d.readFloat()
+                val depth = d.readFloat()
+                val highs = if (version >= 4 && d.readBoolean()) ByteArray(size).also(d::readFully) else ByteArray(0)
+                val mids = if (version >= 4 && d.readBoolean()) ByteArray(size).also(d::readFully) else ByteArray(0)
+                TrackInfo(bpm, beat, peaks, bass, key, loudness, depth, highs, mids)
             } else null
             Saved(info, cues)
         }
@@ -406,13 +455,19 @@ class TrackStore(private val dir: File) {
                     d.writeFloat(i.bpm); d.writeFloat(i.beatMs)
                     d.writeInt(i.peaks.size); d.write(i.peaks); d.write(i.bass.copyOf(i.peaks.size))
                     d.writeInt(i.key); d.writeFloat(i.loudness); d.writeFloat(i.depth)
+                    val hasHighs = i.highs.isNotEmpty()
+                    d.writeBoolean(hasHighs)
+                    if (hasHighs) d.write(i.highs.copyOf(i.peaks.size))
+                    val hasMids = i.mids.isNotEmpty()
+                    d.writeBoolean(hasMids)
+                    if (hasMids) d.write(i.mids.copyOf(i.peaks.size))
                 }
             }
             part.renameTo(f)
-            // About 30 KB a song: keep the latest few hundred.
+            // About 40 KB a song: keep the latest few hundred.
             dir.listFiles()?.takeIf { it.size > KEEP }?.sortedBy { it.lastModified() }?.dropLast(KEEP)?.forEach { it.delete() }
         }
     }
 
-    private companion object { const val VERSION = 3; const val KEEP = 400; const val MAX_PEAKS = 200_000 }
+    private companion object { const val VERSION = 4; const val KEEP = 400; const val MAX_PEAKS = 200_000 }
 }

@@ -864,11 +864,39 @@ object Engine {
 
     fun version(context: Context): String? = runCatching { YoutubeDL.versionName(context) ?: YoutubeDL.version(context) }.getOrNull()
 
-    /** Updates yt-dlp itself, so sites keep working without a new app release. */
+    /** Updates yt-dlp itself, with automatic rollback if a new nightly/stable binary fails health check. */
     suspend fun updateEngine(context: Context, nightly: Boolean): Boolean = withContext(Dispatchers.IO) {
         ready()
+        val ytdlpBin = listOf(
+            File(context.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp"),
+            File(context.filesDir, "youtubedl-android/yt-dlp/yt-dlp"),
+        ).firstOrNull { it.isFile && it.length() > 0L }
+        val backup = ytdlpBin?.let { File(it.parentFile, "yt-dlp.bak") }
+        if (ytdlpBin != null && backup != null) {
+            runCatching { ytdlpBin.copyTo(backup, overwrite = true) }
+        }
         val channel = if (nightly) YoutubeDL.UpdateChannel.NIGHTLY else YoutubeDL.UpdateChannel.STABLE
-        (YoutubeDL.updateYoutubeDL(context, channel) == YoutubeDL.UpdateStatus.DONE).also { if (it) WarmEngine.restart(context) }
+        val updated = try {
+            YoutubeDL.updateYoutubeDL(context, channel) == YoutubeDL.UpdateStatus.DONE
+        } catch (t: Throwable) {
+            com.klipzu.app.data.Diagnostics.recordEngineError("yt-dlp update threw: ${t.message}")
+            false
+        }
+        if (updated) {
+            val healthy = !version(context).isNullOrBlank()
+            if (!healthy && ytdlpBin != null && backup != null && backup.isFile) {
+                runCatching {
+                    backup.copyTo(ytdlpBin, overwrite = true)
+                    ytdlpBin.setExecutable(true, false)
+                }
+                com.klipzu.app.data.Diagnostics.recordEngineError("yt-dlp update failed health check; rolled back to previous binary")
+                backup.delete()
+                return@withContext false
+            }
+            WarmEngine.restart(context)
+        }
+        backup?.delete()
+        updated
     }
 
     /**

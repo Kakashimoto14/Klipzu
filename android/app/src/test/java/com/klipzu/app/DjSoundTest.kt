@@ -362,4 +362,121 @@ class DjSoundTest {
             assertTrue("$style song scratch duration positive", songScratch.ms > 0f)
         }
     }
+
+    @Test fun stemIsolatorAndSplitCueWorkCleanly() {
+        val sr = 44_100
+        val frames = 2_048
+        // Stereo test signal: 90 Hz bass + 1000 Hz centered vocal + 2000 Hz stereo side music
+        fun makeSignal(): FloatArray = FloatArray(frames * 2) { i ->
+            val f = i / 2
+            val t = f.toDouble() / sr
+            val bass = 0.35 * sin(2.0 * PI * 90.0 * t)
+            val vocal = 0.35 * sin(2.0 * PI * 1000.0 * t)
+            val side = 0.25 * sin(2.0 * PI * 2000.0 * t)
+            val v = if (i % 2 == 0) bass + vocal + side else bass + vocal - side
+            v.toFloat()
+        }
+        val unity = makeSignal()
+        val dsp = DjDsp(sr, 2)
+        val pUnity = DjFxParams(stemVocal = 1f, stemDrum = 1f, stemMusic = 1f)
+        assertTrue(pUnity.isBypass)
+        dsp.process(unity, frames, pUnity)
+        assertTrue(unity.all { it.isFinite() })
+
+        val noVocals = makeSignal()
+        val dspStem = DjDsp(sr, 2)
+        dspStem.process(noVocals, frames, DjFxParams(stemVocal = 0f, stemDrum = 1f, stemMusic = 1f))
+        assertTrue(noVocals.all { it.isFinite() && abs(it) <= 1.05f })
+        val rmsUnity = kotlin.math.sqrt(unity.drop(1024).map { (it * it).toDouble() }.average())
+        val rmsNoVocals = kotlin.math.sqrt(noVocals.drop(1024).map { (it * it).toDouble() }.average())
+        assertTrue("muting vocals should reduce center energy ($rmsNoVocals < $rmsUnity)", rmsNoVocals < rmsUnity * 0.92)
+
+        val splitL = makeSignal()
+        val dspL = DjDsp(sr, 2)
+        dspL.process(splitL, frames, DjFxParams(cueChannel = 1))
+        var maxR = 0f; var maxL = 0f
+        for (f in 512 until frames) {
+            maxL = maxOf(maxL, abs(splitL[f * 2]))
+            maxR = maxOf(maxR, abs(splitL[f * 2 + 1]))
+        }
+        assertTrue("Split-cue Master (1) must route to Left only", maxL > 0.1f && maxR < 1e-6f)
+
+        val splitR = makeSignal()
+        val dspR = DjDsp(sr, 2)
+        dspR.process(splitR, frames, DjFxParams(cueChannel = 2))
+        maxL = 0f; maxR = 0f
+        for (f in 512 until frames) {
+            maxL = maxOf(maxL, abs(splitR[f * 2]))
+            maxR = maxOf(maxR, abs(splitR[f * 2 + 1]))
+        }
+        assertTrue("Split-cue PFL (2) must route to Right only", maxR > 0.1f && maxL < 1e-6f)
+    }
+
+    @Test fun halfDoubleTimeBeatErrorLocksToStrongBeatAndNeverOffBeat() {
+        // 126 BPM fast deck vs 63 BPM slow R&B deck (beat periods 476.19 ms vs 952.38 ms).
+        val fastPeriod = 60_000f / 126f
+        // When both are on Beat 1 (0 ms), error is 0.
+        assertEquals(0f, DjMath.beatError(0L, 0f, 1f, 126f, 0L, 0f, 1f, 63f), 0.5f)
+        // When fast deck is on Beat 2 (476 ms, off-beat of slow deck) and slow deck is on Beat 1 (0 ms),
+        // beatError must report ~476 ms offset instead of 0 ms!
+        val offBeatErr = abs(DjMath.beatError(fastPeriod.toLong(), 0f, 1f, 126f, 0L, 0f, 1f, 63f))
+        assertTrue("half-time lock must not snap to off-beat ($offBeatErr ms)", offBeatErr > 400f)
+    }
+
+    @Test fun camelotCompatibilityAndDistancePenalizeHarshKeyJumps() {
+        // 8A (A minor), 9A (E minor, ±1), 10A (B minor, +2 energy boost), 3A (Bb minor, harsh clash dist=5).
+        val k8A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "8A" }
+        val k9A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "9A" }
+        val k10A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "10A" }
+        val k3A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "3A" }
+        assertEquals(1, com.klipzu.app.dj.DjKey.compatibility(k8A, k9A))
+        assertEquals(2, com.klipzu.app.dj.DjKey.compatibility(k8A, k10A)) // +2 energy boost
+        assertEquals(3, com.klipzu.app.dj.DjKey.compatibility(k8A, k3A)) // harsh 8A -> 3A clash
+        assertEquals(5, com.klipzu.app.dj.DjKey.camelotDistance(k8A, k3A))
+        assertEquals(1, com.klipzu.app.dj.DjKey.camelotDistance(k8A, k9A))
+    }
+
+    @Test fun trackStoreV4PreservesCuesAndHighsMidsNonBlockingly() {
+        val dir = kotlin.io.path.createTempDirectory("klipzu-dj-store").toFile()
+        try {
+            val store = com.klipzu.app.dj.TrackStore(dir)
+            val peaks = ByteArray(100) { (it * 2).toByte() }
+            val bass = ByteArray(100) { (it).toByte() }
+            val highs = ByteArray(100) { (255 - it).toByte() }
+            val mids = ByteArray(100) { (120).toByte() }
+            val cues = listOf(1_000L, null, 8_500L, null)
+            val info = TrackInfo(126f, 120f, peaks, bass, 21, -9.5f, -4.2f, highs, mids)
+            store.save("content://test/v4", com.klipzu.app.dj.TrackStore.Saved(info, cues))
+            val loaded = store.load("content://test/v4")
+            org.junit.Assert.assertNotNull(loaded)
+            assertEquals(cues, loaded!!.cues)
+            org.junit.Assert.assertNotNull(loaded.info)
+            assertEquals(126f, loaded.info!!.bpm, 0.01f)
+            assertEquals(100, loaded.info!!.highs.size)
+            assertEquals(100, loaded.info!!.mids.size)
+            assertEquals(120, loaded.info!!.mids[0].toInt() and 0xFF)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun stemIsolatorDuckingIsSmoothWithoutStepClicks() {
+        val sr = 44_100
+        val iso = com.klipzu.app.dj.StemIsolator(sr)
+        // Warm up at unity on a steady 1 kHz centered vocal tone
+        var prevL = 0f
+        var maxJump = 0f
+        for (i in 0 until 2000) {
+            val s = (0.5 * sin(2.0 * PI * 1000.0 * i / sr)).toFloat()
+            val targetVocal = if (i < 500) 1f else 0.28f
+            iso.next(s, s, targetVocal, 1f, 1f)
+            if (i >= 500) {
+                val jump = abs(iso.l - prevL)
+                if (jump > maxJump) maxJump = jump
+            }
+            prevL = iso.l
+        }
+        // Max single-sample delta of a 0.5-amp 1 kHz sine at 44.1 kHz is ~0.071; a hard step click would exceed 0.25.
+        assertTrue("Stem ducking must ramp smoothly without click (maxJump=$maxJump)", maxJump < 0.14f)
+    }
 }

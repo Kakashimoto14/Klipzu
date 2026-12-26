@@ -186,4 +186,89 @@ class DjPlanTest {
         val flat = TrackInfo(120f, 100f, ByteArray(5_000) { 120 }, ByteArray(5_000) { 50 })
         assertFalse(SongParts.of(flat).steady)
     }
+
+    @Test fun effectiveMixBeatsClampsSlowShortSetsGracefully() {
+        // 63 BPM (952 ms/beat) during a 1 min (60_000 ms) set: 64 beats = 60.9s (>38%), steps down 64 -> 32 -> 16.
+        assertEquals(16, SongParts.effectiveMixBeats(64, 60_000f / 63f, 60_000L))
+        // 63 BPM during a 2 min (110_000 ms) set: 32 beats = 30.5s (<= 41.8s), so 64 -> 32.
+        assertEquals(32, SongParts.effectiveMixBeats(64, 60_000f / 63f, 110_000L))
+        // 128 BPM (468.75 ms/beat) during a 2 min set: 64 beats = 30s (<= 41.8s), keeps full 64.
+        assertEquals(64, SongParts.effectiveMixBeats(64, 60_000f / 128f, 110_000L))
+        // 8 beats is never clamped lower.
+        assertEquals(8, SongParts.effectiveMixBeats(8, 60_000f / 60f, 15_000L))
+    }
+
+    @Test fun songPickingPrefersHarmonicMatchesAndEnforcesArtistCooldown() {
+        val brainStepHarmonic = com.klipzu.app.dj.DjBrain.step(
+            tempo = 0.04f, keyFits = true, style = 0f, sameArtist = false, lift = 0f, wantLift = true, keyCompat = 1, camelotDist = 1, artistRecency = 0
+        )
+        val brainStepClash = com.klipzu.app.dj.DjBrain.step(
+            tempo = 0.00f, keyFits = false, style = 0f, sameArtist = false, lift = 0f, wantLift = true, keyCompat = 3, camelotDist = 5, artistRecency = 0
+        )
+        assertTrue("8A->9A at +4% BPM ($brainStepHarmonic) must beat harsh 8A->3A clash ($brainStepClash)", brainStepHarmonic < brainStepClash)
+
+        val freshArtist = com.klipzu.app.dj.DjBrain.step(
+            tempo = 0.03f, keyFits = true, style = 0f, sameArtist = false, lift = 0f, wantLift = true, keyCompat = 1, camelotDist = 1, artistRecency = 0
+        )
+        val backToBackArtist = com.klipzu.app.dj.DjBrain.step(
+            tempo = 0.00f, keyFits = true, style = 0f, sameArtist = true, lift = 0f, wantLift = true, keyCompat = 0, camelotDist = 0, artistRecency = 1
+        )
+        val twoTracksAgoArtist = com.klipzu.app.dj.DjBrain.step(
+            tempo = 0.00f, keyFits = true, style = 0f, sameArtist = false, lift = 0f, wantLift = true, keyCompat = 0, camelotDist = 0, artistRecency = 2
+        )
+        assertTrue("fresh artist must beat back-to-back repeat", freshArtist < backToBackArtist)
+        assertTrue("fresh artist must beat 2-track-ago repeat", freshArtist < twoTracksAgoArtist)
+    }
+
+    @Test fun funnyEffectsAreStrictlySeparatedAndCooldownGuarded() {
+        val allShouts = com.klipzu.app.dj.DjStyle.entries.flatMap { it.shouts }.toSet()
+        val overlap = com.klipzu.app.dj.DjBrain.funny.toSet().intersect(allShouts)
+        assertTrue("Funny pads must never overlap club shouts (overlap=$overlap)", overlap.isEmpty())
+
+        val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(123)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        var now = 100_000L
+        for (i in 0 until 200) {
+            now += 60_000L
+            val s = brain.shout(com.klipzu.app.dj.DjStyle.HIP_HOP, now, jokes = false, drop = true, beatMs = 500f)
+            if (s != null) assertFalse("jokes=false must never fire funny pad $s", s in com.klipzu.app.dj.DjBrain.funny)
+            val tr = brain.transitionPads(com.klipzu.app.dj.DjStyle.EDM, com.klipzu.app.dj.Mix.BUILD, now, jokes = false, beatMs = 500f)
+            if (tr.dropImpact != null) assertFalse("jokes=false transition must never fire funny pad", tr.dropImpact in com.klipzu.app.dj.DjBrain.funny)
+        }
+
+        // Verify 16-bar (64 * 500 ms = 32_000 ms) cooldown blocks back-to-back mid-song shouts.
+        val brain2 = com.klipzu.app.dj.DjBrain(kotlin.random.Random(1)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        var firstFiredAt = -1L
+        for (t in 100_000L..500_000L step 40_000L) {
+            if (brain2.shout(com.klipzu.app.dj.DjStyle.EDM, t, jokes = false, drop = true, beatMs = 500f) != null) {
+                firstFiredAt = t; break
+            }
+        }
+        assertTrue("shout should fire eventually", firstFiredAt > 0L)
+        // Immediately 10 seconds later (< 16 bars = 32 s), shout MUST be blocked by cooldown.
+        assertEquals(null, brain2.shout(com.klipzu.app.dj.DjStyle.EDM, firstFiredAt + 10_000L, jokes = false, drop = true, beatMs = 500f))
+    }
+
+    @Test fun vocalPocketsGateAggressiveFillsAndDrumKitSynthesizesProStems() {
+        val vocalPhrases = listOf(
+            SongParts.Phrase(energy = 0.85f, bass = 0.70f, steady = true, midRatio = 0.80f),
+            SongParts.Phrase(energy = 0.85f, bass = 0.70f, steady = true, midRatio = 0.80f),
+        )
+        val vocalParts = SongParts(0f, 500f, before = 0, phrases = vocalPhrases)
+        val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(7)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        // Mid-phrase fills must stay off over active lead vocals.
+        for (i in 0 until 20) {
+            assertEquals(null, brain.fill(vocalParts, 0, com.klipzu.app.dj.DjStyle.EDM))
+        }
+        // DrumKit pro synthesis produces finite, bounded snare, openHat, and crash + respects bass-share kick ducking.
+        val kit = com.klipzu.app.dj.DrumKit.synth()
+        assertTrue(kit.snare.isNotEmpty() && kit.snare.all { it.isFinite() && abs(it) <= 1f })
+        assertTrue(kit.openHat.isNotEmpty() && kit.openHat.all { it.isFinite() && abs(it) <= 1f })
+        assertTrue(kit.crash.isNotEmpty() && kit.crash.all { it.isFinite() && abs(it) <= 1f })
+        val thinHits = kit.pattern(0f, 500f, 8, com.klipzu.app.dj.DjStyle.HOUSE, trackBassShare = 0.35f, includeCrash = true)
+        val heavyHits = kit.pattern(0f, 500f, 8, com.klipzu.app.dj.DjStyle.HOUSE, trackBassShare = 0.95f, includeCrash = false)
+        assertTrue("includeCrash adds Beat-1 crash", thinHits.any { it.pcm === kit.crash && it.at == 0f })
+        val thinKick = thinHits.first { it.pcm === kit.kick }.gain
+        val heavyKick = heavyHits.first { it.pcm === kit.kick }.gain
+        assertTrue("bass-heavy track ducks layered kick ($heavyKick < $thinKick)", heavyKick < thinKick)
+    }
 }

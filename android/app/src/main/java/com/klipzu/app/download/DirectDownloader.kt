@@ -560,6 +560,11 @@ object DirectDownloader {
                     if (n < 0) break
                     out.write(buf, 0, n)
                     downloaded += n
+                    val limitKbps = Downloads.speedLimitKbps.value
+                    if (limitKbps > 0) {
+                        val expectedMs = (n * 1000L) / (limitKbps.toLong() * 1024L).coerceAtLeast(1024L)
+                        if (expectedMs > 0L) kotlinx.coroutines.delay(expectedMs.coerceAtMost(250L))
+                    }
                     val now = System.currentTimeMillis()
                     if (now - lastEmitMs >= 350L) {
                         val dt = (now - lastEmitMs).coerceAtLeast(1L)

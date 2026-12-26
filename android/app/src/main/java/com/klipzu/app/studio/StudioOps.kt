@@ -87,6 +87,42 @@ object StudioOps {
     }
 
     /**
+     * Multi-region filter graph removing up to 4 watermarks in a single FFmpeg pass
+     * (supports [StudioOp.SMOOTH], [StudioOp.BLUR], and [StudioOp.COVER]).
+     */
+    fun multiRegionFilterGraph(op: StudioOp, rects: List<PixelRect>, coverRgb: Int = 0x000000, blurStrength: Int = 20): String {
+        val list = rects.take(4)
+        require(list.isNotEmpty()) { "At least one region required" }
+        if (list.size == 1) return filterGraph(op, list.first(), coverRgb, blurStrength)
+        val steps = ArrayList<String>(list.size)
+        list.forEachIndexed { i, (x, y, w, h) ->
+            val inp = if (i == 0) "[0:v]" else "[s$i]"
+            val out = if (i == list.lastIndex) "[v]" else "[s${i + 1}]"
+            steps += when (op) {
+                StudioOp.SMOOTH -> "${inp}delogo=x=$x:y=$y:w=$w:h=$h$out"
+                StudioOp.COVER -> "${inp}drawbox=x=$x:y=$y:w=$w:h=$h:color=${hex(coverRgb)}@1:t=fill$out"
+                StudioOp.BLUR -> {
+                    val luma = blurStrength.coerceIn(1, maxOf(1, minOf(w, h) / 2 - 1))
+                    val chroma = (luma / 2).coerceIn(1, maxOf(1, minOf(w, h) / 4 - 1))
+                    "${inp}split[b$i][c$i];[c$i]crop=$w:$h:$x:$y,boxblur=$luma:2:$chroma:2[bl$i];[b$i][bl$i]overlay=$x:$y$out"
+                }
+                else -> "${inp}delogo=x=$x:y=$y:w=$w:h=$h$out"
+            }
+        }
+        return steps.joinToString(";")
+    }
+
+    /**
+     * Corner-switching moving-watermark filter graph (e.g., TikTok marks that jump from top-left to bottom-right).
+     * Applies [first] for `t < switchAtSec` and [second] for `t >= switchAtSec` in a single FFmpeg pass.
+     */
+    fun switchingMarkFilterGraph(first: PixelRect, second: PixelRect, switchAtSec: Double): String {
+        val t = String.format(Locale.US, "%.3f", switchAtSec.coerceAtLeast(0.1))
+        return "[0:v]delogo=x=${first.x}:y=${first.y}:w=${first.w}:h=${first.h}:enable='lt(t,$t)'[s1];" +
+            "[s1]delogo=x=${second.x}:y=${second.y}:w=${second.w}:h=${second.h}:enable='gte(t,$t)'[v]"
+    }
+
+    /**
      * ffmpeg arguments to make the new video. Audio is copied as it is (so it stays in sync and
      * keeps its quality) unless [reencodeAudio]; frame rate and size are kept (except for crop).
      * [videoCodec] comes from [com.klipzu.app.media.Ffmpeg.encode].

@@ -11,6 +11,10 @@ internal data class DjRide(
     /** Pro club FX unit driven by Auto DJ / Tricks on top of manual unit selection. */
     val unit: DjUnit? = null,
     val unitAmount: Float = 0f,
+    /** Smooth Auto DJ stem multipliers (1f = untouched; e.g. 0.28f smoothly ducks outgoing vocals). */
+    val stemVocal: Float = 1f,
+    val stemDrum: Float = 1f,
+    val stemMusic: Float = 1f,
 ) {
     fun on(fx: DjFxParams) = fx.copy(
         filterSweep = if (filter != 0f) filter else fx.filterSweep,
@@ -18,6 +22,9 @@ internal data class DjRide(
         bassOut = bassOut, cut = cut, noVoice = fx.noVoice || noVoice, ringOut = ringOut,
         unit = unit ?: fx.unit,
         unitAmount = if (unit != null) unitAmount else fx.unitAmount,
+        stemVocal = (fx.stemVocal * stemVocal).coerceIn(0f, 1.25f),
+        stemDrum = (fx.stemDrum * stemDrum).coerceIn(0f, 1.25f),
+        stemMusic = (fx.stemMusic * stemMusic).coerceIn(0f, 1.25f),
     )
 }
 
