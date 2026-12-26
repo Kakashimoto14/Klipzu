@@ -411,4 +411,72 @@ class DjSoundTest {
         }
         assertTrue("Split-cue PFL (2) must route to Right only", maxR > 0.1f && maxL < 1e-6f)
     }
+
+    @Test fun halfDoubleTimeBeatErrorLocksToStrongBeatAndNeverOffBeat() {
+        // 126 BPM fast deck vs 63 BPM slow R&B deck (beat periods 476.19 ms vs 952.38 ms).
+        val fastPeriod = 60_000f / 126f
+        // When both are on Beat 1 (0 ms), error is 0.
+        assertEquals(0f, DjMath.beatError(0L, 0f, 1f, 126f, 0L, 0f, 1f, 63f), 0.5f)
+        // When fast deck is on Beat 2 (476 ms, off-beat of slow deck) and slow deck is on Beat 1 (0 ms),
+        // beatError must report ~476 ms offset instead of 0 ms!
+        val offBeatErr = abs(DjMath.beatError(fastPeriod.toLong(), 0f, 1f, 126f, 0L, 0f, 1f, 63f))
+        assertTrue("half-time lock must not snap to off-beat ($offBeatErr ms)", offBeatErr > 400f)
+    }
+
+    @Test fun camelotCompatibilityAndDistancePenalizeHarshKeyJumps() {
+        // 8A (A minor), 9A (E minor, ±1), 10A (B minor, +2 energy boost), 3A (Bb minor, harsh clash dist=5).
+        val k8A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "8A" }
+        val k9A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "9A" }
+        val k10A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "10A" }
+        val k3A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "3A" }
+        assertEquals(1, com.klipzu.app.dj.DjKey.compatibility(k8A, k9A))
+        assertEquals(2, com.klipzu.app.dj.DjKey.compatibility(k8A, k10A)) // +2 energy boost
+        assertEquals(3, com.klipzu.app.dj.DjKey.compatibility(k8A, k3A)) // harsh 8A -> 3A clash
+        assertEquals(5, com.klipzu.app.dj.DjKey.camelotDistance(k8A, k3A))
+        assertEquals(1, com.klipzu.app.dj.DjKey.camelotDistance(k8A, k9A))
+    }
+
+    @Test fun trackStoreV4PreservesCuesAndHighsMidsNonBlockingly() {
+        val dir = kotlin.io.path.createTempDirectory("klipzu-dj-store").toFile()
+        try {
+            val store = com.klipzu.app.dj.TrackStore(dir)
+            val peaks = ByteArray(100) { (it * 2).toByte() }
+            val bass = ByteArray(100) { (it).toByte() }
+            val highs = ByteArray(100) { (255 - it).toByte() }
+            val mids = ByteArray(100) { (120).toByte() }
+            val cues = listOf(1_000L, null, 8_500L, null)
+            val info = TrackInfo(126f, 120f, peaks, bass, 21, -9.5f, -4.2f, highs, mids)
+            store.save("content://test/v4", com.klipzu.app.dj.TrackStore.Saved(info, cues))
+            val loaded = store.load("content://test/v4")
+            org.junit.Assert.assertNotNull(loaded)
+            assertEquals(cues, loaded!!.cues)
+            org.junit.Assert.assertNotNull(loaded.info)
+            assertEquals(126f, loaded.info!!.bpm, 0.01f)
+            assertEquals(100, loaded.info!!.highs.size)
+            assertEquals(100, loaded.info!!.mids.size)
+            assertEquals(120, loaded.info!!.mids[0].toInt() and 0xFF)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun stemIsolatorDuckingIsSmoothWithoutStepClicks() {
+        val sr = 44_100
+        val iso = com.klipzu.app.dj.StemIsolator(sr)
+        // Warm up at unity on a steady 1 kHz centered vocal tone
+        var prevL = 0f
+        var maxJump = 0f
+        for (i in 0 until 2000) {
+            val s = (0.5 * sin(2.0 * PI * 1000.0 * i / sr)).toFloat()
+            val targetVocal = if (i < 500) 1f else 0.28f
+            iso.next(s, s, targetVocal, 1f, 1f)
+            if (i >= 500) {
+                val jump = abs(iso.l - prevL)
+                if (jump > maxJump) maxJump = jump
+            }
+            prevL = iso.l
+        }
+        // Max single-sample delta of a 0.5-amp 1 kHz sine at 44.1 kHz is ~0.071; a hard step click would exceed 0.25.
+        assertTrue("Stem ducking must ramp smoothly without click (maxJump=$maxJump)", maxJump < 0.14f)
+    }
 }

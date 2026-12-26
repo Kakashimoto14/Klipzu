@@ -109,7 +109,7 @@ dj_mix() {
   $UI tap "Auto DJ" && $UI tap "64" || return 1
   $UI tap "REC" && $UI tap "Play" && sleep 5 && $UI tap "Auto-Mix" || { $UI texts; return 1; }
   sleep 12; $UI shot dj-mixing; sleep 32
-  adb exec-out screencap -p >/dev/null
+  timeout 15 adb exec-out screencap -p >/dev/null || true
   echo "--- after the mix:"; $UI texts
   $UI tap "Stop recording" || $UI tap "0:" || return 1
   sleep 6

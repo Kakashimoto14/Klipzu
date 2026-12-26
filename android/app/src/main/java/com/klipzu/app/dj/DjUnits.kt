@@ -479,7 +479,8 @@ internal class DjUnits(private val rate: Int) {
 class StemIsolator(sampleRate: Int) {
     private val lowA = (1.0 - exp(-2.0 * PI * 240.0 / sampleRate)).toFloat()
     private val highA = (1.0 - exp(-2.0 * PI * 5_500.0 / sampleRate)).toFloat()
-    private val smoothA = (1.0 - exp(-1.0 / (0.008 * sampleRate))).toFloat()
+    // 35 ms smooth ramp (~40-50 ms settle) so vocal/drum/music stem changes never click or pop.
+    private val smoothA = (1.0 - exp(-1.0 / (0.035 * sampleRate))).toFloat()
 
     // 2nd-order cascaded one-pole states (zero heap allocations)
     private var lp1L = 0f; private var lp2L = 0f

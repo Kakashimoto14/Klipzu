@@ -90,8 +90,10 @@ object DjMath {
      */
     fun beatError(posA: Long, beatA: Float, speedA: Float, bpmA: Float, posB: Long, beatB: Float, speedB: Float, bpmB: Float): Float {
         if (bpmA <= 0f || bpmB <= 0f) return 0f
-        // At half and double tempo, every beat of the slow song falls on one of the fast song.
-        val beat = 60_000f / max(bpmA, bpmB)
+        val hi = max(bpmA, bpmB)
+        val lo = minOf(bpmA, bpmB)
+        // When matching half-time vs double-time (~2x ratio), lock to the slower beat grid so Beat 1 never lands on an off-beat.
+        val beat = if (hi / lo > 1.45f) 60_000f / lo else 60_000f / hi
         val a = ((posA - beatA) / speedA).mod(beat)
         val b = ((posB - beatB) / speedB).mod(beat)
         val e = (a - b).mod(beat)
@@ -419,7 +421,11 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
                 l = (l + (m - l) * toMid) * (1f - max(0f, side))
                 r = (r + (m - r) * toMid) * (1f + minOf(0f, side))
             }
-            if (extra != null) { l += extra[f]; r += extra[f] }
+            if (extra != null) {
+                // Keep -1.5 dB headroom when drum/pad overlays sum onto the deck so Bluetooth A2DP never pumps.
+                l = l * 0.86f + extra[f]
+                r = r * 0.86f + extra[f]
+            }
 
             // 7. Linked Stereo Peak Limiter
             val gain = limiter.next(if (ch >= 2) max(abs(l), abs(r)) else abs(l))
