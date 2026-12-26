@@ -100,6 +100,11 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
         internal set
     var preset by mutableStateOf<String?>(DjPresets.first().name)
         internal set
+    /** The DJ effect that is on, and how much of it. It ends with the song. */
+    var unit by mutableStateOf<DjUnit?>(null)
+        internal set
+    var unitAmount by mutableFloatStateOf(0.6f)
+        internal set
     /** The song's own key, see [DjKey]. */
     internal var ownKey by mutableStateOf(DjKey.UNKNOWN)
     /** Half steps up or down from the song's own key. */
@@ -413,6 +418,15 @@ class DjMixer(
 
     /** Whether Auto DJ remixes: the best part of each song, different mixes and tricks. Off: plain, whole songs. */
     var remix by mutableStateOf(true)
+    private val prefs = app.getSharedPreferences("dj_mixer", Context.MODE_PRIVATE)
+    /** How much the DJ does while it remixes. Remembered. */
+    var energy by mutableStateOf(DjEnergy.entries.firstOrNull { it.name == prefs.getString("energy", null) } ?: DjEnergy.SKILLED)
+        private set
+    fun changeEnergy(to: DjEnergy) {
+        energy = to
+        brain.energy = to
+        prefs.edit().putString("energy", to.name).apply()
+    }
     var songLength by mutableStateOf(SongLength.MEDIUM)
     /** What the DJ is doing right now (a text), or null. */
     var doing by mutableStateOf<Int?>(null)
@@ -431,7 +445,7 @@ class DjMixer(
     var vibe by mutableStateOf(Vibe.OFF)
         private set
 
-    private val brain = DjBrain()
+    private val brain = DjBrain().also { it.energy = energy }
     internal var random by brain::random
     /** Songs mixed in since the set began, for its ups and downs. */
     private var played = 0
@@ -443,6 +457,8 @@ class DjMixer(
     private var trickTo = 0f
     /** The phrase a trick was already chosen for. */
     private var trickPhrase = Int.MIN_VALUE
+    /** The phrase whose middle was already looked at. */
+    private var fillPhrase = Int.MIN_VALUE
 
     /**
      * On the way from one song to the next. The mix begins when [from] is at [at] and [to] at [entry] (both in ms
@@ -586,6 +602,7 @@ class DjMixer(
         d.synced = false
         d.parts = null
         d.ride = DjRide()
+        d.unit = null
         for (i in d.hotCues.indices) d.hotCues[i] = null
         d.fresh = true
         setSpeed(d, vibe.speed)
@@ -706,9 +723,18 @@ class DjMixer(
             Ending.BRAKE -> d.processor.brake()
             Ending.SPIN -> d.processor.spinBack()
             Ending.ECHO -> ride(d, DjRide(echo = 0.8f))
+            Ending.LOOP -> {}
         }
         d.ending = how
         d.endingAt = now() + how.ms
+        if (how == Ending.LOOP) {
+            val beat = d.beatLength
+            val from = (d.player.currentPosition + d.ahead()).let { if (d.bpm > 0f) d.beatMs + ceil((it - d.beatMs) / beat) * beat else it }
+            val rolls = listOf(0f to 1f, 2f to 0.5f, 3f to 0.25f, 3.5f to 0.125f).let { all -> all.mapIndexed { i, (at, long) -> DjPlan.Roll(from + at * beat, from + (all.getOrNull(i + 1)?.first ?: 4f) * beat, long * beat) } }
+            val end = from + 4 * beat
+            d.plan = DjPlan(from, end, rolls, after = DjRide(cut = 1f, echo = 0.6f, ringOut = true)) { ms -> DjRide(filter = 0.02f + 0.6f * (ms - from) / (end - from)) }
+            d.endingAt = now() + ((end - d.player.currentPosition) / d.speed).toLong() + 1_200
+        }
         Log.i("KlipzuDj", "ending $how")
     }
 
@@ -726,6 +752,7 @@ class DjMixer(
 
     private fun endEnding(d: Deck) {
         if (d.ending == null) return
+        if (d.ending == Ending.LOOP) d.plan = null
         d.ending = null
         d.processor.letGo()
         ride(d, DjRide())
@@ -925,8 +952,12 @@ class DjMixer(
     /** Turns the singer down. Not a sound of its own, so the DJ goes on choosing those. */
     fun lessVoice(on: List<Deck>, less: Boolean) = on.forEach { d -> d.fx = d.fx.copy(noVoice = less); pushFx(d) }
 
+    /** Switches a DJ effect on or off, or sets how much of it there is. */
+    fun useUnit(on: List<Deck>, unit: DjUnit?, amount: Float) = on.forEach { d -> d.unit = unit; d.unitAmount = amount; pushFx(d) }
+
     private fun pushFx(d: Deck) {
-        d.processor.params = d.fx.copy(bpm = (if (d.bpm > 0f) d.bpm else 120f).toInt()).let(d.ride::on).let(vibe::on)
+        val fx = d.fx.copy(unit = d.unit, unitAmount = d.unitAmount, beat = if (d.bpm > 0f) d.beatLength else 0f, beatAt = d.parts?.drop ?: d.beatMs)
+        d.processor.params = fx.copy(bpm = (if (d.bpm > 0f) d.bpm else 120f).toInt()).let(d.ride::on).let(vibe::on)
             // Two songs at once are louder than one: room for both, or the peaks break up.
             .copy(trim = d.trim - if (sharing) 2.5f else 0f, small = small)
     }
@@ -1051,11 +1082,13 @@ class DjMixer(
             rolls = mix?.loops(beats).orEmpty().map { (a, b, long) -> DjPlan.Roll(begin + a * beat, begin + b * beat, long * beat) },
             hits = listOfNotNull(riser?.let { riseTo(f.end, begin, it) }),
             spinAt = if (mix == Mix.SPIN) f.end - Ending.SPIN.ms else -1f,
+            moves = mix?.oldMoves(begin, beat, beats).orEmpty(),
             cuts = turns.map { begin + it * beat }, after = ofOld(beats),
         ) { ms -> ofOld((ms - begin) / beat) }
         val shout = if (auto) brain.shout(to.style, now(), jokes, true)?.let(pads::pcm) else null
         to.plan = DjPlan(
             entry, entry + beats * step, hits = listOfNotNull(shout?.let { DjPlan.Hit(entry + beats * step, it, SHOUT) }),
+            moves = mix?.newMoves(entry, step, beats, random).orEmpty(),
             cuts = turns.map { entry + it * step }, before = if (to.isPlaying) DjRide() else DjRide(cut = 1f),
         ) { ms -> ofNew((ms - entry) / step) }
         fade = f
@@ -1086,7 +1119,7 @@ class DjMixer(
         val x = ((pos - f.at) / (f.end - f.at)).coerceIn(0f, 1f)
         share(f.started && x > 0f && x < 1f && f.mix?.apart != true)
         val end = if (f.to === b) 1f else 0f
-        val shown = if (f.mix?.apart == true || f.mix == Mix.BUILD) floor(x) else x
+        val shown = if (f.mix?.apart == true || f.mix == Mix.BUILD || f.mix == Mix.SCRATCH) floor(x) else x
         crossfader = f.slider + (end - f.slider) * shown
         // A little longer, for the last echo.
         if (over || pos >= f.end + TAIL_BEATS * f.beat) finishFade(f)
@@ -1102,6 +1135,7 @@ class DjMixer(
         seek(f.from, f.from.cueMs)
         stopSync(f.to)
         trickPhrase = Int.MIN_VALUE
+        fillPhrase = Int.MIN_VALUE
         brain.newSong()
     }
 
@@ -1131,13 +1165,19 @@ class DjMixer(
         val beat = parts.beatsAt(d.player.currentPosition)
         val phrase = floor(beat / SongParts.PHRASE).toInt()
         val at = beat - phrase * SongParts.PHRASE
+        val start = parts.drop + phrase * SongParts.PHRASE * parts.beat
+        if (at < 8f && phrase != fillPhrase && untilMix > (24 - at) * parts.beat) {
+            fillPhrase = phrase
+            val t = brain.fill(parts, phrase, d.style)
+            if (t != null && at + d.ahead() / parts.beat < 16 - t.beats) return startTrick(d, t, start + 16 * parts.beat, parts.beat)
+        }
         if (phrase == trickPhrase || at < 8f || at > 24f) return
         trickPhrase = phrase
         // The way out of a song is a trick of its own.
         if (untilMix < (SongParts.PHRASE - at + 8) * parts.beat) return
         val idea = brain.idea(parts, phrase, d.style, now(), jokes) ?: return
         if (at + d.ahead() / parts.beat > idea.trick.from) return
-        val to = parts.drop + (phrase + 1) * SongParts.PHRASE * parts.beat
+        val to = start + SongParts.PHRASE * parts.beat
         startTrick(d, idea.trick, to, parts.beat, listOfNotNull(idea.shout?.let(pads::pcm)?.let { DjPlan.Hit(to, it, SHOUT) }))
     }
 
@@ -1149,7 +1189,7 @@ class DjMixer(
         if (same || !d.isPlaying || d.ending != null || fade != null) return
         val soon = d.player.currentPosition + d.ahead()
         // A loop has to begin on its beat; the others may as well come in halfway.
-        val least = if (t.roll(t.from) > 0f) t.beats else t.beats * 0.6f
+        val least = if (t.whole) t.beats else t.beats * 0.6f
         startTrick(d, t, barAfter(d, soon + least * d.beatLength), d.beatLength)
     }
 
@@ -1157,7 +1197,7 @@ class DjMixer(
         trick = t; trickDeck = d
         trickFrom = to - t.beats * beat
         trickTo = to + t.tail * beat
-        d.plan = t.plan(to, beat, hits, pads.kit, pads.pcm(PartySfxBoard.Pad.RISER))
+        d.plan = t.plan(to, beat, hits, pads.kit, pads.pcm(PartySfxBoard.Pad.RISER), pads.voices.randomOrNull(random), random)
         Log.i("KlipzuDj", "trick $t until ${to.toLong()} ms${if (hits.isEmpty()) "" else ", with a shout"}")
     }
 

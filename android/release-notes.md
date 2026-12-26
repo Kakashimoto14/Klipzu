@@ -8,3 +8,8 @@ Klipzu 1.8.0 gives DJ Studio real sounds and puts you in charge of Auto DJ:
 - Songs you add play before the ones the DJ picked, in your order.
 - One button stops all sounds.
 - When YouTube refuses songs, Live DJ looks on SoundCloud first, tells you why songs are skipped, and brings back a song that is still on your phone instead of going silent.
+- Scratching sounds like a real record now: when you turn it by hand, and when the DJ does it.
+- New DJ tricks: scratch solo, scratching the song, cue juggle, stop and drop, reverse and loop out. The DJ also scratches the next song in.
+- DJ effects many DJs know: beat grid, cut, phaser, wah, bit crush, overdrive, spiral and noise rise, all in time with the beat.
+- Choose how the DJ remixes: Smooth, Skilled or Aggressive.
+- The filter and jet effects are stronger, cuts are cleaner, and the DJ's drums are recordings.

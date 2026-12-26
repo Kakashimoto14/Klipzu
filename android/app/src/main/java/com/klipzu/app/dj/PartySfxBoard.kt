@@ -186,6 +186,9 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
         this.scope = scope
         scope.launch(Dispatchers.IO) {
             File(app.cacheDir, "dj_sfx_v3").deleteRecursively()
+            voices = listOf("cut_yeah", "cut_ahh").mapNotNull { decode("dj/$it.ogg") }
+            val drums = listOf("kick", "clap", "hat").mapNotNull { decode("dj/$it.ogg") }
+            if (drums.size == 3) kit = DrumKit(drums[0], drums[1], drums[2])
             for (pad in DjBrain.sounds) decode(pad)?.let { kept[pad] = brief(it) }
         }
     }
@@ -279,23 +282,30 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
     internal fun pcm(pad: Pad): FloatArray? = kept[pad]
 
     /** Drums for the DJ's own beat. */
-    internal val kit by lazy { DrumKit(PadSounds.kick(), PadSounds.clap(), PadSounds.hat()) }
+    @Volatile internal var kit: DrumKit? = null
+        private set
+    /** Voices for the DJ to scratch. Empty until they're ready. */
+    @Volatile internal var voices: List<FloatArray> = emptyList()
+        private set
 
-    private fun reader(pad: Pad) = SoundReader { x -> assets.openFd(pad.asset).use { x.setDataSource(it.fileDescriptor, it.startOffset, it.length) } }
+    private fun reader(pad: Pad) = reader(pad.asset)
+    private fun reader(asset: String) = SoundReader { x -> assets.openFd(asset).use { x.setDataSource(it.fileDescriptor, it.startOffset, it.length) } }
 
     private fun cached(pad: Pad): FloatArray? = if (pad.bed) null else read.get(pad) ?: decode(pad)
 
-    private fun decode(pad: Pad): FloatArray? = try {
-        reader(pad).use { r ->
+    private fun decode(pad: Pad): FloatArray? = decode(pad.asset)?.also { read.put(pad, it) }
+
+    private fun decode(asset: String): FloatArray? = try {
+        reader(asset).use { r ->
             val all = ArrayList<FloatArray>()
             while (true) all += r.next() ?: break
-            check(r.rate == SAMPLE_RATE && r.channels == 1) { "${pad.asset} is ${r.rate} Hz with ${r.channels} channels" }
+            check(r.rate == SAMPLE_RATE && r.channels == 1) { "$asset is ${r.rate} Hz with ${r.channels} channels" }
             val pcm = FloatArray(all.sumOf { it.size })
             var at = 0
             for (x in all) { x.copyInto(pcm, at); at += x.size }
-            pcm.also { read.put(pad, it) }
+            pcm
         }
-    } catch (e: Exception) { Log.w("KlipzuDj", "$pad can't be read", e); null }
+    } catch (e: Exception) { Log.w("KlipzuDj", "$asset can't be read", e); null }
 
     /** Over a song, a sound has to be over soon. */
     private fun brief(pcm: FloatArray): FloatArray {

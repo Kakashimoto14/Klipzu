@@ -965,6 +965,31 @@ dj_bar_recording	DJ Studio is recording	Nagre-record ang DJ Studio
 dj_bar_stop	Stop the DJ	Ihinto ang DJ
 dj_slow_internet	The internet is too slow right now.	Masyadong mabagal ang internet ngayon.
 dj_live_next	Finding the next song…	Hinahanap ang susunod na kanta…
+dj_now_scratch_in	Scratching in the next song	Kinakaskas papasok ang susunod na kanta
+dj_now_cuts	Scratch solo	Scratch solo
+dj_now_scratch	Scratch	Scratch
+dj_now_juggle	Cue juggle	Cue juggle
+dj_now_record_stop	Stopping the record	Hinihinto ang plaka
+dj_trick_stop	Stop and drop	Stop and drop
+dj_now_reverse	Reverse	Reverse
+dj_end_loop	Loop out	Loop out
+dj_energy	How the DJ remixes	Paano mag-remix ang DJ
+dj_energy_smooth	Smooth	Banayad
+dj_energy_smooth_desc	Long, soft mixes and few effects.	Mahahaba at malalambot na mix, kaunting effect.
+dj_energy_skilled	Skilled	Bihasa
+dj_energy_skilled_desc	Scratches, cue juggling and drops where the music has room for them.	Scratch, cue juggle at drop kung saan bagay sa kanta.
+dj_energy_aggressive	Aggressive	Agresibo
+dj_energy_aggressive_desc	Something in almost every phrase: scratch battles, hard cuts and big drops. Calm songs stay calm.	Halos laging may ginagawa: scratch, biglang cut at malalaking drop. Kalmado pa rin ang kalmadong kanta.
+dj_units	DJ effects (in time with the beat)	Mga DJ effect (sabay sa beat)
+dj_unit_amount	Amount	Dami
+dj_unit_grid	Beat grid	Beat grid
+dj_unit_cut	Cut	Cut
+dj_unit_phaser	Phaser	Phaser
+dj_unit_wah	Wah	Wah
+dj_unit_crush	Bit crush	Bit crush
+dj_unit_drive	Overdrive	Overdrive
+dj_unit_spiral	Spiral	Spiral
+dj_unit_noise	Noise rise	Noise rise
 dj_youtube_rests	YouTube is refusing songs right now, so Klipzu looks on SoundCloud first.	Tinatanggihan ng YouTube ang mga kanta ngayon, kaya sa SoundCloud muna naghahanap ang Klipzu.
 dj_live_retry	%1$s Trying again…	%1$s Sinusubukan ulit…
 dj_on_phone	On this phone	Nasa phone mo

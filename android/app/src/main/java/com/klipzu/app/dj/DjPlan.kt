@@ -29,6 +29,8 @@ internal class DjPlan(
     val hits: List<Hit> = emptyList(),
     /** When the record is pulled back, or -1. */
     val spinAt: Float = -1f,
+    /** What a hand does to the record. */
+    val moves: List<Move> = emptyList(),
     /** Moments besides those of [rolls] and [hits] at which [hands] changes at once. */
     cuts: List<Float> = emptyList(),
     /** Before [from] and after [to]. */
@@ -40,9 +42,12 @@ internal class DjPlan(
     class Roll(val from: Float, val to: Float, val length: Float)
 
     /** A sound that starts at [at], at [PartySfxBoard.SAMPLE_RATE]. */
-    class Hit(val at: Float, val pcm: FloatArray, val gain: Float)
+    class Hit(val at: Float, val pcm: FloatArray, val gain: Float, /** Scratches the sound instead of just playing it. */ val hand: DjHand? = null)
 
-    private val turns = (cuts + from + to + spinAt + rolls.flatMap { listOf(it.from, it.to) } + hits.map { it.at }).filter { it >= 0f }.distinct().sorted().toFloatArray()
+    /** A hand that takes the record at [at] ms. */
+    class Move(val at: Float, val hand: DjHand)
+
+    private val turns = (cuts + from + to + spinAt + rolls.flatMap { listOf(it.from, it.to) } + hits.map { it.at } + moves.map { it.at }).filter { it >= 0f }.distinct().sorted().toFloatArray()
 
     fun at(ms: Float): DjRide = when { ms < from -> before; ms >= to -> after; else -> hands(ms) }
 

@@ -519,6 +519,13 @@ private fun FxPanel(mixer: DjMixer) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Vibe.entries.forEach { v -> Chip(stringResource(v.label), mixer.vibe == v, MaterialTheme.colorScheme.primary) { mixer.changeVibe(v) } }
         }
+        PanelLabel(stringResource(R.string.dj_units))
+        DjUnit.entries.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                row.forEach { u -> DjButton({ mixer.useUnit(on, if (shown.unit == u) null else u, shown.unitAmount) }, Modifier.weight(1f).height(48.dp), stringResource(u.label), on = shown.unit == u, accent = accent) }
+            }
+        }
+        LabeledSlider(stringResource(R.string.dj_unit_amount), shown.unitAmount, { mixer.useUnit(on, shown.unit, it) }, accent)
         fun edit(change: (DjFxParams) -> DjFxParams) = mixer.editFx(on, null, change)
         Row(Modifier.fillMaxWidth()) {
             val m = Modifier.weight(1f)
@@ -747,6 +754,11 @@ private fun AutoDjPanel(mixer: DjMixer, online: DjOnline, actions: DjActions) {
         SwitchRow(stringResource(R.string.dj_remix), stringResource(R.string.dj_remix_desc), mixer.remix) { mixer.remix = it }
         if (mixer.remix) SwitchRow(stringResource(R.string.dj_jokes), stringResource(R.string.dj_jokes_desc), mixer.jokes) { mixer.jokes = it }
         if (mixer.remix) {
+            PanelLabel(stringResource(R.string.dj_energy))
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                DjEnergy.entries.forEach { e -> DjButton({ mixer.changeEnergy(e) }, Modifier.weight(1f), stringResource(e.label), on = mixer.energy == e, accent = MaterialTheme.colorScheme.primary) }
+            }
+            Text(stringResource(mixer.energy.about), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
             PanelLabel(stringResource(R.string.dj_length))
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 SongLength.entries.forEach { l -> DjButton({ mixer.songLength = l }, Modifier.weight(1f), stringResource(l.label), on = mixer.songLength == l, accent = MaterialTheme.colorScheme.primary) }
