@@ -338,6 +338,9 @@ class DjMixer(
     /** The speaker you chose for the music, by its id, or null for the one Android picks. */
     var output by mutableStateOf<Int?>(null)
         private set
+    /** Split-Cue Headphone PFL: Mono Master on Left, Mono Cue (off-crossfader deck) on Right. */
+    var splitCue by mutableStateOf(false)
+        private set
     private var outputDevice: AudioDeviceInfo? = null
     /** Where the music is sent now, or null for where Android wants it. */
     private var sentTo: AudioDeviceInfo? = null
@@ -1012,10 +1015,6 @@ class DjMixer(
 
     /** Switches a DJ effect on or off, or sets how much of it there is. */
     fun useUnit(on: List<Deck>, unit: DjUnit?, amount: Float) = on.forEach { d -> d.unit = unit; d.unitAmount = amount; pushFx(d) }
-
-    /** Split-Cue Headphone PFL: Mono Master on Left, Mono Cue (off-crossfader deck) on Right. */
-    var splitCue by mutableStateOf(false)
-        private set
 
     fun toggleSplitCue() {
         splitCue = !splitCue
