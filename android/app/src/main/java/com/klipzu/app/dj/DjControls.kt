@@ -481,27 +481,50 @@ internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier:
                 lines[1] = FloatArray(n * 4 + 256)
                 lines[2] = FloatArray(n * 4 + 256)
             }
-            for (i in 0 until n) {
-                val px = x((first + i) * step)
-                val h = (peaks[first + i].toInt() and 255) / 255f * mid * 0.94f + 1f
-                val l = (bass[first + i].toInt() and 255) / 255f * h
-                val o = i * 4
-                lines[0][o] = px; lines[0][o + 1] = mid - h; lines[0][o + 2] = px; lines[0][o + 3] = mid + h
-                lines[1][o] = px; lines[1][o + 1] = mid - l; lines[1][o + 2] = px; lines[1][o + 3] = mid + l
-                if (hasHighs) {
-                    val hi = (highs!![first + i].toInt() and 255) / 255f * h * 0.52f
-                    lines[2][o] = px; lines[2][o + 1] = mid - hi; lines[2][o + 2] = px; lines[2][o + 3] = mid + hi
-                }
-            }
             val w = (step / window * size.width * 0.72f).coerceAtLeast(1f)
-            drawIntoCanvas {
-                if (hasHighs) {
-                    midPaint.strokeWidth = w; bassPaint.strokeWidth = w; highPaint.strokeWidth = w
-                    it.nativeCanvas.drawLines(lines[0], 0, n * 4, midPaint)
-                    it.nativeCanvas.drawLines(lines[1], 0, n * 4, bassPaint)
-                    it.nativeCanvas.drawLines(lines[2], 0, n * 4, highPaint)
-                } else {
-                    soft.strokeWidth = w; strong.strokeWidth = w
+            if (hasHighs) {
+                // Zero-overdraw 3-color Pioneer CDJ / VirtualDJ waveform: each bar drawn once in its dominant band.
+                var nMid = 0; var nBass = 0; var nHigh = 0
+                val hiArr = highs!!
+                for (i in 0 until n) {
+                    val idx = first + i
+                    val px = x(idx * step)
+                    val pk = (peaks[idx].toInt() and 255)
+                    val h = pk / 255f * mid * 0.94f + 1f
+                    val bVal = bass[idx].toInt() and 255
+                    val hVal = hiArr[idx].toInt() and 255
+                    when {
+                        bVal >= 135 && bVal >= hVal -> {
+                            lines[1][nBass] = px; lines[1][nBass + 1] = mid - h; lines[1][nBass + 2] = px; lines[1][nBass + 3] = mid + h
+                            nBass += 4
+                        }
+                        hVal >= 145 && hVal > bVal -> {
+                            lines[2][nHigh] = px; lines[2][nHigh + 1] = mid - h; lines[2][nHigh + 2] = px; lines[2][nHigh + 3] = mid + h
+                            nHigh += 4
+                        }
+                        else -> {
+                            lines[0][nMid] = px; lines[0][nMid + 1] = mid - h; lines[0][nMid + 2] = px; lines[0][nMid + 3] = mid + h
+                            nMid += 4
+                        }
+                    }
+                }
+                midPaint.strokeWidth = w; bassPaint.strokeWidth = w; highPaint.strokeWidth = w
+                drawIntoCanvas {
+                    if (nMid > 0) it.nativeCanvas.drawLines(lines[0], 0, nMid, midPaint)
+                    if (nBass > 0) it.nativeCanvas.drawLines(lines[1], 0, nBass, bassPaint)
+                    if (nHigh > 0) it.nativeCanvas.drawLines(lines[2], 0, nHigh, highPaint)
+                }
+            } else {
+                for (i in 0 until n) {
+                    val px = x((first + i) * step)
+                    val h = (peaks[first + i].toInt() and 255) / 255f * mid * 0.94f + 1f
+                    val l = (bass[first + i].toInt() and 255) / 255f * h
+                    val o = i * 4
+                    lines[0][o] = px; lines[0][o + 1] = mid - h; lines[0][o + 2] = px; lines[0][o + 3] = mid + h
+                    lines[1][o] = px; lines[1][o + 1] = mid - l; lines[1][o + 2] = px; lines[1][o + 3] = mid + l
+                }
+                soft.strokeWidth = w; strong.strokeWidth = w
+                drawIntoCanvas {
                     it.nativeCanvas.drawLines(lines[0], 0, n * 4, soft)
                     it.nativeCanvas.drawLines(lines[1], 0, n * 4, strong)
                 }
