@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12+: the same choice as backup_rules.xml for cloud backup and for moving to a new phone. -->
 <data-extraction-rules>
-    <cloud-backup>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
         <include domain="file" path="datastore/settings.preferences_pb" />
         <include domain="database" path="klipzu.db" />
         <include domain="database" path="klipzu.db-wal" />

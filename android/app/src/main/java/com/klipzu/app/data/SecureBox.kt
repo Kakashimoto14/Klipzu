@@ -20,9 +20,16 @@ object SecureBox {
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
 
+    @Volatile private var cachedKey: SecretKey? = null
+
+    @Synchronized
     fun key(): SecretKey {
+        cachedKey?.let { return it }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
+            cachedKey = it.secretKey
+            return it.secretKey
+        }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -30,7 +37,7 @@ object SecureBox {
             .setKeySize(256)
             .build()
         gen.init(spec)
-        return gen.generateKey()
+        return gen.generateKey().also { cachedKey = it }
     }
 
     /** version byte + 12-byte IV + ciphertext with its GCM tag. */

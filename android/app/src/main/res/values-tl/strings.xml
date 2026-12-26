@@ -1022,4 +1022,14 @@
     <string name="dj_mic_plays_on">Dito tutunog ang boses ko</string>
     <string name="dj_with_music">Kasama ng musika</string>
     <string name="dj_mic_bluetooth">Habang naka-on ang Bluetooth mic, tunog-tawag ang lahat sa headset na iyon. Mas maganda ang tunog ng musika kapag mic ng phone ang gamit.</string>
+    <string name="dj_unit_dub_echo">Dub echo</string>
+    <string name="dj_unit_filter_roll">Filter roll</string>
+    <string name="dj_unit_mobius">Mobius</string>
+    <string name="dj_unit_space">Space</string>
+    <string name="dj_now_drop_swap">Palit-drop</string>
+    <string name="dj_now_wash_out">Wash out</string>
+    <string name="dj_now_filter_roll">Filter roll</string>
+    <string name="dj_now_dub_echo">Dub echo</string>
+    <string name="dj_beat_layer">Live DJ Beat</string>
+    <string name="dj_beat_layer_desc">Magdagdag ng tugmang drum beat na sabay sa tempo at genre ng tugtog.</string>
 </resources>

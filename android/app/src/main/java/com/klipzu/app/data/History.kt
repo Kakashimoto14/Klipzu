@@ -6,9 +6,11 @@ import android.util.Log
 import com.klipzu.app.db.DownloadEntity
 import com.klipzu.app.db.KlipzuDb
 import com.klipzu.app.engine.OwnSiteCookies.Companion.withoutCookies
+import com.klipzu.app.widget.KlipzuWidget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -16,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -122,21 +126,29 @@ data class DownloadItem(
  */
 object History {
     private const val TAG = "KlipzuHistory"
+    private const val WIDGET_THROTTLE_MS = 3_000L
     internal val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _items = MutableStateFlow<List<DownloadItem>>(emptyList())
     val items: StateFlow<List<DownloadItem>> = _items
     private val loaded = CompletableDeferred<Unit>()
     private var db: KlipzuDb? = null
+    @Volatile private var appContext: Context? = null
     private val dirty = Channel<String>(Channel.UNLIMITED)
     private val deleted = Channel<List<String>>(Channel.UNLIMITED)
+    private val writeMutex = Mutex()
+    private val pendingUpserts = LinkedHashSet<String>()
+    private val pendingDeletes = LinkedHashSet<String>()
     @Volatile private var started = false
+    @Volatile private var lastWidgetRefresh = 0L
+    private var widgetJob: Job? = null
 
     /** Loads the list (moving an old history.json into the database once). Returns at once. */
     fun load(context: Context) {
         if (started) return
         started = true
         val app = context.applicationContext
+        appContext = app
         scope.launch {
             try {
                 val database = KlipzuDb.get(app).also { db = it }
@@ -146,9 +158,10 @@ object History {
                 // Klipzu 1.5.0 and older saved some downloads with their sign-in cookies: take them out.
                 val restored = saved.map { it.withoutCookies() }
                 val leaky = saved.zip(restored).filter { (old, clean) -> old != clean }.map { it.second.id }.toSet()
-                _items.value = Queue.recoverAfterRestart(restored)
+                val recovered = Queue.recoverAfterRestart(restored)
+                _items.update { existing -> existing + recovered.filter { r -> existing.none { it.id == r.id } } }
                 val before = restored.associate { it.id to it.status }
-                dao.upsert(_items.value.filter { it.id in leaky || it.status != before[it.id] }.map(::entity))
+                dao.upsert(recovered.filter { it.id in leaky || it.status != before[it.id] }.map(::entity))
                 // Rewritten rows leave their old text in the file's free space until it is compacted.
                 if (leaky.isNotEmpty()) runCatching { database.compact() }.onFailure { Log.w(TAG, "couldn't compact the database", it) }
             } catch (t: Throwable) {
@@ -163,6 +176,13 @@ object History {
     /** Waits for [load] to finish (the queue must know what's saved before it starts anything). */
     suspend fun awaitLoaded() = loaded.await()
 
+    /** Persists all pending in-memory changes to disk immediately. */
+    suspend fun flush() {
+        if (!started) return
+        awaitLoaded()
+        persistPending()
+    }
+
     private suspend fun migrateLegacy(context: Context, database: KlipzuDb) {
         val f = File(context.filesDir, "history.json")
         if (!f.exists()) return
@@ -176,21 +196,54 @@ object History {
 
     /** Writes changed items in batches: at most a few writes a second however fast progress moves. */
     private suspend fun writer() {
-        val dao = db?.downloads() ?: return
-        val pending = LinkedHashSet<String>()
+        if (db == null) return
         while (true) {
-            pending += dirty.receive()
+            val first = dirty.receive()
             delay(400)
-            while (true) pending += dirty.tryReceive().getOrNull() ?: break
-            val gone = buildList { while (true) addAll(deleted.tryReceive().getOrNull() ?: break) }
-            runCatching {
-                if (gone.isNotEmpty()) dao.delete(gone)
-                val byId = _items.value.associateBy { it.id }
-                val rows = pending.mapNotNull { byId[it] }.map(::entity)
-                if (rows.isNotEmpty()) dao.upsert(rows)
-            }.onFailure { Log.w(TAG, "history write failed", it) }
-            pending.clear()
+            var ok = persistPending(first)
+            var retries = 0
+            while (!ok && retries < 5) {
+                retries++
+                delay(1500L * retries)
+                ok = persistPending()
+            }
         }
+    }
+
+    private suspend fun persistPending(initialDirty: String? = null): Boolean = writeMutex.withLock {
+        val dao = db?.downloads() ?: return true
+        initialDirty?.let { pendingUpserts += it }
+        while (true) pendingUpserts += dirty.tryReceive().getOrNull() ?: break
+        while (true) pendingDeletes += deleted.tryReceive().getOrNull() ?: break
+        if (pendingDeletes.isEmpty() && pendingUpserts.isEmpty()) return true
+
+        var allOk = true
+        if (pendingDeletes.isNotEmpty()) {
+            val toDelete = pendingDeletes.toList()
+            runCatching {
+                toDelete.chunked(500).forEach { dao.delete(it) }
+            }.onSuccess {
+                pendingDeletes.removeAll(toDelete.toSet())
+                pendingUpserts.removeAll(toDelete.toSet())
+            }.onFailure {
+                allOk = false
+                Log.w(TAG, "history delete failed", it)
+            }
+        }
+        if (pendingUpserts.isNotEmpty()) {
+            val toUpsert = pendingUpserts.toList()
+            val byId = _items.value.associateBy { it.id }
+            val rows = toUpsert.mapNotNull { byId[it] }.map(::entity)
+            runCatching {
+                if (rows.isNotEmpty()) dao.upsert(rows)
+            }.onSuccess {
+                pendingUpserts.removeAll(toUpsert.toSet())
+            }.onFailure {
+                allOk = false
+                Log.w(TAG, "history upsert failed", it)
+            }
+        }
+        allOk
     }
 
     internal fun entity(item: DownloadItem) = DownloadEntity(
@@ -200,21 +253,47 @@ object History {
 
     private fun touched(id: String) { dirty.trySend(id) }
 
+    private fun scheduleWidgetRefresh() {
+        val ctx = appContext ?: return
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastWidgetRefresh
+        if (elapsed >= WIDGET_THROTTLE_MS) {
+            lastWidgetRefresh = now
+            scope.launch { KlipzuWidget.refresh(ctx) }
+        } else if (widgetJob?.isActive != true) {
+            widgetJob = scope.launch {
+                delay(WIDGET_THROTTLE_MS - elapsed)
+                lastWidgetRefresh = System.currentTimeMillis()
+                KlipzuWidget.refresh(ctx)
+            }
+        }
+    }
+
     fun add(item: DownloadItem) {
         _items.update { listOf(item) + it }
         touched(item.id)
+        scheduleWidgetRefresh()
     }
 
     fun get(id: String): DownloadItem? = _items.value.firstOrNull { it.id == id }
 
     fun update(id: String, block: (DownloadItem) -> DownloadItem) {
         var changed = false
+        var statusChanged = false
         _items.update { list ->
             list.map {
-                if (it.id == id) block(it).let { n -> if (n != it) { changed = true; n.copy(updatedAt = System.currentTimeMillis()) } else it } else it
+                if (it.id == id) {
+                    val n = block(it)
+                    if (n != it) {
+                        changed = true
+                        if (n.status != it.status) statusChanged = true
+                        n.copy(updatedAt = System.currentTimeMillis())
+                    } else it
+                } else it
             }
         }
         if (changed) touched(id)
+        if (statusChanged) scheduleWidgetRefresh()
     }
 
     /** Takes items off the list. Their files stay on the phone. */
@@ -222,7 +301,8 @@ object History {
         if (ids.isEmpty()) return
         _items.update { list -> list.filterNot { it.id in ids } }
         deleted.trySend(ids.toList())
-        ids.forEach(::touched)
+        ids.firstOrNull()?.let(::touched)
+        scheduleWidgetRefresh()
     }
 
     /** Clears finished, failed and cancelled items from the list (not the files). */

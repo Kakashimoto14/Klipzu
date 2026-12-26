@@ -20,7 +20,10 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
     /** Frames remembered so far; the newest is number written - 1. */
     private var written = 0L
 
-    @Volatile private var wanted = Mode.NONE
+    private val wantedRef = java.util.concurrent.atomic.AtomicReference(Mode.NONE)
+    private var wanted: Mode
+        get() = wantedRef.get()
+        set(v) { wantedRef.set(v) }
     /** How far the hand moved the record since it was grabbed, in frames of the song. */
     @Volatile private var moved = 0f
 
@@ -32,6 +35,8 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
     private var loud = 1f
     /** The fader, for a hand that has one. */
     private var gate = 1f
+    private val loudAlpha = (1.0 - kotlin.math.exp(-1.0 / (0.0022 * sampleRate))).toFloat()
+    private val gateAlpha = (1.0 - kotlin.math.exp(-1.0 / (0.0015 * sampleRate))).toFloat()
     @Volatile private var planned: DjHand? = null
     private var playing: DjHand? = null
     /** What played before a jump to another place, for as long as it's still fading. */
@@ -50,7 +55,7 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
     /** Moves the record the way [hand] says, from the next frame on, and then lets go. Call it on the audio thread. */
     internal fun play(hand: DjHand) { planned = hand; wanted = Mode.PLAN }
     /** Ends [play], but nothing you do yourself. */
-    internal fun endPlay() { if (wanted == Mode.PLAN) wanted = Mode.NONE }
+    internal fun endPlay() { wantedRef.compareAndSet(Mode.PLAN, Mode.NONE) }
 
     /** True when [process] would change the sound. */
     fun busy() = wanted != Mode.NONE || mode != Mode.NONE
@@ -58,8 +63,8 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
     /** Another song. Call it on the audio thread. */
     fun clear() { written = 0; mode = Mode.NONE; wanted = Mode.NONE; mix = 0f; ghost = 0 }
 
-    fun remember(buf: FloatArray, frames: Int) {
-        for (f in 0 until frames) push(buf, f * channels)
+    fun remember(buf: FloatArray, frames: Int, fromFrame: Int = 0) {
+        for (f in fromFrame until fromFrame + frames) push(buf, f * channels)
     }
 
     private fun push(buf: FloatArray, o: Int) {
@@ -73,7 +78,9 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
             val o = f * channels
             push(buf, o)
             val newest = written - 1
-            if (wanted == Mode.PLAN && mode == Mode.PLAN && playing === planned && since > planned!!.ms * sampleRate / 1000) wanted = Mode.NONE
+            if (mode == Mode.PLAN && playing === planned && since > planned!!.ms * sampleRate / 1000) {
+                wantedRef.compareAndSet(Mode.PLAN, Mode.NONE)
+            }
             val want = wanted
             if (want != mode && (want != Mode.NONE || mix <= 0f) || want == Mode.PLAN && playing !== planned) {
                 if (mode == Mode.NONE) { at = newest.toDouble(); speed = 1.0; loud = 1f; gate = 1f }
@@ -81,7 +88,7 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
                 playing = planned
                 grabbedAt = if (mode == Mode.PLAN) newest.toDouble() else at
                 since = 0
-                if (mode == Mode.NONE) { ghost = 0; remember(buf.copyOfRange((f + 1) * channels, frames * channels), frames - f - 1); return }
+                if (mode == Mode.NONE) { ghost = 0; remember(buf, frames - f - 1, f + 1); return }
             }
             mix = (mix + if (want != Mode.NONE) FADE else -FADE).coerceIn(0f, 1f)
             val oldest = maxOf(0L, written - size + 64).toDouble()
@@ -115,8 +122,8 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
                 at = min(at, newest.toDouble())
             }
             since++
-            loud += (DjScratch.loudness(speed) - loud) * 0.01f
-            gate += ((if (shut) 0f else 1f) - gate) * 0.015f
+            loud += (DjScratch.loudness(speed) - loud) * loudAlpha
+            gate += ((if (shut) 0f else 1f) - gate) * gateAlpha
             for (c in 0 until channels) {
                 var s = if (loud * gate < 0.0005f) 0f else DjNeedle.read(ring, size, channels, c, at, speed, oldest.toLong(), newest) * loud
                 if (ghost > 0) s += (DjNeedle.read(ring, size, channels, c, ghostAt.coerceIn(oldest, newest.toDouble()), ghostSpeed, oldest.toLong(), newest) - s) * ghost / GHOST

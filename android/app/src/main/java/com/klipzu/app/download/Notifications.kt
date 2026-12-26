@@ -81,12 +81,13 @@ object Notifications {
 
     fun finished(context: Context, item: DownloadItem) {
         if (!canPost(context)) return
+        val notifId = 1000 + ((item.id.hashCode() and 0x7FFF_FFFF) % 1_000_000)
         val open = item.firstUri?.let { uri ->
             PendingIntent.getActivity(
-                context, item.id.hashCode(),
+                context, notifId,
                 Intent(Intent.ACTION_VIEW).setDataAndType(uri, item.files.first().mime)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         } ?: openApp(context)
         val failed = item.status == Status.FAILED
@@ -98,7 +99,7 @@ object Notifications {
             .setContentIntent(if (failed) openApp(context) else open)
             .setAutoCancel(true)
             .build()
-        post(context, item.id.hashCode(), n)
+        post(context, notifId, n)
     }
 
     /** A copied link was downloaded on its own (Settings > Clipboard): say so, never silently. */

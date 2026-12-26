@@ -316,4 +316,50 @@ class DjSoundTest {
         second.write(voice, FloatArray(4_800) { 0.5f }, 4_800, 1, 48_000, 1f, 0)
         assertTrue(second.take(24_000).any { it > 10_000 })
     }
+
+    @Test fun everyProDjFxUnitIsFiniteAndCleanWhenSwitched() {
+        val dsp = DjDsp(48_000, 2)
+        val units = com.klipzu.app.dj.DjUnit.entries
+        for (u in units) {
+            val buf = FloatArray(4_096 * 2) { i -> (0.35 * sin(2 * PI * 440.0 * (i / 2) / 48_000)).toFloat() }
+            dsp.process(buf, 4_096, DjFxParams(unit = u, unitAmount = 0.75f, bpm = 128, beat = 468.75f))
+            assertTrue("$u produced non-finite sample", buf.all { it.isFinite() && abs(it) <= 1.0f })
+        }
+        // Switching directly into NOISE from another unit (previously caused NaN via unreset count).
+        val noiseBuf = FloatArray(4_096 * 2) { i -> (0.35 * sin(2 * PI * 220.0 * (i / 2) / 48_000)).toFloat() }
+        dsp.process(noiseBuf, 4_096, DjFxParams(unit = com.klipzu.app.dj.DjUnit.NOISE, unitAmount = 0.85f, bpm = 128, beat = 468.75f))
+        assertTrue("NOISE after switch must be finite", noiseBuf.all { it.isFinite() && abs(it) <= 1.0f })
+    }
+
+    @Test fun camelotCompatibilityScoresExactAdjacentAndEnergyBoost() {
+        assertEquals(0, com.klipzu.app.dj.DjKey.compatibility(0, 0))
+        assertEquals(1, com.klipzu.app.dj.DjKey.compatibility(0, 7)) // 8B -> 9B (+1 Camelot)
+        assertEquals(2, com.klipzu.app.dj.DjKey.compatibility(0, 2)) // 8B -> 10B (+2 energy boost)
+        assertEquals(3, com.klipzu.app.dj.DjKey.compatibility(0, 1)) // clash
+        assertEquals(-1, com.klipzu.app.dj.DjKey.bestShift(1, 0, 1))
+    }
+
+    @Test fun djBrainLearnsMixAndTrickPreferences() {
+        val brain = com.klipzu.app.dj.DjBrain(Random(42))
+        brain.learnMix(com.klipzu.app.dj.Mix.DROP_SWAP, 1.5f)
+        brain.learnMix(com.klipzu.app.dj.Mix.BLEND, -0.6f)
+        assertTrue(brain.mixWeight(com.klipzu.app.dj.Mix.DROP_SWAP) > brain.mixWeight(com.klipzu.app.dj.Mix.BLEND))
+        brain.learnTrick(com.klipzu.app.dj.Trick.FILTER_ROLL, 1.2f)
+        assertTrue(brain.trickWeight(com.klipzu.app.dj.Trick.FILTER_ROLL) > 2.0f)
+    }
+
+    @Test fun genreDrumKitAndScratchProduceValidPatternsForEveryStyle() {
+        val kit = com.klipzu.app.dj.DrumKit.synth()
+        val voice = com.klipzu.app.dj.DrumKit.scratchVoice()
+        assertTrue(kit.kick.isNotEmpty() && kit.clap.isNotEmpty() && kit.hat.isNotEmpty() && voice.isNotEmpty())
+        for (style in com.klipzu.app.dj.DjStyle.entries) {
+            val hits = kit.pattern(0f, 468.75f, 16, style)
+            assertTrue("$style drum pattern should have hits", hits.isNotEmpty())
+            assertTrue("$style drum hits in range", hits.all { it.at >= 0f && it.gain in 0f..1f })
+            val solo = com.klipzu.app.dj.DjScratch.solo(468.75f, 500f, Random(1), style = style)
+            assertTrue("$style solo duration positive", solo.ms > 0f)
+            val songScratch = com.klipzu.app.dj.DjScratch.song(468.75f, Random(1), style = style)
+            assertTrue("$style song scratch duration positive", songScratch.ms > 0f)
+        }
+    }
 }

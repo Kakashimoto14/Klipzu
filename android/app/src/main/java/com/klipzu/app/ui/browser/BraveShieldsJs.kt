@@ -67,9 +67,12 @@ object BraveShieldsJs {
         blockPopups: Boolean,
     ): String {
         val cssLiteral = jsQuote(css)
+        val oauthArrayLiteral = AdBlockEngine.OAUTH_ALLOW_HOSTS.joinToString(prefix = "[", postfix = "]") { jsQuote(it) }
         return """
             (function() {
               try {
+                window.__klipzuShieldsActive = true;
+
                 // 1. Inject or update Brave-style cosmetic hiding stylesheet
                 var css = $cssLiteral;
                 if (css && css.length > 0) {
@@ -152,7 +155,7 @@ object BraveShieldsJs {
                       var origJsonParse = JSON.parse;
                       JSON.parse = function(text, reviver) {
                         var parsed = origJsonParse.call(JSON, text, reviver);
-                        if (parsed && typeof parsed === 'object' && ('adPlacements' in parsed || 'playerAds' in parsed || 'adSlots' in parsed || 'playerResponse' in parsed)) {
+                        if (window.__klipzuShieldsActive && parsed && typeof parsed === 'object' && ('adPlacements' in parsed || 'playerAds' in parsed || 'adSlots' in parsed || 'playerResponse' in parsed)) {
                           pruneYoutubeAds(parsed, 0);
                         }
                         return parsed;
@@ -168,6 +171,7 @@ object BraveShieldsJs {
                     var origFetch = window.fetch;
                     window.fetch = function(input, init) {
                       try {
+                        if (!window.__klipzuShieldsActive) return origFetch.apply(window, arguments);
                         var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
                         if (reqUrl && AD_NET_RE.test(reqUrl)) {
                           var isXml = /vast|vmap|gampad|xml/i.test(reqUrl);
@@ -182,7 +186,7 @@ object BraveShieldsJs {
                             try {
                               var origJson = res.json.bind(res);
                               res.json = function() {
-                                return origJson().then(function(data) { return pruneYoutubeAds(data, 0); });
+                                return origJson().then(function(data) { return window.__klipzuShieldsActive ? pruneYoutubeAds(data, 0) : data; });
                               };
                             } catch (_) {}
                             return res;
@@ -203,7 +207,7 @@ object BraveShieldsJs {
                       return origXhrOpen.apply(this, arguments);
                     };
                     XMLHttpRequest.prototype.send = function() {
-                      if (this.__klUrl && AD_NET_RE.test(this.__klUrl)) {
+                      if (window.__klipzuShieldsActive && this.__klUrl && AD_NET_RE.test(this.__klUrl)) {
                         var self = this;
                         var isXml = /vast|vmap|gampad|xml/i.test(this.__klUrl);
                         var body = isXml ? EMPTY_VAST : '{}';
@@ -214,8 +218,17 @@ object BraveShieldsJs {
                           Object.defineProperty(self, 'response', { value: body, configurable: true });
                         } catch (_) {}
                         setTimeout(function() {
-                          try { if (typeof self.onreadystatechange === 'function') self.onreadystatechange(); } catch (_) {}
-                          try { if (typeof self.onload === 'function') self.onload(); } catch (_) {}
+                          try {
+                            if (typeof self.dispatchEvent === 'function' && typeof Event === 'function') {
+                              self.dispatchEvent(new Event('readystatechange'));
+                              self.dispatchEvent(new Event('load'));
+                              self.dispatchEvent(new Event('loadend'));
+                            } else {
+                              if (typeof self.onreadystatechange === 'function') self.onreadystatechange();
+                              if (typeof self.onload === 'function') self.onload();
+                              if (typeof self.onloadend === 'function') self.onloadend();
+                            }
+                          } catch (_) {}
                         }, 0);
                         return;
                       }
@@ -227,7 +240,7 @@ object BraveShieldsJs {
                   if (navigator && typeof navigator.sendBeacon === 'function') {
                     var origBeacon = navigator.sendBeacon.bind(navigator);
                     navigator.sendBeacon = function(url, data) {
-                      if (typeof url === 'string' && (AD_NET_RE.test(url) || /analytics|telemetry|pixel|track|beacon|metrics|collect/i.test(url))) {
+                      if (window.__klipzuShieldsActive && typeof url === 'string' && (AD_NET_RE.test(url) || /analytics|telemetry|pixel|track|beacon|metrics|collect/i.test(url))) {
                         return true;
                       }
                       return origBeacon(url, data);
@@ -287,12 +300,13 @@ object BraveShieldsJs {
                     }
                   } catch (_) {}
 
-                  // 2g. Guard window.open against popunders & cross-site ad tabs
+                  // 2g. Guard window.open against popunders & cross-site ad tabs (synced with AdBlockEngine.OAUTH_ALLOW_HOSTS)
                   if (${if (blockPopups) "true" else "false"} && typeof window.open === 'function') {
                     var origOpen = window.open;
-                    var oauthHosts = ['accounts.google.com', 'appleid.apple.com', 'login.microsoftonline.com', 'facebook.com', 'github.com'];
+                    var oauthHosts = $oauthArrayLiteral;
                     window.open = function(url, name, specs) {
                       try {
+                        if (!window.__klipzuShieldsActive) return origOpen.apply(window, arguments);
                         if (!url || url === 'about:blank') return { closed: true, close: noop, focus: noop, blur: noop, document: { write: noop, close: noop } };
                         var u = new URL(String(url), location.href);
                         var isSameHost = u.hostname === location.hostname || u.hostname.endsWith('.' + location.hostname);
@@ -306,11 +320,12 @@ object BraveShieldsJs {
                   }
                 }
 
-                // 3. Sweep active in-player video ads, ad iframes, & clickjacking overlays
+                // 3. Sweep active in-player video ads (fast, zero reflow) & ad overlays (mutation-driven only)
                 var aggressive = ${if (aggressive) "true" else "false"};
                 var AD_SRC_RE = /(doubleclick|googlesyndication|imasdk|vast|vmap|vpaid|preroll|midroll|postroll|ad_video|videoad|video_ad|adcreative|ad_creative|exoclick|exosrv|exdynsrv|realsrv|magsrv|pemsrv|tsyndicate|adsterra|cpmrate|cpmgate|popads|juicyads|trafficjunky|trafficstars|springserve|spotx|fwmrm|oad=)/i;
 
-                function sweepAds() {
+                function sweepVideoAds() {
+                  if (!window.__klipzuShieldsActive) return 0;
                   var count = 0;
                   try {
                     // 3a. Click any skip-ad button across YouTube, JWPlayer, FluidPlayer, Video.js, Dailymotion
@@ -320,8 +335,8 @@ object BraveShieldsJs {
                       try { skipBtns[b].click(); count++; } catch (_) {}
                     }
 
-                    // 3b. Instantly fast-forward any playing video ad (YouTube, JW, VideoJS, FluidPlayer, or ad-URL <video>)
-                    var adVideos = document.querySelectorAll('.ad-showing video, .ad-interrupting video, .jw-flag-ads video, .vjs-ad-playing video, .fluid_ad_playing video, video');
+                    // 3b. Instantly fast-forward any playing video ad (no getComputedStyle reflows)
+                    var adVideos = document.querySelectorAll('video');
                     for (var vIdx = 0; vIdx < adVideos.length; vIdx++) {
                       var vid = adVideos[vIdx];
                       var inAdWrap = vid.closest && vid.closest('.ad-showing, .ad-interrupting, .jw-flag-ads, .vjs-ad-playing, .fluid_ad_playing, .ima-ad-container, .video-ad');
@@ -342,16 +357,22 @@ object BraveShieldsJs {
                         } catch (_) {}
                       }
                     }
+                  } catch (_) {}
+                  return count;
+                }
 
-                    // 3c. Remove third-party ad iframes & transparent clickjacking overlays over video players
+                function sweepOverlays() {
+                  if (!window.__klipzuShieldsActive) return 0;
+                  var count = sweepVideoAds();
+                  try {
+                    // 3c. Remove third-party ad iframes & transparent clickjacking overlays (DOM mutation / initial only)
                     if (aggressive && document.body) {
                       var vw = window.innerWidth || 360;
-                      var vh = window.innerHeight || 640;
 
-                      // Block stacked ad iframes
                       var iframes = document.querySelectorAll('iframe');
-                      for (var f = 0; f < iframes.length && f < 60; f++) {
+                      for (var f = 0; f < iframes.length && f < 40; f++) {
                         var ifr = iframes[f];
+                        if (ifr.dataset && ifr.dataset.klShieldChecked) continue;
                         var isrc = ifr.getAttribute('src') || '';
                         if (isrc && AD_SRC_RE.test(isrc)) {
                           ifr.style.setProperty('display', 'none', 'important');
@@ -359,14 +380,18 @@ object BraveShieldsJs {
                           try { ifr.src = 'about:blank'; } catch (_) {}
                           count++;
                         }
+                        if (ifr.dataset) ifr.dataset.klShieldChecked = '1';
                       }
 
-                      // Block transparent click-hijack shields stacked over players or full screen
-                      var nodes = document.querySelectorAll('a[target="_blank"], div[style*="z-index"], iframe[style*="z-index"]');
-                      for (var i = 0; i < nodes.length && i < 120; i++) {
+                      // Inspect only unchecked high-z-index inline overlays & blank target links (bounded to avoid jank)
+                      var nodes = document.querySelectorAll('a[target="_blank"]:not([data-kl-shield-checked]), div[style*="z-index"]:not([data-kl-shield-checked]), iframe[style*="z-index"]:not([data-kl-shield-checked])');
+                      for (var i = 0; i < nodes.length && i < 40; i++) {
                         var el = nodes[i];
-                        if (el.dataset && el.dataset.klShieldChecked) continue;
+                        if (el.dataset) el.dataset.klShieldChecked = '1';
                         if (el.querySelector('video, input, form, button[type="submit"]')) continue;
+                        var inlinePos = el.style && el.style.position;
+                        var inlineZ = el.style && el.style.zIndex ? parseInt(el.style.zIndex, 10) : 0;
+                        if (el.tagName !== 'A' && inlineZ < 99 && inlinePos !== 'fixed' && inlinePos !== 'absolute') continue;
                         var cs = window.getComputedStyle(el);
                         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
                         var pos = cs.position;
@@ -384,7 +409,6 @@ object BraveShieldsJs {
                             count++;
                           }
                         }
-                        if (el.dataset) el.dataset.klShieldChecked = '1';
                       }
                     }
 
@@ -395,29 +419,68 @@ object BraveShieldsJs {
                   return count;
                 }
 
-                var hiddenNow = sweepAds();
+                var hiddenNow = sweepOverlays();
 
                 if (!window.__klipzuShieldsObserver && typeof MutationObserver !== 'undefined' && document.documentElement) {
                   var timer = null;
                   var obs = new MutationObserver(function() {
-                    if (timer) return;
+                    if (!window.__klipzuShieldsActive || timer) return;
                     timer = setTimeout(function() {
                       timer = null;
-                      sweepAds();
-                    }, 250);
+                      sweepOverlays();
+                    }, 350);
                   });
                   obs.observe(document.documentElement, { childList: true, subtree: true });
                   window.__klipzuShieldsObserver = obs;
                 }
 
-                // Lightweight video-ad guard for mid-roll ads (only runs when <video> is present)
-                if (!window.__klipzuVideoGuard) {
+                // Video-ad guard: runs at 1500ms ONLY while a <video> is actively playing (zero idle CPU/battery drain!)
+                function hasPlayingVideo() {
+                  var vids = document.querySelectorAll('video');
+                  for (var i = 0; i < vids.length; i++) {
+                    if (!vids[i].paused && !vids[i].ended) return true;
+                  }
+                  return false;
+                }
+                function startVideoGuard() {
+                  if (!window.__klipzuShieldsActive || window.__klipzuVideoGuard) return;
                   window.__klipzuVideoGuard = setInterval(function() {
                     try {
-                      if (document.querySelector('video')) sweepAds();
+                      if (!window.__klipzuShieldsActive || !hasPlayingVideo()) {
+                        clearInterval(window.__klipzuVideoGuard);
+                        window.__klipzuVideoGuard = null;
+                        return;
+                      }
+                      sweepVideoAds();
                     } catch (_) {}
-                  }, 700);
+                  }, 1500);
                 }
+                function syncVideoGuard() {
+                  if (hasPlayingVideo()) startVideoGuard();
+                  else if (window.__klipzuVideoGuard) {
+                    clearInterval(window.__klipzuVideoGuard);
+                    window.__klipzuVideoGuard = null;
+                  }
+                }
+                if (!window.__klipzuVideoPlayHooks) {
+                  window.__klipzuVideoPlayHooks = true;
+                  var onPlayEvt = function(e) {
+                    if (e && e.target && e.target.tagName === 'VIDEO') {
+                      sweepVideoAds();
+                      startVideoGuard();
+                    }
+                  };
+                  var onPauseEvt = function(e) {
+                    if (e && e.target && e.target.tagName === 'VIDEO') {
+                      setTimeout(syncVideoGuard, 150);
+                    }
+                  };
+                  document.addEventListener('play', onPlayEvt, true);
+                  document.addEventListener('playing', onPlayEvt, true);
+                  document.addEventListener('pause', onPauseEvt, true);
+                  document.addEventListener('ended', onPauseEvt, true);
+                }
+                syncVideoGuard();
 
                 return hiddenNow;
               } catch (e) {
@@ -431,6 +494,7 @@ object BraveShieldsJs {
     const val REMOVE_COSMETIC_JS = """
         (function() {
           try {
+            window.__klipzuShieldsActive = false;
             var st = document.getElementById('klipzu-shields-cosmetic');
             if (st && st.parentNode) st.parentNode.removeChild(st);
             if (window.__klipzuShieldsObserver) {

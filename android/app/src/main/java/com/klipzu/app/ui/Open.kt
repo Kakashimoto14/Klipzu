@@ -18,9 +18,13 @@ object Open {
         when {
             mime.startsWith("video/") -> PlayerActivity.start(context, uri, title, siblings.filter { it.second.startsWith("video/") }.map { it.first })
             mime.startsWith("audio/") -> {
-                val all = siblings.filter { it.second.startsWith("audio/") }.map { Track(it.first.toString(), null, null, null, 0) }
-                val list = if (all.any { it.uri == uri.toString() }) all else listOf(Track(uri.toString(), title, null, null, 0))
-                MusicPlayer.play(context, list, list.indexOfFirst { it.uri == uri.toString() }.coerceAtLeast(0))
+                val target = uri.toString()
+                val all = siblings.filter { it.second.startsWith("audio/") }.map { (u, _) ->
+                    val s = u.toString()
+                    Track(s, if (s == target) title else null, null, null, 0)
+                }
+                val list = if (all.any { it.uri == target }) all else listOf(Track(target, title, null, null, 0))
+                MusicPlayer.play(context, list, list.indexOfFirst { it.uri == target }.coerceAtLeast(0))
             }
             mime.startsWith("image/") -> MediaViewerActivity.start(context, uri, mime, title, siblings)
             else -> external(context, uri, mime)
@@ -51,9 +55,13 @@ object Open {
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).setType(type).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
         }
-        context.startActivity(
-            Intent.createChooser(intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), context.getString(R.string.share))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), context.getString(R.string.share))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure {
+            Toast.makeText(context, R.string.no_app_opens, Toast.LENGTH_SHORT).show()
+        }
     }
 }

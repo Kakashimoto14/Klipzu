@@ -126,24 +126,80 @@ object MediaSaver {
         return Saved(saved.file, listOfNotNull(note, saved.note).joinToString(" ").ifBlank { null })
     }
 
+    private const val COPY_BUFFER_BYTES = 256 * 1024
+
     private fun saveToTree(context: Context, file: File, name: String, mime: String, tree: Uri, duplicate: DuplicateMode): Saved {
+        val safeName = File(name).name.ifBlank { "media" }
         val dir = DocumentFile.fromTreeUri(context, tree) ?: error("folder unavailable")
-        val existing = dir.findFile(name)
-        var note: String? = null
-        if (existing != null) when (duplicate) {
-            DuplicateMode.SKIP -> {
-                file.delete()
-                return Saved(SavedFile(existing.uri.toString(), name, mime, existing.length()), context.getString(R.string.note_skipped_duplicate))
+
+        // Query existing child names once into a map/set for O(1) duplicate resolution.
+        val existingByName: Map<String, Pair<Uri, Long>>? = runCatching {
+            val treeDocId = android.provider.DocumentsContract.getTreeDocumentId(tree)
+            val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDocId)
+            val map = HashMap<String, Pair<Uri, Long>>()
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_SIZE,
+                ),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val docId = c.getString(0) ?: continue
+                    val disp = c.getString(1) ?: continue
+                    val docSize = if (!c.isNull(2)) c.getLong(2) else 0L
+                    val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+                    map[disp] = docUri to docSize
+                }
             }
-            DuplicateMode.REPLACE -> if (!existing.delete()) note = context.getString(R.string.note_replace_failed)
-            DuplicateMode.KEEP_BOTH -> Unit
+            map
+        }.getOrNull()
+
+        val takenNames = existingByName?.keys?.toHashSet()
+        var note: String? = null
+        val existingEntry = existingByName?.get(safeName)
+        if (existingEntry != null) {
+            when (duplicate) {
+                DuplicateMode.SKIP -> {
+                    file.delete()
+                    return Saved(SavedFile(existingEntry.first.toString(), safeName, mime, existingEntry.second), context.getString(R.string.note_skipped_duplicate))
+                }
+                DuplicateMode.REPLACE -> {
+                    val deleted = runCatching {
+                        android.provider.DocumentsContract.deleteDocument(context.contentResolver, existingEntry.first)
+                    }.getOrDefault(false)
+                    if (deleted) takenNames?.remove(safeName) else note = context.getString(R.string.note_replace_failed)
+                }
+                DuplicateMode.KEEP_BOTH -> Unit
+            }
+        } else if (existingByName == null) {
+            val existing = dir.findFile(safeName)
+            if (existing != null) when (duplicate) {
+                DuplicateMode.SKIP -> {
+                    file.delete()
+                    return Saved(SavedFile(existing.uri.toString(), safeName, mime, existing.length()), context.getString(R.string.note_skipped_duplicate))
+                }
+                DuplicateMode.REPLACE -> if (!existing.delete()) note = context.getString(R.string.note_replace_failed)
+                DuplicateMode.KEEP_BOTH -> Unit
+            }
         }
-        var finalName = name
+
+        var finalName = safeName
         var n = 2
-        while (dir.findFile(finalName) != null && n < 1000) finalName = MediaFile.numbered(name, n++)
+        if (takenNames != null) {
+            while (finalName in takenNames && n < 1000) finalName = MediaFile.numbered(safeName, n++)
+        } else {
+            while (dir.findFile(finalName) != null && n < 1000) finalName = MediaFile.numbered(safeName, n++)
+        }
         val doc = dir.createFile(mime, finalName) ?: error("couldn't create file")
         try {
-            context.contentResolver.openOutputStream(doc.uri, "w")!!.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
+            context.contentResolver.openOutputStream(doc.uri, "w")!!.use { out ->
+                file.inputStream().use { it.copyTo(out, COPY_BUFFER_BYTES) }
+            }
         } catch (t: Throwable) {
             doc.delete()
             throw t
@@ -170,6 +226,7 @@ object MediaSaver {
     }.getOrNull()
 
     private fun saveToMediaStore(context: Context, file: File, displayName: String, mime: String, category: Category, duplicate: DuplicateMode): Saved {
+        val safeName = File(displayName).name.ifBlank { "media" }
         val relPath = defaultFolder(category)
         val collection = collectionFor(category)
         val size = file.length()
@@ -177,11 +234,11 @@ object MediaSaver {
         if (Build.VERSION.SDK_INT >= 29 && collection != null) {
             val resolver = context.contentResolver
             var note: String? = null
-            findExisting(context, collection, displayName, relPath)?.let { (uri, existingSize) ->
+            findExisting(context, collection, safeName, relPath)?.let { (uri, existingSize) ->
                 when (duplicate) {
                     DuplicateMode.SKIP -> {
                         file.delete()
-                        return Saved(SavedFile(uri.toString(), displayName, mime, existingSize), context.getString(R.string.note_skipped_duplicate))
+                        return Saved(SavedFile(uri.toString(), safeName, mime, existingSize), context.getString(R.string.note_skipped_duplicate))
                     }
                     // Only works for files Klipzu made (Android protects other apps' files).
                     DuplicateMode.REPLACE -> if (runCatching { resolver.delete(uri, null, null) }.getOrDefault(0) == 0) {
@@ -191,14 +248,14 @@ object MediaSaver {
                 }
             }
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = resolver.insert(collection, values) ?: error(context.getString(R.string.err_storage))
             try {
-                resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
+                resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out, COPY_BUFFER_BYTES) } }
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
@@ -210,13 +267,13 @@ object MediaSaver {
             // MediaStore renames a taken name to "name (1).ext" itself: show the real name.
             val realName = runCatching {
                 resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-            }.getOrNull() ?: displayName
+            }.getOrNull() ?: safeName
             return Saved(SavedFile(uri.toString(), realName, mime, size), note)
         }
 
         @Suppress("DEPRECATION")
         val dir = File(Environment.getExternalStoragePublicDirectory(relPath.substringBefore('/')), "Klipzu").apply { mkdirs() }
-        var dest = File(dir, displayName)
+        var dest = File(dir, safeName)
         var note: String? = null
         if (dest.exists()) when (duplicate) {
             DuplicateMode.SKIP -> {
@@ -228,8 +285,14 @@ object MediaSaver {
             DuplicateMode.KEEP_BOTH -> Unit
         }
         var n = 2
-        while (dest.exists()) dest = File(dir, MediaFile.numbered(displayName, n++))
-        file.copyTo(dest)
+        while (dest.exists() && n < 1000) dest = File(dir, MediaFile.numbered(safeName, n++))
+        if (dest.exists()) dest = File(dir, "${System.currentTimeMillis()}_$safeName")
+        try {
+            file.inputStream().use { inp -> dest.outputStream().use { out -> inp.copyTo(out, COPY_BUFFER_BYTES) } }
+        } catch (t: Throwable) {
+            dest.delete()
+            throw t
+        }
         file.delete()
         MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf(mime), null)
         val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", dest)

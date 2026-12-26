@@ -90,7 +90,9 @@ class YouTubeQuick(
     private fun ask(id: String): JsonObject? {
         var visitor = visits.visitor
         var turnedDown = ""
-        repeat(VISITS) {
+        val deadline = now() + DEADLINE_MS
+        for (attempt in 0 until VISITS) {
+            if (attempt > 0 && now() >= deadline) break
             val current = visitor ?: newVisitor()
             val text = player(id, current)
             val answer = Json.parseToJsonElement(text) as JsonObject
@@ -122,7 +124,7 @@ class YouTubeQuick(
             visitor = if (current == null) answer.obj("responseContext")?.str("visitorData") else null
         }
         pausedUntil = now() + PAUSE_MS
-        return leave(id, turnedDown)
+        return leave(id, turnedDown.ifBlank { "timed out" })
     }
 
     private fun leave(id: String, why: String): JsonObject? {
@@ -137,15 +139,22 @@ class YouTubeQuick(
             VISITOR.find(it.body?.string().orEmpty())?.groupValues?.get(1)
         }
 
-    /** The streams in YouTube's manifest, when the answer itself doesn't list the video as plain files. */
+    /** The streams in YouTube's manifest, when plain adaptive streams are missing or offer lower resolution than HLS. */
     private fun manifestFor(answer: JsonObject): List<JsonObject>? {
         val streaming = answer.obj("streamingData") ?: return null
-        if (streaming.list("adaptiveFormats").mapNotNull { format(it) }.any { it.str("vcodec") != "none" }) return null
+        val adaptiveMaxH = streaming.list("adaptiveFormats")
+            .mapNotNull { format(it) }
+            .filter { it.str("vcodec") != "none" }
+            .maxOfOrNull { it.int("height") ?: 0 } ?: 0
+        if (adaptiveMaxH >= 1080) return null
         // "/n/" is a riddle only YouTube's player script answers; unanswered, the streams crawl.
         val url = streaming.str("hlsManifestUrl")?.takeIf { it.startsWith("http") && "/n/" !in it } ?: return null
-        return http.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use {
+        val parsed = http.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use {
             if (it.isSuccessful) manifestFormats(it.body?.string().orEmpty()) else null
-        }
+        } ?: return null
+        if (adaptiveMaxH == 0) return parsed
+        val hlsMaxH = parsed.filter { it.str("vcodec") != "none" }.maxOfOrNull { it.int("height") ?: 0 } ?: 0
+        return if (hlsMaxH > adaptiveMaxH) parsed else null
     }
 
     /** What the answer did have, for the error's Details and the log. */
@@ -196,7 +205,8 @@ class YouTubeQuick(
     }
 
     companion object {
-        private const val VISITS = 3
+        private const val VISITS = 2
+        private const val DEADLINE_MS = 7_000L
         private const val PAUSE_MS = 10 * 60 * 1000L
         /** OkHttp keeps an idle connection for five minutes. */
         private const val WARM_MS = 4 * 60 * 1000L
@@ -287,11 +297,11 @@ class YouTubeQuick(
         internal fun manifestFormats(text: String): List<JsonObject> {
             val lines = text.lines().map { it.trim() }
             val out = LinkedHashMap<String, JsonObject>()
-            fun add(key: String, url: String, kbps: Double?, more: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) {
+            fun add(key: String, url: String, kbps: Double?, ext: String = "mp4", more: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) {
                 if (key in out || !url.startsWith("http")) return
                 out[key] = buildJsonObject {
                     put("url", url)
-                    put("ext", "mp4")
+                    put("ext", ext)
                     put("protocol", "m3u8_native")
                     put("tbr", kbps)
                     putJsonObject("http_headers") { put("User-Agent", UA) }
@@ -307,7 +317,7 @@ class YouTubeQuick(
                     val low = itag == "233"
                     val kbps = if (low) 48.0 else 128.0
                     val name = a["NAME"].orEmpty()
-                    add("$itag ${a["LANGUAGE"]} $name", url, kbps) {
+                    add("$itag ${a["LANGUAGE"]} $name", url, kbps, ext = "m4a") {
                         put("format_id", itag)
                         put("vcodec", "none")
                         put("acodec", if (low) "mp4a.40.5" else "mp4a.40.2")

@@ -13,13 +13,19 @@ import java.io.File
 object MotionPhoto {
     fun write(still: File, clip: File, out: File) {
         val jpeg = toJpeg(still)
-        val video = clip.readBytes()
-        val xmp = xmp(video.size)
+        val videoLen = clip.length()
+        val xmp = xmp(videoLen)
+        // Insert XMP APP1 right after APP0 (if present) per JFIF spec, otherwise right after SOI.
+        val insertAt = if (jpeg.size >= 6 && jpeg[2] == 0xFF.toByte() && jpeg[3] == 0xE0.toByte()) {
+            val segLen = ((jpeg[4].toInt() and 0xFF) shl 8) or (jpeg[5].toInt() and 0xFF)
+            val end = 4 + segLen
+            if (segLen >= 2 && end <= jpeg.size) end else 2
+        } else 2
         out.outputStream().use { o ->
-            o.write(jpeg, 0, 2) // SOI
+            o.write(jpeg, 0, insertAt)
             o.write(app1(xmp))
-            o.write(jpeg, 2, jpeg.size - 2)
-            o.write(video)
+            o.write(jpeg, insertAt, jpeg.size - insertAt)
+            clip.inputStream().use { it.copyTo(o, 256 * 1024) }
         }
     }
 
@@ -28,10 +34,10 @@ object MotionPhoto {
         Ffmpeg.run(context, listOf("-i", video.absolutePath, "-frames:v", "1", "-q:v", "2", out.absolutePath))
     }
 
-    /** The first [seconds] of a video, sized for a live photo. */
+    /** The first [seconds] of a video, sized for a live photo with even width/height for yuv420p. */
     fun clipFromVideo(context: Context, video: File, seconds: Double, out: File) {
         Ffmpeg.encode(context) { codec ->
-            listOf("-i", video.absolutePath, "-t", "$seconds", "-vf", "scale='min(1080,iw)':-2", "-c:a", "aac", "-b:a", "160k") +
+            listOf("-i", video.absolutePath, "-t", "$seconds", "-vf", "scale='trunc(min(1080,iw)/2)*2':-2", "-c:a", "aac", "-b:a", "160k") +
                 codec + listOf("-movflags", "+faststart", out.absolutePath)
         }
     }
@@ -40,7 +46,11 @@ object MotionPhoto {
         val bytes = file.readBytes()
         if (bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) return bytes
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("That photo couldn't be read.")
-        return ByteArrayOutputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it); it.toByteArray() }
+        return try {
+            ByteArrayOutputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it); it.toByteArray() }
+        } finally {
+            bmp.recycle()
+        }
     }
 
     private fun app1(xmp: String): ByteArray {
@@ -49,7 +59,7 @@ object MotionPhoto {
         return byteArrayOf(0xFF.toByte(), 0xE1.toByte(), (len shr 8).toByte(), (len and 0xFF).toByte()) + payload
     }
 
-    private fun xmp(videoLength: Int) = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Klipzu">
+    private fun xmp(videoLength: Long) = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Klipzu">
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
 <rdf:Description rdf:about=""
  xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"

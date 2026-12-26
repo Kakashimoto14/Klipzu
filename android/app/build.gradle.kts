@@ -11,7 +11,7 @@ plugins {
 
 // One place to bump for a release: CI publishes a GitHub release for every
 // new versionName that lands on main, and the app updates itself from it.
-val appVersionName = "1.8.0"
+val appVersionName = "1.9.0"
 val appVersionCode = appVersionName.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
 
 // Release signing comes from CI (see .github/workflows/android.yml).
@@ -48,7 +48,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug {
@@ -145,6 +147,8 @@ dependencies {
     // Video player and background music player (lock screen, Bluetooth, headset controls).
     val media3 = "1.8.0"
     implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-session:$media3")
 

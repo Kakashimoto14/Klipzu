@@ -5,13 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.net.http.SslError
 import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -167,6 +170,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.net.URI
+import java.util.Collections
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -193,6 +199,11 @@ class BrowserActivity : ComponentActivity() {
         private const val EXTRA_URL = "url"
         private const val EXTRA_SIGN_IN = "sign_in"
         private const val TAG = "KlipzuBrowser"
+        private const val HTTPS_UPGRADE_FALLBACK_WINDOW_MS = 10_000L
+        private val NON_MEDIA_EXTENSIONS = arrayOf(
+            ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+            ".svg", ".woff2", ".woff", ".ttf", ".ico",
+        )
 
         /** Opens [url], or the start page without one. */
         fun open(context: Context, url: String? = null) {
@@ -278,11 +289,19 @@ class BrowserActivity : ComponentActivity() {
     private val blockedCounter = AtomicInteger(0)
     private val popupCounter = AtomicInteger(0)
     @Volatile private var currentPageUrlVolatile = ""
+    @Volatile private var currentPageHostVolatile: String? = null
+    @Volatile private var currentPageSiteVolatile: String? = null
+    @Volatile private var pageTitleVolatile: String? = null
     @Volatile private var shieldsUpVolatile = true
     @Volatile private var shieldsAggressiveVolatile = true
     @Volatile private var shieldsBlockPopupsVolatile = true
     @Volatile private var shieldsCosmeticVolatile = true
     @Volatile private var shieldsStripTrackersVolatile = true
+    @Volatile private var secureDnsEnabled = true
+
+    private val httpOnlyHosts = Collections.synchronizedSet(HashSet<String>())
+    private val recentHttpsUpgrades = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val pendingPopupWebViews = Collections.synchronizedSet(HashSet<WebView>())
 
     private val extractLock = Mutex()
     private var mobileUserAgent: String? = null
@@ -302,6 +321,8 @@ class BrowserActivity : ComponentActivity() {
         BrowserPages.load(applicationContext)
         pageUrl = initialUrl
         currentPageUrlVolatile = initialUrl
+        currentPageHostVolatile = runCatching { URI(initialUrl).host?.lowercase()?.trimEnd('.') }.getOrNull()
+        currentPageSiteVolatile = Engine.siteKey(initialUrl)
         addressText = displayUrl(initialUrl)
         signInSite = intent.getStringExtra(EXTRA_SIGN_IN)
         onBackPressedDispatcher.addCallback(this, fullscreenBack)
@@ -319,20 +340,62 @@ class BrowserActivity : ComponentActivity() {
             shieldsCosmeticFilter = s.browserCosmeticFilter
             shieldsStripTrackers = s.browserStripTrackers
             shieldsAllowlist = s.browserShieldsAllowlist
+            secureDnsEnabled = s.secureDns
             syncShieldsVolatiles()
-            if (s.secureDns && Engine.dnsFor(pageUrl, true) == Engine.Dns.ALWAYS && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-                val port = DohProxy.start()
-                val config = ProxyConfig.Builder().addProxyRule("127.0.0.1:$port").addDirect().build()
-                ProxyController.getInstance().setProxyOverride(config, Executor { it.run() }) {}
-                proxied = true
-            }
+            if (pageUrl.isNotBlank()) ensureDohProxyFor(pageUrl)
             setContent {
                 val liveSettings by appSettings.flow.collectAsState(initial = s)
+                secureDnsEnabled = liveSettings.secureDns
                 KlipzuTheme(liveSettings.theme, liveSettings.dynamicColor, liveSettings.accent) {
                     Screen()
                 }
             }
         }
+    }
+
+    @JvmName("updatePageTitle")
+    private fun setPageTitle(title: String?) {
+        pageTitle = title
+        pageTitleVolatile = title
+    }
+
+    private fun ensureDohProxyFor(url: String) {
+        if (proxied || !secureDnsEnabled || url.isBlank()) return
+        if (Engine.dnsFor(url, true) == Engine.Dns.ALWAYS && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            runCatching {
+                val port = DohProxy.start()
+                val config = ProxyConfig.Builder().addProxyRule("127.0.0.1:$port").addDirect().build()
+                ProxyController.getInstance().setProxyOverride(config, Executor { it.run() }) {}
+                proxied = true
+            }
+        }
+    }
+
+    private fun maybeUpgradeToHttps(rawUrl: String): String {
+        if (!rawUrl.startsWith("http://", ignoreCase = true)) return rawUrl
+        val host = runCatching { URI(rawUrl).host?.lowercase()?.trimEnd('.') }.getOrNull() ?: return rawUrl
+        if (host in httpOnlyHosts) return rawUrl
+        val upgraded = AdBlockEngine.upgradeToHttps(rawUrl)
+        if (upgraded != rawUrl) {
+            recentHttpsUpgrades[host] = rawUrl to System.currentTimeMillis()
+        }
+        return upgraded
+    }
+
+    private fun fallbackToHttpIfRecentlyUpgraded(failedUrl: String?, wv: WebView?): Boolean {
+        if (failedUrl.isNullOrBlank() || !failedUrl.startsWith("https://", ignoreCase = true) || wv == null) return false
+        val host = runCatching { URI(failedUrl).host?.lowercase()?.trimEnd('.') }.getOrNull() ?: return false
+        val record = recentHttpsUpgrades.remove(host) ?: return false
+        if (System.currentTimeMillis() - record.second > HTTPS_UPGRADE_FALLBACK_WINDOW_MS) return false
+        httpOnlyHosts.add(host)
+        val httpFallback = record.first
+        runOnUiThread {
+            pageUrl = httpFallback
+            syncShieldsVolatiles(httpFallback)
+            if (!addressFocused && !atStart) addressText = displayUrl(httpFallback)
+            wv.loadUrl(httpFallback, BraveShieldsJs.PRIVACY_HEADERS)
+        }
+        return true
     }
 
     private fun currentHost(url: String): String =
@@ -349,6 +412,8 @@ class BrowserActivity : ComponentActivity() {
 
     private fun syncShieldsVolatiles(url: String = pageUrl) {
         currentPageUrlVolatile = url
+        currentPageHostVolatile = runCatching { URI(url).host?.lowercase()?.trimEnd('.') }.getOrNull()
+        currentPageSiteVolatile = Engine.siteKey(url)
         shieldsUpVolatile = isShieldsUpForSite(url)
         shieldsAggressiveVolatile = shieldsAggressive
         shieldsBlockPopupsVolatile = shieldsBlockPopups
@@ -434,6 +499,10 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private fun applyDesktopViewport(wv: WebView) {
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val widthDp = (wv.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) / density
+        val scale = (widthDp / 1280f).coerceIn(0.25f, 1.0f)
+        val scaleStr = String.format(java.util.Locale.US, "%.2f", scale)
         val js = """
             (function(){
               try {
@@ -443,7 +512,7 @@ class BrowserActivity : ComponentActivity() {
                   m.name = 'viewport';
                   (document.head || document.documentElement).appendChild(m);
                 }
-                m.setAttribute('content', 'width=1280, initial-scale=0.35, minimum-scale=0.1, maximum-scale=5.0, user-scalable=yes');
+                m.setAttribute('content', 'width=1280, initial-scale=$scaleStr, minimum-scale=0.1, maximum-scale=5.0, user-scalable=yes');
               } catch (_) {}
             })();
         """.trimIndent()
@@ -455,9 +524,10 @@ class BrowserActivity : ComponentActivity() {
 
     private fun navigateTo(rawInput: String) {
         val resolved = MediaCandidateEngine.resolveBrowserInput(rawInput)
-        val upgraded = if (adBlockingEnabled) AdBlockEngine.upgradeToHttps(resolved) else resolved
+        val upgraded = if (adBlockingEnabled) maybeUpgradeToHttps(resolved) else resolved
         val stripped = if (adBlockingEnabled && shieldsStripTrackers) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
         val target = if (desktopMode) BrowserMediaHelper.rewriteUrlForDesktopMode(stripped, desktop = true) else stripped
+        ensureDohProxyFor(target)
         bannerNotice = null
         if (atStart) leaveStart()
         pageUrl = target
@@ -539,6 +609,9 @@ class BrowserActivity : ComponentActivity() {
     private fun applyDarkWeb(wv: WebView) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, forceDarkWeb) }
+            // Never double-invert with CSS filter when Chromium algorithmic darkening is supported.
+            wv.evaluateJavascript("(function(){ var s=document.getElementById('klipzu-dark-web'); if(s) s.remove(); })();", null)
+            return
         }
         val js = if (forceDarkWeb) {
             """(function(){
@@ -585,12 +658,21 @@ class BrowserActivity : ComponentActivity() {
         Toast.makeText(this, getString(R.string.br_cache_cleared), Toast.LENGTH_SHORT).show()
     }
 
+    private fun deleteBrowserCookieFiles() {
+        runCatching {
+            File(cacheDir, "cookies").listFiles { f ->
+                f.isFile && f.name.startsWith("browser-") && f.name.endsWith(".txt")
+            }?.forEach { it.delete() }
+        }
+    }
+
     private fun clearCookiesAndReload() {
         runCatching {
             val cm = CookieManager.getInstance()
             cm.removeAllCookies(null)
             cm.flush()
         }
+        deleteBrowserCookieFiles()
         webView?.let { wv ->
             wv.clearCache(true)
             wv.reload()
@@ -792,6 +874,13 @@ class BrowserActivity : ComponentActivity() {
                                             text = { Text(getString(R.string.br_start)) },
                                             leadingIcon = { Icon(Icons.Rounded.Home, null) },
                                             onClick = { showBrowserMenu = false; goToStart() },
+                                        )
+                                        val menuBookmarked = !atStart && pages.isBookmarked(effectivePageUrl())
+                                        DropdownMenuItem(
+                                            text = { Text(getString(if (menuBookmarked) R.string.br_bookmark_remove else R.string.br_bookmark_add)) },
+                                            leadingIcon = { Icon(if (menuBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder, null) },
+                                            enabled = !atStart,
+                                            onClick = { showBrowserMenu = false; toggleBookmark() },
                                         )
                                         DropdownMenuItem(
                                             text = { Text(getString(R.string.br_find)) },
@@ -1122,7 +1211,7 @@ class BrowserActivity : ComponentActivity() {
             ) {
                 InBrowserDownloadSheet(
                     media = media,
-                    extraStreamCount = rankedCandidates.count { it.kind != MediaCandidateEngine.Kind.AUDIO },
+                    extraStreamCount = rankedCandidates.size,
                     onSwitchSource = {
                         downloadSheetMedia = null
                         showCandidateSheet = true
@@ -1173,7 +1262,7 @@ class BrowserActivity : ComponentActivity() {
                 CandidatePickerSheet(
                     pageHost = currentHost(effectivePageUrl()),
                     pageTitle = pageTitle,
-                    candidates = rankedCandidates.filter { it.kind != MediaCandidateEngine.Kind.AUDIO },
+                    candidates = rankedCandidates.toList(),
                     onPickPage = {
                         showCandidateSheet = false
                         lifecycleScope.launch { resolveAndShowDownloadSheet(forcePageOnly = true) }
@@ -1199,7 +1288,7 @@ class BrowserActivity : ComponentActivity() {
         bannerNotice = null
         val wv = webView
         if (wv != null) {
-            probeDom(wv) { snap ->
+            probeDom(wv, captureFrame = true) { snap ->
                 lifecycleScope.launch { resolveAndShowDownloadSheet(domSnap = snap) }
             }
         } else {
@@ -1299,8 +1388,9 @@ class BrowserActivity : ComponentActivity() {
 
             // 2. UNIVERSAL ANY-SITE PATH (YouTube Shorts/Watch, TikTok, Instagram, X, Bilibili, any web site):
             val s = appSettings.current()
+            val tempCookieFile = writeCookies(listOf(pageUrl, resolvedUrl))
             val extras = RequestExtras(
-                cookiesFile = writeCookies(listOf(pageUrl, resolvedUrl)).absolutePath,
+                cookiesFile = tempCookieFile.absolutePath,
                 userAgent = userAgent,
                 referer = null,
                 pageTitle = smartFallbackTitle,
@@ -1311,7 +1401,11 @@ class BrowserActivity : ComponentActivity() {
             // and if mobile WebView cookies fail (consent/stale session), retry once with a clean public lookup.
             val analyzeUrl = resolvedUrl.replaceFirst(Regex("(?i)^https?://m\\.youtube\\.com/"), "https://www.youtube.com/")
             fun Media.usable() = hasVideo || hasAudio || photos.isNotEmpty()
-            val asVisitor = runCatching { Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, extras) }
+            val asVisitor = try {
+                runCatching { Engine.analyze(analyzeUrl, s.allowHdr, s.preferH264, s.secureDns, extras) }
+            } finally {
+                runCatching { tempCookieFile.delete() }
+            }
             asVisitor.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             // YouTube's bot check is about the connection: asking a third and fourth time only makes it worse.
             if (Errors.isBotCheck((asVisitor.exceptionOrNull() as? EngineException)?.raw)) {
@@ -1376,7 +1470,38 @@ class BrowserActivity : ComponentActivity() {
         ) ?: domSnap?.frameDataUrl
         val durSec = domSnap?.durationSec ?: pageDurationSec
 
-        // For progressive direct MP4/WebM streams, probe real HEAD/Range Content-Length + build full quality & audio options!
+        // Direct audio streams: offer MP3/M4A/Original audio options right in the download sheet
+        if (cand.kind == MediaCandidateEngine.Kind.AUDIO) {
+            val probedSize = cand.estimatedSizeBytes ?: BrowserMediaHelper.probeContentLength(cand.url, headers)
+            val audioOpts = BrowserMediaHelper.buildDirectAudioOptions(cand.url, headers, durSec).let { opts ->
+                if (probedSize != null) opts.map { opt ->
+                    if (opt.id == "direct_orig") opt.copy(
+                        container = BrowserMediaHelper.detectContainer(cand.url, cand.mimeType),
+                        sizeBytes = probedSize,
+                        sizeIsEstimate = false,
+                    ) else opt
+                } else opts
+            }
+            downloadSheetMedia = Media(
+                url = resolvedUrl,
+                id = cand.canonicalKey.hashCode().toString(),
+                title = smartTitle,
+                uploader = domSnap?.author,
+                durationSec = durSec,
+                thumbnail = smartThumb,
+                site = currentHost(resolvedUrl),
+                isTikTok = false,
+                qualities = emptyList(),
+                hasVideo = false,
+                hasAudio = true,
+                photos = emptyList(),
+                audioSizeBytes = probedSize ?: audioOpts.firstOrNull()?.sizeBytes,
+                audioOptions = audioOpts,
+            )
+            return
+        }
+
+        // For progressive direct MP4/WebM/MOV/MKV streams, probe real HEAD/Range Content-Length + build full quality & audio options!
         if (cand.kind == MediaCandidateEngine.Kind.PROGRESSIVE_VIDEO) {
             val probedSize = cand.estimatedSizeBytes ?: BrowserMediaHelper.probeContentLength(cand.url, headers)
             val resLabel = cand.qualityHint ?: BrowserMediaHelper.resolutionLabel(domSnap?.videoHeight) ?: getString(R.string.br_hd_video)
@@ -1397,7 +1522,7 @@ class BrowserActivity : ComponentActivity() {
                 formatId = "direct_0",
                 hasAudio = true,
                 short = h,
-                container = "MP4",
+                container = BrowserMediaHelper.detectContainer(cand.url, cand.mimeType),
                 sizeIsEstimate = probedSize == null,
                 needsMerge = false,
                 directVideoUrl = cand.url,
@@ -1424,15 +1549,20 @@ class BrowserActivity : ComponentActivity() {
         }
 
         // For HLS (.m3u8) / DASH (.mpd) streams, hand to yt-dlp with the browser's cookies + referer.
+        val tempCookieFile = writeCookies(listOf(pageUrl, resolvedUrl, cand.url))
         val extras = RequestExtras(
-            cookiesFile = writeCookies(listOf(pageUrl, resolvedUrl, cand.url)).absolutePath,
+            cookiesFile = tempCookieFile.absolutePath,
             userAgent = userAgent,
             referer = resolvedUrl,
             pageTitle = smartTitle,
         )
-        val media = runCatching {
-            Engine.analyze(cand.url, s.allowHdr, s.preferH264, s.secureDns, extras)
-        }.getOrNull()
+        val media = try {
+            runCatching {
+                Engine.analyze(cand.url, s.allowHdr, s.preferH264, s.secureDns, extras)
+            }.getOrNull()
+        } finally {
+            runCatching { tempCookieFile.delete() }
+        }
         if (media != null && (media.hasVideo || media.hasAudio)) {
             downloadSheetMedia = media.copy(
                 title = BrowserMediaHelper.smartTitle(listOf(media.title, smartTitle), resolvedUrl, media.uploader ?: domSnap?.author),
@@ -1444,8 +1574,8 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
-    private fun probeDom(wv: WebView, onDone: ((DomSnapshot?) -> Unit)? = null) {
-        wv.evaluateJavascript(DOM_PROBE_JS) { raw ->
+    private fun probeDom(wv: WebView, captureFrame: Boolean = false, onDone: ((DomSnapshot?) -> Unit)? = null) {
+        wv.evaluateJavascript(buildDomProbeJs(captureFrame = captureFrame)) { raw ->
             val snap = runCatching {
                 val decoded = json.parseToJsonElement(raw ?: "null").jsonPrimitive.content
                 val obj = json.parseToJsonElement(decoded).jsonObject
@@ -1477,7 +1607,7 @@ class BrowserActivity : ComponentActivity() {
                 val resolvedThumb = BrowserMediaHelper.resolveThumbnail(listOf(rawThumb), activeUrl)
 
                 if (canon != null) canonicalPageUrl = canon
-                if (smartT != null) pageTitle = smartT
+                if (smartT != null) setPageTitle(smartT)
                 if (resolvedThumb != null) pageThumbnail = resolvedThumb
                 if (dur != null && dur > 0.0) pageDurationSec = dur
                 if (hasVid) domHasVideo = true
@@ -1487,7 +1617,7 @@ class BrowserActivity : ComponentActivity() {
                         url = vUrl,
                         pageUrl = activeUrl,
                         source = MediaCandidateEngine.Source.HTML5_VIDEO_DOM,
-                        titleHint = smartT ?: pageTitle,
+                        titleHint = smartT ?: pageTitleVolatile,
                     )
                 }
                 refreshCandidateList()
@@ -1549,7 +1679,7 @@ class BrowserActivity : ComponentActivity() {
 
             override fun onHideCustomView() = hideFullscreen()
 
-            override fun onReceivedTitle(view: WebView?, title: String?) { pageTitle = title }
+            override fun onReceivedTitle(view: WebView?, title: String?) { setPageTitle(title) }
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 loadProgress = newProgress
                 pageLoading = newProgress < 100
@@ -1579,22 +1709,42 @@ class BrowserActivity : ComponentActivity() {
                     )
                     return false
                 }
-                val decision = adBlocker.evaluatePopup(
-                    targetUrl = targetUrl,
-                    currentPageUrl = currentPageUrlVolatile,
-                    enabled = shieldsUpVolatile,
-                    blockPopups = shieldsBlockPopupsVolatile,
-                )
-                if (decision.blocked) {
-                    recordBlockedDecision(decision)
-                    return false
+                // User-tapped link or click-handler window.open where hitTestResult.extra is null:
+                // capture the real target URL via a short-lived off-screen temp WebView before deciding!
+                if (isUserGesture && targetUrl == null && resultMsg != null && view != null) {
+                    val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                    val tempWebView = WebView(view.context).apply {
+                        settings.javaScriptEnabled = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        webViewClient = object : WebViewClient() {
+                            private var handled = false
+                            override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                if (handled) return true
+                                handled = true
+                                handlePopupNavigation(view, req?.url?.toString())
+                                cleanupTempWebView(this@apply)
+                                return true
+                            }
+
+                            @Suppress("DEPRECATION")
+                            override fun shouldOverrideUrlLoading(v: WebView?, url: String?): Boolean {
+                                if (handled) return true
+                                handled = true
+                                handlePopupNavigation(view, url)
+                                cleanupTempWebView(this@apply)
+                                return true
+                            }
+                        }
+                    }
+                    pendingPopupWebViews.add(tempWebView)
+                    transport.webView = tempWebView
+                    resultMsg.sendToTarget()
+                    tempWebView.postDelayed({ cleanupTempWebView(tempWebView) }, 4_000L)
+                    return true
                 }
-                // Legitimate user-tapped target="_blank" link -> load smoothly in the same WebView
-                if (targetUrl != null) {
-                    val upgraded = if (shieldsUpVolatile) AdBlockEngine.upgradeToHttps(targetUrl) else targetUrl
-                    val cleaned = if (shieldsUpVolatile && shieldsStripTrackersVolatile) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
-                    view?.loadUrl(cleaned, BraveShieldsJs.PRIVACY_HEADERS)
-                }
+
+                handlePopupNavigation(view, targetUrl)
                 return false
             }
         }
@@ -1605,6 +1755,24 @@ class BrowserActivity : ComponentActivity() {
                 Log.w(TAG, "page process gone (crashed=${detail?.didCrash()})")
                 if (view != null) recoverFromCrash(view)
                 return true
+            }
+
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    fallbackToHttpIfRecentlyUpgraded(request.url?.toString(), view)
+                }
+            }
+
+            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                handler?.cancel()
+                val failedUrl = error?.url
+                if (failedUrl != null && currentPageHostVolatile != null) {
+                    val failedHost = runCatching { URI(failedUrl).host?.lowercase()?.trimEnd('.') }.getOrNull()
+                    if (failedHost == currentPageHostVolatile) {
+                        fallbackToHttpIfRecentlyUpgraded(failedUrl, view)
+                    }
+                }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -1643,9 +1811,20 @@ class BrowserActivity : ComponentActivity() {
 
                 // Upgrade http -> https & strip tracking query parameters on main-frame navigation
                 if (request.isForMainFrame && shieldsUpVolatile) {
-                    var target = AdBlockEngine.upgradeToHttps(rawUrl)
+                    val host = runCatching { URI(rawUrl).host?.lowercase()?.trimEnd('.') }.getOrNull()
+                    // Detect HTTPS -> HTTP downgrade redirect loop and fall back cleanly to HTTP for this host
+                    if (scheme == "http" && host != null) {
+                        val rec = recentHttpsUpgrades[host]
+                        if (rec != null && System.currentTimeMillis() - rec.second <= HTTPS_UPGRADE_FALLBACK_WINDOW_MS) {
+                            recentHttpsUpgrades.remove(host)
+                            httpOnlyHosts.add(host)
+                            return false
+                        }
+                    }
+                    var target = maybeUpgradeToHttps(rawUrl)
                     if (shieldsStripTrackersVolatile) target = AdBlockEngine.stripTrackingParams(target)
                     if (target != rawUrl && view != null) {
+                        ensureDohProxyFor(target)
                         view.loadUrl(target, BraveShieldsJs.PRIVACY_HEADERS)
                         return true
                     }
@@ -1658,14 +1837,17 @@ class BrowserActivity : ComponentActivity() {
                 val url = uri.toString()
                 val isMain = request.isForMainFrame
                 val curPage = currentPageUrlVolatile
+                val shieldsUp = shieldsUpVolatile
 
-                if (shieldsUpVolatile) {
+                if (shieldsUp) {
                     val decision = adBlocker.evaluate(
                         url = url,
                         pageUrl = curPage,
                         isMainFrame = isMain,
                         enabled = true,
                         aggressive = shieldsAggressiveVolatile,
+                        cachedPageHost = currentPageHostVolatile,
+                        cachedPageSite = currentPageSiteVolatile,
                     )
                     if (decision.blocked) {
                         recordBlockedDecision(decision)
@@ -1674,6 +1856,11 @@ class BrowserActivity : ComponentActivity() {
                 }
 
                 if (signInSite == null && !isMain && url.startsWith("http")) {
+                    // Fast-path skip obvious static non-media assets before acquiring the candidate lock
+                    val pathLower = uri.path?.lowercase().orEmpty()
+                    if (NON_MEDIA_EXTENSIONS.any { pathLower.endsWith(it) }) {
+                        return null
+                    }
                     val accept = request.requestHeaders?.get("Accept")
                     val mimeHint = when {
                         accept?.contains("video/") == true -> "video/mp4"
@@ -1685,7 +1872,8 @@ class BrowserActivity : ComponentActivity() {
                         pageUrl = curPage,
                         source = MediaCandidateEngine.Source.NETWORK_REQUEST,
                         mimeType = mimeHint,
-                        titleHint = pageTitle,
+                        titleHint = pageTitleVolatile,
+                        skipAdCheck = shieldsUp,
                     )
                     if (accepted != null) {
                         runOnUiThread { refreshCandidateList() }
@@ -1705,9 +1893,12 @@ class BrowserActivity : ComponentActivity() {
                     if (!addressFocused && !atStart) addressText = displayUrl(nextUrl)
                     if (prevBase != nextBase) {
                         canonicalPageUrl = null
+                        setPageTitle(null)
                         pageThumbnail = BrowserMediaHelper.youTubeThumbnailFor(nextUrl)
                         pageDurationSec = null
+                        domHasVideo = false
                         bannerNotice = null
+                        resetPageShieldStats()
                         candidateEngine.onNavigate(nextUrl, clearPrevious = true)
                         rankedCandidates.clear()
                     }
@@ -1715,7 +1906,7 @@ class BrowserActivity : ComponentActivity() {
                     canGoForward = view?.canGoForward() == true
                     if (signInSite == null && view != null) {
                         injectShieldsCosmetics(view, nextUrl)
-                        probeDom(view)
+                        probeDom(view, captureFrame = false)
                     }
                 }
             }
@@ -1730,16 +1921,13 @@ class BrowserActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val nextUrl = url?.takeIf { it.startsWith("http") } ?: return
-                val prevHost = runCatching { URI(pageUrl).host }.getOrNull()
-                val nextHost = runCatching { URI(nextUrl).host }.getOrNull()
-                val prevPath = runCatching { URI(pageUrl).path }.getOrNull()
-                val nextPath = runCatching { URI(nextUrl).path }.getOrNull()
-                val navigatedAway = prevHost != nextHost || prevPath != nextPath
+                val navigatedAway = pageUrl.substringBefore('#') != nextUrl.substringBefore('#')
                 pageUrl = nextUrl
                 syncShieldsVolatiles(nextUrl)
                 if (!addressFocused && !atStart) addressText = displayUrl(nextUrl)
                 if (navigatedAway) {
                     canonicalPageUrl = null
+                    setPageTitle(null)
                     pageThumbnail = null
                     pageDurationSec = null
                     domHasVideo = false
@@ -1770,7 +1958,7 @@ class BrowserActivity : ComponentActivity() {
                 if (signInSite != null) return
                 view?.let { wv ->
                     injectShieldsCosmetics(wv, pageUrl)
-                    probeDom(wv)
+                    probeDom(wv, captureFrame = false)
                 }
                 if (settledUrl != null) BrowserPages.visited(settledUrl, BrowserMediaHelper.cleanTitleCandidate(view?.title).orEmpty())
             }
@@ -1779,11 +1967,41 @@ class BrowserActivity : ComponentActivity() {
         if (pageUrl.isNotBlank()) loadUrl(pageUrl, BraveShieldsJs.PRIVACY_HEADERS)
     }
 
+    private fun handlePopupNavigation(mainView: WebView?, targetUrl: String?) {
+        val decision = adBlocker.evaluatePopup(
+            targetUrl = targetUrl,
+            currentPageUrl = currentPageUrlVolatile,
+            enabled = shieldsUpVolatile,
+            blockPopups = shieldsBlockPopupsVolatile,
+        )
+        if (decision.blocked) {
+            recordBlockedDecision(decision)
+            return
+        }
+        if (targetUrl != null && (targetUrl.startsWith("http://", ignoreCase = true) || targetUrl.startsWith("https://", ignoreCase = true))) {
+            val upgraded = if (shieldsUpVolatile) maybeUpgradeToHttps(targetUrl) else targetUrl
+            val cleaned = if (shieldsUpVolatile && shieldsStripTrackersVolatile) AdBlockEngine.stripTrackingParams(upgraded) else upgraded
+            ensureDohProxyFor(cleaned)
+            mainView?.loadUrl(cleaned, BraveShieldsJs.PRIVACY_HEADERS)
+        }
+    }
+
+    private fun cleanupTempWebView(temp: WebView) {
+        if (!pendingPopupWebViews.remove(temp)) return
+        runOnUiThread {
+            runCatching {
+                temp.stopLoading()
+                (temp.parent as? ViewGroup)?.removeView(temp)
+                temp.destroy()
+            }
+        }
+    }
+
     /** A link to a file instead of a page. The WebView does nothing with those by itself. */
     private fun onFileLink(url: String, mimeType: String?, length: Long) {
         pageLoading = false
         val found = candidateEngine.observe(
-            url = url, pageUrl = pageUrl, mimeType = mimeType, estimatedSizeBytes = length.takeIf { it > 0 }, titleHint = pageTitle,
+            url = url, pageUrl = pageUrl, mimeType = mimeType, estimatedSizeBytes = length.takeIf { it > 0 }, titleHint = pageTitleVolatile,
         )
         if (found == null) {
             bannerNotice = getString(R.string.br_not_media)
@@ -1876,16 +2094,19 @@ class BrowserActivity : ComponentActivity() {
     private fun writeCookies(urls: List<String>): File {
         val cm = CookieManager.getInstance()
         cm.flush()
-        val file = File(cacheDir, "cookies/browser-${Engine.siteKey(pageUrl) ?: "site"}.txt").apply { parentFile?.mkdirs() }
+        val rawSite = (Engine.siteKey(pageUrl) ?: "site").lowercase()
+        val safeSite = rawSite.replace(Regex("[^a-z0-9.-]"), "_").trim('.').ifBlank { "site" }
+        val unique = UUID.randomUUID().toString().take(8)
+        val file = File(cacheDir, "cookies/browser-$safeSite-$unique.txt").apply { parentFile?.mkdirs() }
         val expiry = System.currentTimeMillis() / 1000 + 7 * 86400
         val lines = mutableListOf("# Netscape HTTP Cookie File")
         for (url in urls.distinct()) {
-            val host = runCatching { URI(url).host }.getOrNull() ?: continue
-            val domain = "." + (Engine.siteKey(url) ?: host)
+            val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: continue
+            // Keep exact host (includeSubdomains = FALSE) rather than widening cookies to .siteKey
             cm.getCookie(url)?.split(";")?.map { it.trim() }?.filter { it.contains("=") }?.forEach { c ->
                 val name = c.substringBefore("=")
                 val value = c.substringAfter("=")
-                lines += listOf(domain, "TRUE", "/", if (url.startsWith("https")) "TRUE" else "FALSE", expiry.toString(), name, value).joinToString("\t")
+                lines += listOf(host, "FALSE", "/", if (url.startsWith("https", ignoreCase = true)) "TRUE" else "FALSE", expiry.toString(), name, value).joinToString("\t")
             }
         }
         file.writeText(lines.distinct().joinToString("\n") + "\n")
@@ -1894,6 +2115,15 @@ class BrowserActivity : ComponentActivity() {
 
     override fun onDestroy() {
         hideFullscreen()
+        deleteBrowserCookieFiles()
+        synchronized(pendingPopupWebViews) { pendingPopupWebViews.toList() }.forEach { temp ->
+            runCatching {
+                temp.stopLoading()
+                (temp.parent as? ViewGroup)?.removeView(temp)
+                temp.destroy()
+            }
+        }
+        pendingPopupWebViews.clear()
         webView?.let { wv ->
             runCatching {
                 wv.stopLoading()
@@ -1902,8 +2132,12 @@ class BrowserActivity : ComponentActivity() {
             }
         }
         webView = null
-        if (proxied && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            runCatching { ProxyController.getInstance().clearProxyOverride(Executor { it.run() }) {} }
+        if (proxied) {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                runCatching { ProxyController.getInstance().clearProxyOverride(Executor { it.run() }) {} }
+            }
+            DohProxy.stop()
+            proxied = false
         }
         super.onDestroy()
     }

@@ -130,8 +130,10 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaSession
@@ -151,6 +153,7 @@ import com.klipzu.app.engine.SearchVideo
 import com.klipzu.app.engine.WatchQueueItem
 import com.klipzu.app.engine.WatchStream
 import com.klipzu.app.engine.WatchStreamData
+import com.klipzu.app.net.DohProxy
 import com.klipzu.app.playback.ScreenPlaybackService
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.Pill
@@ -163,6 +166,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import java.net.InetAddress
+import java.net.URI
+import java.util.concurrent.TimeUnit
 
 /**
  * Klipzu's native ad-free In-App Watch Hub:
@@ -208,6 +216,30 @@ class WatchActivity : ComponentActivity() {
     private var hudText by mutableStateOf<String?>(null)
     private var hudTick by mutableIntStateOf(0)
     private var attemptedStreamIndices = mutableSetOf<Int>()
+    private var secureDnsEnabled = true
+    private var reResolvedExpired = false
+    private var exitingLandscape by mutableStateOf(false)
+
+    private val plainHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val dohHttpClient by lazy {
+        plainHttpClient.newBuilder()
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val viaDoh = DohProxy.resolve(hostname)
+                    if (viaDoh.isNotEmpty()) return viaDoh
+                    return Dns.SYSTEM.lookup(hostname)
+                }
+            })
+            .build()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -258,12 +290,54 @@ class WatchActivity : ComponentActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Automatically try next playable stream quality before showing in-app retry!
+                val item = currentItem
+                val wantAudioOnly = activeStream?.isAudioOnly == true
+                val desiredHeight = activeStream?.height
+                val resumePos = player.currentPosition.coerceAtLeast(0L)
+
+                // Re-resolve once on HTTP 403/410 (expired signed stream URL) via Engine.forget() + resolveWatchStreams().
+                if (isExpiredHttpError(error) && !reResolvedExpired && item != null) {
+                    reResolvedExpired = true
+                    resolveJob?.cancel()
+                    resolving = true
+                    resolveError = null
+                    resolveJob = lifecycleScope.launch {
+                        val s = appSettings.current()
+                        secureDnsEnabled = s.secureDns
+                        try {
+                            Engine.forget(item.url)
+                            val data = Engine.resolveWatchStreams(
+                                videoUrl = item.url,
+                                allowHdr = s.allowHdr,
+                                preferH264 = s.preferH264,
+                                secureDns = s.secureDns,
+                            )
+                            streamData = data
+                            resolving = false
+                            attemptedStreamIndices.clear()
+                            val idx = data.streams.indexOfFirst { it.isAudioOnly == wantAudioOnly && (wantAudioOnly || it.height == desiredHeight) }
+                                .takeIf { it >= 0 }
+                                ?: data.streams.indexOfFirst { it.isAudioOnly == wantAudioOnly }.takeIf { it >= 0 }
+                                ?: 0
+                            attemptedStreamIndices.add(idx)
+                            playStream(data.streams[idx], seekMs = resumePos)
+                        } catch (t: Throwable) {
+                            if (t is kotlinx.coroutines.CancellationException) throw t
+                            resolving = false
+                            resolveError = getString(R.string.watch_err_stream, error.errorCodeName)
+                        }
+                    }
+                    return
+                }
+
+                // Automatically try next playable stream quality matching current video/audio-only mode before showing retry!
                 val streams = streamData?.streams.orEmpty()
-                val nextIdx = streams.indices.firstOrNull { it !in attemptedStreamIndices }
+                val nextIdx = streams.indices.firstOrNull {
+                    it !in attemptedStreamIndices && streams[it].isAudioOnly == wantAudioOnly
+                }
                 if (nextIdx != null) {
                     attemptedStreamIndices.add(nextIdx)
-                    playStream(streams[nextIdx], seekMs = player.currentPosition.coerceAtLeast(0L))
+                    playStream(streams[nextIdx], seekMs = resumePos)
                 } else {
                     resolveError = getString(R.string.watch_err_stream, error.errorCodeName)
                 }
@@ -282,8 +356,8 @@ class WatchActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Tapped the playback notification: the video is already here.
-        if (intent.action == ACTION_RETURN) return
+        // Tapped the playback notification or re-entered without a new video: keep current playback.
+        if (intent.action == ACTION_RETURN || intent.getStringExtra(EXTRA_ITEM) == null) return
         setIntent(intent)
         parseIntentAndLoad(intent)
     }
@@ -301,6 +375,28 @@ class WatchActivity : ComponentActivity() {
         loadVideo(item)
     }
 
+    private fun isExpiredHttpError(error: PlaybackException): Boolean {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException &&
+                (cause.responseCode == 403 || cause.responseCode == 410)
+            ) {
+                return true
+            }
+            cause = cause.cause
+        }
+        return false
+    }
+
+    private fun isHlsUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        val path = runCatching { URI(url).rawPath?.lowercase().orEmpty() }.getOrDefault(lower.substringBefore('?'))
+        return path.endsWith(".m3u8") ||
+            lower.contains("format=m3u8") ||
+            lower.contains("mime=application%2fvnd.apple.mpegurl") ||
+            lower.contains("manifest/hls")
+    }
+
     private fun loadVideo(item: WatchQueueItem) {
         resolveJob?.cancel()
         // Listening with the screen off: the next video is only listened to as well, and the ended
@@ -315,10 +411,16 @@ class WatchActivity : ComponentActivity() {
         positionMs = 0L
         durationMs = (item.durationSec?.times(1000.0))?.toLong() ?: 0L
         showDescription = false
+        showQualityDialog = false
+        showSpeedDialog = false
+        showDownloadSheet = false
+        reResolvedExpired = false
         attemptedStreamIndices.clear()
+        updatePip()
 
         resolveJob = lifecycleScope.launch {
             val s = appSettings.current()
+            secureDnsEnabled = s.secureDns
             try {
                 val data = Engine.resolveWatchStreams(
                     videoUrl = item.url,
@@ -347,23 +449,26 @@ class WatchActivity : ComponentActivity() {
     private fun playStream(stream: WatchStream, seekMs: Long) {
         activeStream = stream
         resolveError = null
-        val factory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(15_000)
-            .apply {
-                if (stream.headers.isNotEmpty()) setDefaultRequestProperties(stream.headers)
+        updatePip()
+        val httpClient = if (secureDnsEnabled) dohHttpClient else plainHttpClient
+        val factory = OkHttpDataSource.Factory(httpClient).apply {
+            if (stream.headers.isNotEmpty()) setDefaultRequestProperties(stream.headers)
+        }
+        fun source(url: String) = MediaItem.Builder().setUri(url)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(streamData?.title ?: currentItem?.title)
+                    .setArtworkUri((streamData?.thumbnail ?: currentItem?.thumbnail)?.let(Uri::parse))
+                    .build()
+            )
+            .build()
+            .let { item ->
+                if (isHlsUrl(url)) {
+                    HlsMediaSource.Factory(factory).createMediaSource(item)
+                } else {
+                    ProgressiveMediaSource.Factory(factory).createMediaSource(item)
+                }
             }
-        fun source(url: String) = ProgressiveMediaSource.Factory(factory).createMediaSource(
-            MediaItem.Builder().setUri(url)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(streamData?.title ?: currentItem?.title)
-                        .setArtworkUri((streamData?.thumbnail ?: currentItem?.thumbnail)?.let(Uri::parse))
-                        .build()
-                )
-                .build()
-        )
         val mediaSource = when {
             stream.isAudioOnly && stream.audioUrl != null -> {
                 source(stream.audioUrl)
@@ -384,6 +489,7 @@ class WatchActivity : ComponentActivity() {
         player.prepare()
         // A video that finished loading after you left waits for you instead of playing unseen.
         player.playWhenReady = stream.isAudioOnly || inPip || lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        updatePip()
     }
 
     private fun playNextInQueue() {
@@ -403,12 +509,23 @@ class WatchActivity : ComponentActivity() {
         interactionTick++
     }
 
+    private fun exitLandscape() {
+        if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+            exitingLandscape = false
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            exitingLandscape = true
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
+    }
+
     private fun toggleFullscreenOrientation() {
         val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        requestedOrientation = if (isLand) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        if (isLand) {
+            exitLandscape()
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            exitingLandscape = false
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
 
@@ -416,7 +533,7 @@ class WatchActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < 26) return null
         return PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(player.isPlaying) }
+            .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(player.isPlaying && activeStream?.isAudioOnly != true) }
             .build()
     }
 
@@ -432,7 +549,7 @@ class WatchActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT in 26..30 && player.isPlaying) enterPip()
+        if (Build.VERSION.SDK_INT in 26..30 && player.isPlaying && activeStream?.isAudioOnly != true) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -440,7 +557,7 @@ class WatchActivity : ComponentActivity() {
         inPip = isInPictureInPictureMode
         if (isInPictureInPictureMode) controlsVisible = false
         // The small window was closed (not opened up again): stop, or the sound would go on.
-        else if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) player.pause()
+        else if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && activeStream?.isAudioOnly != true) player.pause()
     }
 
     override fun onStop() {
@@ -494,11 +611,24 @@ class WatchActivity : ComponentActivity() {
         val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
         LaunchedEffect(isPlaying) {
-            while (true) {
-                positionMs = player.currentPosition.coerceAtLeast(0L)
-                val d = player.duration
-                if (d > 0L) durationMs = d
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            val d = player.duration
+            if (d > 0L) durationMs = d
+            while (isPlaying) {
                 delay(250)
+                positionMs = player.currentPosition.coerceAtLeast(0L)
+                val dur = player.duration
+                if (dur > 0L) durationMs = dur
+            }
+        }
+
+        LaunchedEffect(isLandscape, exitingLandscape) {
+            if (!isLandscape && exitingLandscape) {
+                delay(2000)
+                exitingLandscape = false
+                if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT) {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             }
         }
 
@@ -528,7 +658,7 @@ class WatchActivity : ComponentActivity() {
         }
 
         BackHandler(enabled = isLandscape && !inPip) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            exitLandscape()
         }
 
         if (inPip) {
@@ -593,7 +723,7 @@ class WatchActivity : ComponentActivity() {
                                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    if (st.videoUrl != null && st.audioUrl != null) {
+                                    if (!st.isAudioOnly && st.height >= 720) {
                                         Text("HD", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
                                 }
@@ -823,7 +953,7 @@ class WatchActivity : ComponentActivity() {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = {
-                            if (isLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                            if (isLandscape) exitLandscape()
                             else finish()
                         }) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, getString(R.string.back), tint = Color.White)
@@ -1286,10 +1416,11 @@ class WatchActivity : ComponentActivity() {
 
         fun start(context: Context, video: SearchVideo, related: List<SearchVideo> = emptyList()) {
             val item = WatchQueueItem(video.id, video.title, video.url, video.channel, video.durationSec, video.viewCount, video.thumbnail)
-            val queue = related.map { WatchQueueItem(it.id, it.title, it.url, it.channel, it.durationSec, it.viewCount, it.thumbnail) }
+            val queue = related.take(30).map { WatchQueueItem(it.id, it.title, it.url, it.channel, it.durationSec, it.viewCount, it.thumbnail) }
             val intent = Intent(context, WatchActivity::class.java).apply {
                 putExtra(EXTRA_ITEM, json.encodeToString(item))
                 putExtra(EXTRA_QUEUE, json.encodeToString(queue))
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)

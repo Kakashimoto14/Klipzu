@@ -69,6 +69,8 @@ class SongQuick(
     /** For asking again next to a request that hangs: shares no connection with [http]. */
     private val fresh = http.newBuilder().connectionPool(ConnectionPool()).protocols(listOf(Protocol.HTTP_1_1)).build()
 
+    private val keyMutex = kotlinx.coroutines.sync.Mutex()
+
     /** Searches going on. Songs being saved leave them the connection. */
     private val searching = AtomicInteger()
 
@@ -92,6 +94,36 @@ class SongQuick(
         })
     }
 
+    private suspend fun askResponse(request: Request, with: OkHttpClient = http): Pair<Call, Response> = suspendCancellableCoroutine { waiting ->
+        val call = with.newCall(request)
+        waiting.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { if (waiting.isActive) waiting.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                if (!waiting.isActive) {
+                    response.close()
+                    return
+                }
+                if (!response.isSuccessful) {
+                    val code = response.code
+                    response.close()
+                    waiting.resumeWithException(Refused(code))
+                    return
+                }
+                waiting.resume(call to response)
+            }
+        })
+    }
+
+    private inline fun <T> safeCatching(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+
     /**
      * For short answers someone is waiting for. A phone that changed networks or slept keeps connections that are
      * dead without knowing, and then waits many seconds; so when there's no answer soon, it asks again on a new
@@ -100,11 +132,11 @@ class SongQuick(
     private suspend fun askSoon(request: Request): Answer = withTimeoutOrNull(ANSWER_MS) {
         coroutineScope {
             val answers = Channel<Result<Answer>>(2)
-            launch { answers.send(runCatching { ask(request) }) }
+            launch { answers.send(safeCatching { ask(request) }) }
             var got = withTimeoutOrNull(AGAIN_MS) { answers.receive() }
             if (got == null || got.exceptionOrNull().let { it != null && it !is Refused }) {
                 val waitFor = if (got == null) 2 else 1
-                launch { answers.send(runCatching { ask(request, fresh) }) }
+                launch { answers.send(safeCatching { ask(request, fresh) }) }
                 got = answers.receive()
                 if (got.isFailure && waitFor == 2) got = answers.receive()
             }
@@ -175,7 +207,7 @@ class SongQuick(
         // YouTube Music's own lists, and those of its listeners.
         val lists = listOf("EgeKAQQoADgBagwQDhAKEAMQBBAJEAU=" to 2, "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=" to 3).map { (params, n) ->
             async {
-                runCatching {
+                safeCatching {
                     all(askMusic("search") { put("query", mood); put("params", params) }, "musicResponsiveListItemRenderer")
                         .mapNotNull { row -> all(row, "browseEndpoint").firstNotNullOfOrNull { e -> e.str("browseId")?.takeIf { it.startsWith("VL") } } }.distinct().take(n)
                 }
@@ -184,7 +216,7 @@ class SongQuick(
         val ids = lists.flatMap { it.getOrDefault(emptyList()) }.distinct()
         if (ids.isEmpty()) throw IOException(lists.firstNotNullOfOrNull { it.exceptionOrNull() }?.message ?: "no playlists in the answer")
         val songs = ids.map { id ->
-            async { runCatching { all(askMusic("browse") { put("browseId", id) }, "musicResponsiveListItemRenderer").mapNotNull(::released) }.getOrDefault(emptyList()) }
+            async { safeCatching { all(askMusic("browse") { put("browseId", id) }, "musicResponsiveListItemRenderer").mapNotNull(::released) }.getOrDefault(emptyList()) }
         }.awaitAll()
         val times = songs.flatMap { list -> list.map { it.id }.distinct() }.groupingBy { it }.eachCount()
         // Takes turns between the lists.
@@ -296,18 +328,25 @@ class SongQuick(
         suspend fun with(key: String) = json(get("$url${if ('?' in url) "&" else "?"}client_id=$key").build()) as JsonObject
         val kept = keys.soundcloud
         if (kept != null) try { return with(kept) } catch (e: Refused) { if (e.code != 401 && e.code != 403) throw e }
-        return with(newKey())
+        return with(newKey(kept))
     }
 
-    /** SoundCloud's website carries the key it uses itself. */
-    private suspend fun newKey(): String {
-        val page = text(get("$soundcloud/").build())
-        for (script in SCRIPT.findAll(page).map { it.groupValues[1] }.toList().reversed()) {
-            val key = runCatching { KEY.find(text(get(script).build())) }.getOrNull()?.groupValues?.get(1) ?: continue
-            keys.soundcloud = key
-            return key
+    /** SoundCloud's website carries the key it uses itself. Coalesced via [keyMutex] so concurrent callers share one refresh. */
+    private suspend fun newKey(staleKey: String? = null): String {
+        keyMutex.lock()
+        try {
+            val existing = keys.soundcloud
+            if (existing != null && existing != staleKey) return existing
+            val page = text(get("$soundcloud/").build())
+            for (script in SCRIPT.findAll(page).map { it.groupValues[1] }.toList().reversed()) {
+                val key = safeCatching { KEY.find(text(get(script).build())) }.getOrNull()?.groupValues?.get(1) ?: continue
+                keys.soundcloud = key
+                return key
+            }
+            throw IOException("no key on the page")
+        } finally {
+            keyMutex.unlock()
         }
-        throw IOException("no key on the page")
     }
 
     /** Opens the connection to SoundCloud early. Only when it was used before. */
@@ -352,26 +391,76 @@ class SongQuick(
 
     /** Phones lose connections all the time: tries again before giving up. A refusal is final. */
     private suspend fun <T> patiently(what: suspend () -> T): T {
-        repeat(2) { try { return what() } catch (e: IOException) { if (e is Refused && e.code < 500) throw e } }
+        repeat(2) {
+            try {
+                return what()
+            } catch (e: IOException) {
+                kotlinx.coroutines.currentCoroutineContext().let { ctx ->
+                    if (!kotlinx.coroutines.Job.let { ctx[it]?.isActive != false }) throw kotlinx.coroutines.CancellationException("Cancelled", e)
+                }
+                if (e is Refused && e.code < 500) throw e
+            }
+        }
         return what()
     }
 
     private suspend fun saveFile(sound: Sound, file: File, onProgress: (Int) -> Unit) {
         RandomAccessFile(file, "rw").use { out ->
+            out.setLength(0)
             fun write(at: Long, bytes: ByteArray) = synchronized(out) { out.seek(at); out.write(bytes) }
-            val first = part(sound.url, sound.agent, 0, PIECE - 1)
-            write(0, first.bytes)
-            // Without ranges, that was all of it.
-            if (first.code != 206) return
-            val total = first.total.takeIf { it > 0 } ?: throw IOException("unknown size")
-            val done = AtomicLong(first.bytes.size.toLong())
-            onProgress((done.get() * 100 / total).toInt())
-            atOnce((PIECE until total step PIECE).toList()) { from ->
-                val to = minOf(from + PIECE, total) - 1
-                val got = part(sound.url, sound.agent, from, to).bytes
-                if (got.size.toLong() != to - from + 1) throw IOException("a piece came incomplete")
-                write(from, got)
-                onProgress((done.addAndGet(got.size.toLong()) * 100 / total).toInt())
+            val (firstCall, firstResp) = patiently {
+                askResponse(get(sound.url, sound.agent).header("Range", "bytes=0-${PIECE - 1}").build())
+            }
+            val cancelReg = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+                if (cause != null) firstCall.cancel()
+            }
+            val firstCode: Int
+            val totalFromRange: Long
+            var firstLen = 0L
+            try {
+                firstResp.use { resp ->
+                    firstCode = resp.code
+                    totalFromRange = resp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                    val contentLength = resp.body?.contentLength() ?: -1L
+                    val input = resp.body?.byteStream() ?: throw IOException("empty response")
+                    val buf = ByteArray(64 * 1024)
+                    var lastPct = -1
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        synchronized(out) {
+                            out.seek(firstLen)
+                            out.write(buf, 0, n)
+                        }
+                        firstLen += n
+                        if (firstCode != 206 && contentLength > 0) {
+                            val pct = ((firstLen * 100L) / contentLength).toInt().coerceIn(0, 99)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                onProgress(pct)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                cancelReg?.dispose()
+            }
+            // Without ranges (HTTP 200), we already streamed the entire file without buffering in memory.
+            if (firstCode != 206) {
+                onProgress(100)
+                return
+            }
+            val total = totalFromRange.takeIf { it > 0 } ?: throw IOException("unknown size")
+            val done = AtomicLong(firstLen)
+            onProgress((done.get() * 100 / total).toInt().coerceIn(0, 100))
+            if (firstLen < total) {
+                atOnce((firstLen until total step PIECE).toList()) { from ->
+                    val to = minOf(from + PIECE, total) - 1
+                    val got = part(sound.url, sound.agent, from, to).bytes
+                    if (got.size.toLong() != to - from + 1) throw IOException("a piece came incomplete")
+                    write(from, got)
+                    onProgress((done.addAndGet(got.size.toLong()) * 100 / total).toInt().coerceIn(0, 100))
+                }
             }
         }
     }

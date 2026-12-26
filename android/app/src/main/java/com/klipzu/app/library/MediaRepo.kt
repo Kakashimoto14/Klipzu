@@ -19,6 +19,9 @@ import com.klipzu.app.db.ImportedEntity
 import com.klipzu.app.db.KlipzuDb
 import com.klipzu.app.download.MediaSaver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
@@ -55,30 +58,47 @@ object MediaRepo {
     /** The old file path column, only read on Android 9 and older (where RELATIVE_PATH doesn't exist). */
     private const val DATA = "_data"
 
-    /** True when Klipzu may see all media of this kind, not just its own. */
-    fun canReadAll(context: Context, kind: LocalMedia.Kind): Boolean {
-        val perms = when {
-            Build.VERSION.SDK_INT >= 33 -> listOf(
-                when (kind) {
-                    LocalMedia.Kind.VIDEO -> Manifest.permission.READ_MEDIA_VIDEO
-                    LocalMedia.Kind.AUDIO -> Manifest.permission.READ_MEDIA_AUDIO
-                    LocalMedia.Kind.IMAGE -> Manifest.permission.READ_MEDIA_IMAGES
-                }
-            )
-            else -> listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    private fun hasPerm(context: Context, perm: String): Boolean =
+        ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+
+    /** True when Klipzu may see all (or user-selected on Android 14+) media of this kind, not just its own. */
+    fun canReadAll(context: Context, kind: LocalMedia.Kind): Boolean = when {
+        Build.VERSION.SDK_INT >= 34 -> when (kind) {
+            LocalMedia.Kind.VIDEO -> hasPerm(context, Manifest.permission.READ_MEDIA_VIDEO) ||
+                hasPerm(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            LocalMedia.Kind.IMAGE -> hasPerm(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+                hasPerm(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            LocalMedia.Kind.AUDIO -> hasPerm(context, Manifest.permission.READ_MEDIA_AUDIO)
         }
-        return perms.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+        Build.VERSION.SDK_INT >= 33 -> hasPerm(
+            context,
+            when (kind) {
+                LocalMedia.Kind.VIDEO -> Manifest.permission.READ_MEDIA_VIDEO
+                LocalMedia.Kind.AUDIO -> Manifest.permission.READ_MEDIA_AUDIO
+                LocalMedia.Kind.IMAGE -> Manifest.permission.READ_MEDIA_IMAGES
+            },
+        )
+        else -> hasPerm(context, Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
-    fun permissionsFor(kinds: Set<LocalMedia.Kind>): Array<String> = if (Build.VERSION.SDK_INT >= 33) {
-        kinds.map {
+    fun permissionsFor(kinds: Set<LocalMedia.Kind>): Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 -> buildList {
+            if (LocalMedia.Kind.VIDEO in kinds) add(Manifest.permission.READ_MEDIA_VIDEO)
+            if (LocalMedia.Kind.AUDIO in kinds) add(Manifest.permission.READ_MEDIA_AUDIO)
+            if (LocalMedia.Kind.IMAGE in kinds) add(Manifest.permission.READ_MEDIA_IMAGES)
+            if (LocalMedia.Kind.VIDEO in kinds || LocalMedia.Kind.IMAGE in kinds) {
+                add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            }
+        }.toTypedArray()
+        Build.VERSION.SDK_INT >= 33 -> kinds.map {
             when (it) {
                 LocalMedia.Kind.VIDEO -> Manifest.permission.READ_MEDIA_VIDEO
                 LocalMedia.Kind.AUDIO -> Manifest.permission.READ_MEDIA_AUDIO
                 LocalMedia.Kind.IMAGE -> Manifest.permission.READ_MEDIA_IMAGES
             }
         }.toTypedArray()
-    } else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
 
     private fun collection(kind: LocalMedia.Kind): Uri = if (Build.VERSION.SDK_INT >= 29) when (kind) {
         LocalMedia.Kind.VIDEO -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -90,8 +110,82 @@ object MediaRepo {
         LocalMedia.Kind.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     }
 
-    private fun Cursor.str(col: String): String? = getColumnIndex(col).takeIf { it >= 0 }?.let { if (isNull(it)) null else getString(it) }
-    private fun Cursor.long(col: String): Long = getColumnIndex(col).takeIf { it >= 0 }?.let { if (isNull(it)) 0L else getLong(it) } ?: 0L
+    private fun Cursor.strAt(idx: Int): String? = if (idx >= 0 && !isNull(idx)) getString(idx) else null
+    private fun Cursor.longAt(idx: Int): Long = if (idx >= 0 && !isNull(idx)) getLong(idx) else 0L
+
+    private fun queryKind(
+        context: Context,
+        kind: LocalMedia.Kind,
+        klipzuOnly: Boolean,
+        siteByUri: Map<String, String>,
+    ): List<LocalMedia> {
+        val resolver = context.contentResolver
+        val proj = buildList {
+            add(MediaStore.MediaColumns._ID); add(MediaStore.MediaColumns.DISPLAY_NAME); add(MediaStore.MediaColumns.TITLE)
+            add(MediaStore.MediaColumns.MIME_TYPE); add(MediaStore.MediaColumns.SIZE); add(MediaStore.MediaColumns.DATE_ADDED)
+            add(MediaStore.MediaColumns.WIDTH); add(MediaStore.MediaColumns.HEIGHT)
+            if (Build.VERSION.SDK_INT >= 29) add(MediaStore.MediaColumns.RELATIVE_PATH) else add(DATA)
+            if (kind != LocalMedia.Kind.IMAGE) add(MediaStore.MediaColumns.DURATION)
+            if (kind == LocalMedia.Kind.AUDIO) {
+                add(MediaStore.Audio.AudioColumns.ARTIST)
+                add(MediaStore.Audio.AudioColumns.ALBUM)
+                add(MediaStore.Audio.AudioColumns.ALBUM_ID)
+            }
+        }.toTypedArray()
+        val base = collection(kind)
+        val (sel, args) = when {
+            klipzuOnly && Build.VERSION.SDK_INT >= 29 -> "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" to arrayOf("%Klipzu/%")
+            klipzuOnly -> "$DATA LIKE ?" to arrayOf("%/Klipzu/%")
+            else -> null to null
+        }
+        val list = ArrayList<LocalMedia>()
+        runCatching {
+            resolver.query(base, proj, sel, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                // Hoist all column index lookups outside the row loop (avoids 14xN linear string scans on 10,000+ files).
+                val idIdx = c.getColumnIndex(MediaStore.MediaColumns._ID)
+                val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val titleIdx = c.getColumnIndex(MediaStore.MediaColumns.TITLE)
+                val mimeIdx = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                val sizeIdx = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val dateIdx = c.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                val widthIdx = c.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+                val heightIdx = c.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+                val relPathIdx = if (Build.VERSION.SDK_INT >= 29) c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH) else -1
+                val dataIdx = if (Build.VERSION.SDK_INT < 29) c.getColumnIndex(DATA) else -1
+                val durIdx = if (kind != LocalMedia.Kind.IMAGE) c.getColumnIndex(MediaStore.MediaColumns.DURATION) else -1
+                val artistIdx = if (kind == LocalMedia.Kind.AUDIO) c.getColumnIndex(MediaStore.Audio.AudioColumns.ARTIST) else -1
+                val albumIdx = if (kind == LocalMedia.Kind.AUDIO) c.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM) else -1
+                val albumIdIdx = if (kind == LocalMedia.Kind.AUDIO) c.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM_ID) else -1
+
+                while (c.moveToNext()) {
+                    val id = c.longAt(idIdx)
+                    val uri = ContentUris.withAppendedId(base, id)
+                    val uriStr = uri.toString()
+                    val folder = c.strAt(relPathIdx) ?: c.strAt(dataIdx)?.substringBeforeLast('/')
+                    val name = c.strAt(nameIdx) ?: "?"
+                    list += LocalMedia(
+                        uri = uri,
+                        name = name,
+                        title = c.strAt(titleIdx)?.ifBlank { null } ?: name.substringBeforeLast('.'),
+                        mime = c.strAt(mimeIdx) ?: MediaSaver.mimeOf(name),
+                        kind = kind,
+                        size = c.longAt(sizeIdx),
+                        durationMs = c.longAt(durIdx),
+                        width = c.longAt(widthIdx).toInt(),
+                        height = c.longAt(heightIdx).toInt(),
+                        dateAdded = c.longAt(dateIdx),
+                        folder = folder,
+                        artist = c.strAt(artistIdx)?.takeIf { it != MediaStore.UNKNOWN_STRING },
+                        album = c.strAt(albumIdx),
+                        albumId = c.longAt(albumIdIdx).takeIf { it > 0 },
+                        fromKlipzu = folder?.contains("Klipzu/") == true || folder?.endsWith("/Klipzu") == true || uriStr in siteByUri,
+                        site = siteByUri[uriStr],
+                    )
+                }
+            }
+        }
+        return list
+    }
 
     /**
      * Everything of [kinds] Klipzu can see. With [klipzuOnly], just files in Klipzu folders and
@@ -100,46 +194,10 @@ object MediaRepo {
     suspend fun scan(context: Context, kinds: Set<LocalMedia.Kind>, klipzuOnly: Boolean): List<LocalMedia> = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val siteByUri = History.items.value.filter { it.status == Status.DONE }.flatMap { d -> d.files.map { it.uri to d.site } }.toMap()
-        val out = mutableListOf<LocalMedia>()
-        for (kind in kinds) {
-            val proj = buildList {
-                add(MediaStore.MediaColumns._ID); add(MediaStore.MediaColumns.DISPLAY_NAME); add(MediaStore.MediaColumns.TITLE)
-                add(MediaStore.MediaColumns.MIME_TYPE); add(MediaStore.MediaColumns.SIZE); add(MediaStore.MediaColumns.DATE_ADDED)
-                add(MediaStore.MediaColumns.WIDTH); add(MediaStore.MediaColumns.HEIGHT)
-                if (Build.VERSION.SDK_INT >= 29) add(MediaStore.MediaColumns.RELATIVE_PATH) else add(DATA)
-                if (kind != LocalMedia.Kind.IMAGE) add(MediaStore.MediaColumns.DURATION)
-                if (kind == LocalMedia.Kind.AUDIO) { add(MediaStore.Audio.AudioColumns.ARTIST); add(MediaStore.Audio.AudioColumns.ALBUM); add(MediaStore.Audio.AudioColumns.ALBUM_ID) }
-            }.toTypedArray()
-            val base = collection(kind)
-            val (sel, args) = when {
-                klipzuOnly && Build.VERSION.SDK_INT >= 29 -> "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" to arrayOf("%Klipzu/%")
-                klipzuOnly -> "$DATA LIKE ?" to arrayOf("%/Klipzu/%")
-                else -> null to null
-            }
-            runCatching {
-                resolver.query(base, proj, sel, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
-                    while (c.moveToNext()) {
-                        val id = c.long(MediaStore.MediaColumns._ID)
-                        val uri = ContentUris.withAppendedId(base, id)
-                        val folder = c.str(MediaStore.MediaColumns.RELATIVE_PATH) ?: c.str(DATA)?.substringBeforeLast('/')
-                        val name = c.str(MediaStore.MediaColumns.DISPLAY_NAME) ?: "?"
-                        out += LocalMedia(
-                            uri = uri, name = name, title = c.str(MediaStore.MediaColumns.TITLE)?.ifBlank { null } ?: name.substringBeforeLast('.'),
-                            mime = c.str(MediaStore.MediaColumns.MIME_TYPE) ?: MediaSaver.mimeOf(name), kind = kind,
-                            size = c.long(MediaStore.MediaColumns.SIZE), durationMs = c.long(MediaStore.MediaColumns.DURATION),
-                            width = c.long(MediaStore.MediaColumns.WIDTH).toInt(), height = c.long(MediaStore.MediaColumns.HEIGHT).toInt(),
-                            dateAdded = c.long(MediaStore.MediaColumns.DATE_ADDED), folder = folder,
-                            artist = c.str(MediaStore.Audio.AudioColumns.ARTIST)?.takeIf { it != MediaStore.UNKNOWN_STRING },
-                            album = c.str(MediaStore.Audio.AudioColumns.ALBUM),
-                            albumId = c.long(MediaStore.Audio.AudioColumns.ALBUM_ID).takeIf { it > 0 },
-                            fromKlipzu = folder?.contains("Klipzu/") == true || folder?.endsWith("/Klipzu") == true || uri.toString() in siteByUri,
-                            site = siteByUri[uri.toString()],
-                        )
-                    }
-                }
-            }
-        }
-        val seen = out.map { it.uri.toString() }.toHashSet()
+        val out = coroutineScope {
+            kinds.map { kind -> async { queryKind(context, kind, klipzuOnly, siteByUri) } }.awaitAll()
+        }.flatten().toMutableList()
+        val seen = out.mapTo(HashSet(out.size * 2)) { it.uri.toString() }
         // Klipzu downloads saved to a folder you picked (SD card): not always in MediaStore.
         History.items.value.filter { it.status == Status.DONE }.forEach { d ->
             d.files.filter { it.uri !in seen && DocumentsContract.isDocumentUri(context, Uri.parse(it.uri)) }.forEach { f ->

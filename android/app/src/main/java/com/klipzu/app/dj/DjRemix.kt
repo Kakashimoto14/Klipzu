@@ -181,6 +181,10 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     CHOP(R.string.dj_now_chop),
     /** The next record is scratched in over the old song, and dropped. */
     SCRATCH(R.string.dj_now_scratch_in),
+    /** Pioneer/VirtualDJ tension build with rising HPF + Filter Roll, slamming straight into the new song's drop. */
+    DROP_SWAP(R.string.dj_now_drop_swap),
+    /** Pioneer DJM Space + Dub Echo washout into the incoming track's drop (works across big tempo jumps). */
+    WASH_OUT(R.string.dj_now_wash_out, true),
     /** The old record is stopped by hand and the new song drops. */
     STOP(R.string.dj_now_record_stop, true),
     /** The old song stops dead on the beat with an echo, and the new one drops. */
@@ -191,19 +195,43 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     SPIN(R.string.dj_now_spin, true);
 
     /** How long it takes at most, in beats. Half a minute of quick cuts would be tiring. */
-    val beats get() = when (this) { SLAM, ECHO, SPIN, STOP -> 8; BUILD, CHOP, SCRATCH -> 16; else -> 64 }
+    val beats get() = when (this) { SLAM, ECHO, SPIN, STOP, WASH_OUT -> 8; BUILD, CHOP, SCRATCH, DROP_SWAP -> 16; else -> 64 }
 
     /** The hands on the old song, [b] beats into a mix of [len]. */
     fun old(b: Float, len: Float): DjRide {
         val x = (b / len).coerceIn(0f, 1f)
         val late = (2f * x - 1f).coerceIn(0f, 1f)
-        if (b >= len) return DjRide(cut = 1f, echo = if (this == SLAM || this == ECHO || this == BUILD) 0.6f else 0f, ringOut = true)
+        if (b >= len) return when (this) {
+            WASH_OUT -> DjRide(cut = 1f, echo = 0.65f, reverb = 0.72f, unit = DjUnit.SPACE, unitAmount = 0.75f, ringOut = true)
+            DROP_SWAP -> DjRide(cut = 1f, echo = 0.55f, unit = DjUnit.DUB_ECHO, unitAmount = 0.50f, ringOut = true)
+            else -> DjRide(cut = 1f, echo = if (this == SLAM || this == ECHO || this == BUILD) 0.6f else 0f, ringOut = true)
+        }
         return when (this) {
             BLEND -> DjRide(bassOut = if (x >= 0.5f) 1f else 0f, noVoice = x >= 0.5f, cut = fade(late))
-            FILTER -> DjRide(filter = 0.1f + 0.7f * x, bassOut = if (x >= 0.5f) 1f else 0f, cut = fade(late))
+            FILTER -> DjRide(filter = 0.1f + 0.7f * x, bassOut = if (x >= 0.5f) 1f else 0f, noVoice = x >= 0.5f, cut = fade(late))
             LOOP -> DjRide(filter = 0.05f + 0.55f * x, bassOut = if (x >= 0.5f) 1f else 0f, cut = fade(late))
             BUILD -> DjRide(filter = 0.02f + 0.7f * late, bassOut = if (len - b <= 4f) 1f else 0f, echo = if (len - b < 1f) 0.4f else 0f)
             CHOP -> DjRide(cut = if (chopped(b, len)) 1f else 0f)
+            DROP_SWAP -> {
+                val left = len - b
+                val rollOn = left <= 8f
+                val rollAmt = if (rollOn) (0.35f + 0.50f * ((8f - left) / 8f)).coerceIn(0f, 0.88f) else 0f
+                DjRide(
+                    filter = 0.08f + 0.65f * late,
+                    bassOut = if (left <= 4f) 1f else 0f,
+                    noVoice = left <= 8f,
+                    echo = if (left <= 1f) 0.45f else 0f,
+                    unit = if (rollOn) DjUnit.FILTER_ROLL else null,
+                    unitAmount = rollAmt,
+                )
+            }
+            WASH_OUT -> DjRide(
+                filter = 0.06f + 0.58f * x,
+                echo = 0.55f * ((b - len + 4f) / 4f).coerceIn(0f, 1f),
+                reverb = 0.25f + 0.50f * x,
+                unit = DjUnit.SPACE,
+                unitAmount = (0.35f + 0.50f * x).coerceIn(0f, 0.88f),
+            )
             SLAM -> DjRide(echo = if (len - b <= 1f) 0.6f else 0f)
             ECHO -> DjRide(echo = 0.6f * ((b - len + 4f) / 3f).coerceIn(0f, 1f), filter = 0.01f + 0.35f * late)
             SPIN, STOP -> DjRide()
@@ -216,8 +244,8 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         if (this == STOP) min(2f, len).let { listOf(DjPlan.Move(begin + (len - it) * beat, DjHand.stop(it * beat))) } else emptyList()
 
     /** And to the new one. */
-    fun newMoves(begin: Float, beat: Float, len: Float, random: Random): List<DjPlan.Move> =
-        if (this == SCRATCH && len >= SCRATCH_BEATS) listOf(DjPlan.Move(begin + (len - SCRATCH_BEATS) * beat, DjScratch.song(beat, random))) else emptyList()
+    fun newMoves(begin: Float, beat: Float, len: Float, random: Random, style: DjStyle = DjStyle.PARTY): List<DjPlan.Move> =
+        if (this == SCRATCH && len >= SCRATCH_BEATS) listOf(DjPlan.Move(begin + (len - SCRATCH_BEATS) * beat, DjScratch.song(beat, random, style))) else emptyList()
 
     /** The hands on the new song. */
     fun new(b: Float, len: Float): DjRide {
@@ -227,11 +255,11 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         return when (this) {
             BLEND -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f, noVoice = x < 0.5f)
             LOOP -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f)
-            FILTER -> DjRide(cut = open, filter = -0.8f * (1f - x / 0.5f).coerceAtLeast(0f), bassOut = if (x < 0.5f) 1f else 0f)
+            FILTER -> DjRide(cut = open, filter = -0.8f * (1f - x / 0.5f).coerceAtLeast(0f), bassOut = if (x < 0.5f) 1f else 0f, noVoice = x < 0.5f)
             CHOP -> DjRide(cut = if (chopped(b, len)) 0f else 1f)
             // The bass stays with the old song until the drop.
             SCRATCH -> if (len - b <= SCRATCH_BEATS) DjRide(bassOut = 0.6f) else DjRide(cut = 1f)
-            BUILD, SLAM, ECHO, SPIN, STOP -> DjRide(cut = 1f)
+            BUILD, DROP_SWAP, WASH_OUT, SLAM, ECHO, SPIN, STOP -> DjRide(cut = 1f)
         }
     }
 
@@ -266,6 +294,8 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
 enum class Trick(val label: Int, val button: Int, val from: Float) {
     BASS_DROP(R.string.dj_now_bass, R.string.dj_trick_bass, 28f),
     RISE(R.string.dj_now_rise, R.string.dj_trick_rise, 24f),
+    FILTER_ROLL(R.string.dj_now_filter_roll, R.string.dj_unit_filter_roll, 24f),
+    DUB_ECHO(R.string.dj_now_dub_echo, R.string.dj_unit_dub_echo, 28f),
     STUTTER(R.string.dj_now_stutter, R.string.dj_now_stutter, 30f),
     SWEEP(R.string.dj_now_sweep, R.string.dj_now_sweep, 24f),
     JET(R.string.dj_now_jet, R.string.dj_now_jet, 24f),
@@ -289,7 +319,7 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
 
     companion object {
         /** For the buttons: the ones only a skilled DJ can do come first. */
-        val shown = listOf(CUTS, SCRATCH, JUGGLE, STOP, REVERSE, REPLAY).let { it + (entries - it.toSet()) }
+        val shown = listOf(FILTER_ROLL, DUB_ECHO, CUTS, SCRATCH, JUGGLE, STOP, REVERSE, REPLAY).let { it + (entries - it.toSet()) }
     }
 
     /** Whether it has to be played from its very beginning to make sense. */
@@ -298,7 +328,7 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
     val beats get() = SongParts.PHRASE - from
 
     /** Beats after the trick during which its echo rings out. */
-    val tail get() = if (this == ECHO) 3f else 0f
+    val tail get() = if (this == ECHO || this == DUB_ECHO) 3f else 0f
 
     /** The DJ's hands at [beat] of the phrase. */
     internal fun ride(beat: Float): DjRide {
@@ -310,12 +340,16 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
             JET -> DjRide(flanger = 0.7f * x)
             // Only the last beat goes into the echo, which then hangs over the start of the next phrase.
             ECHO -> if (left <= 0f) DjRide(echo = 0.55f, ringOut = true) else DjRide(echo = if (left <= 1f) 0.55f else 0f, reverb = 0.25f * x)
+            DUB_ECHO -> if (left <= 0f) DjRide(echo = 0.58f, unit = DjUnit.DUB_ECHO, unitAmount = 0.65f, ringOut = true)
+            else DjRide(echo = if (left <= 1.5f) 0.48f else 0f, reverb = 0.20f * x, unit = DjUnit.DUB_ECHO, unitAmount = (0.30f + 0.55f * x).coerceIn(0f, 0.88f))
+            FILTER_ROLL -> DjRide(filter = 0.06f + 0.45f * x, bassOut = if (left <= 4f) 1f else 0f, unit = DjUnit.FILTER_ROLL, unitAmount = (0.35f + 0.52f * x).coerceIn(0f, 0.90f))
             STUTTER -> DjRide(echo = 0.2f)
             RISE -> DjRide(filter = 0.1f + 0.5f * x, bassOut = if (left <= 4f) 1f else 0f, echo = if (left < 1f) 0.4f else 0f)
-            // The singer makes room for the scratching.
-            CUTS -> DjRide(noVoice = true, cut = 0.22f)
+            // The singer makes room for the scratching, with a subtle dub echo tail into beat 1.
+            CUTS -> DjRide(noVoice = true, cut = 0.18f, echo = if (left <= 1f) 0.30f else 0f)
+            SCRATCH -> DjRide(filter = 0.06f, echo = if (left <= 1f) 0.25f else 0f)
             STOP -> DjRide(echo = if (left <= 1f) 0.35f else 0f)
-            REPLAY, DRUMS, SCRATCH, JUGGLE, REVERSE -> DjRide()
+            REPLAY, DRUMS, JUGGLE, REVERSE -> DjRide()
             GATE -> { val step = if (left > 2f) 0.5f else 0.25f; DjRide(cut = if ((beat % step) < step * 0.6f) 0f else 0.92f) }
         }
     }
@@ -335,7 +369,16 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
      * Written down for the audio thread: the trick ends at [to] ms of the song, with beats of [beat] ms.
      * [riser], [kit] and [voice] (to scratch) are sounds it may use.
      */
-    internal fun plan(to: Float, beat: Float, extra: List<DjPlan.Hit> = emptyList(), kit: DrumKit? = null, riser: FloatArray? = null, voice: FloatArray? = null, random: Random = Random.Default): DjPlan {
+    internal fun plan(
+        to: Float,
+        beat: Float,
+        extra: List<DjPlan.Hit> = emptyList(),
+        kit: DrumKit? = null,
+        riser: FloatArray? = null,
+        voice: FloatArray? = null,
+        random: Random = Random.Default,
+        style: DjStyle = DjStyle.PARTY,
+    ): DjPlan {
         val start = to - beats * beat
         fun b(ms: Float) = SongParts.PHRASE + (ms - to) / beat
         // A roll goes on until its length changes.
@@ -349,14 +392,17 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
             since = i
         }
         val hits = extra.toMutableList()
-        if (this == RISE && riser != null) {
+        if ((this == RISE || this == FILTER_ROLL) && riser != null) {
             hits += riseTo(to, start, riser)
         }
-        if (this == DRUMS && kit != null) hits += kit.pattern(start, beat, beats.toInt())
-        if (this == CUTS && voice != null) hits += DjPlan.Hit(start, voice, 0.62f, DjScratch.solo(beat, voice.size * 1000f / PartySfxBoard.SAMPLE_RATE, random))
+        if (this == DRUMS) (kit ?: DrumKit.synth()).let { hits += it.pattern(start, beat, beats.toInt(), style) }
+        if (this == CUTS) {
+            val sample = voice ?: DrumKit.scratchVoice()
+            hits += DjPlan.Hit(start, sample, 0.64f, DjScratch.solo(beat, sample.size * 1000f / PartySfxBoard.SAMPLE_RATE, random, style = style))
+        }
         val long = beats * beat
         val hand = when (this) {
-            SCRATCH -> DjScratch.song(beat, random)
+            SCRATCH -> DjScratch.song(beat, random, style)
             JUGGLE -> DjHand.juggle(beat, DjHand.JUGGLES.random(random))
             STOP -> DjHand.stop(long)
             REVERSE -> DjHand.reverse(long)
@@ -373,25 +419,153 @@ internal fun riseTo(to: Float, from: Float, riser: FloatArray): DjPlan.Hit {
     return DjPlan.Hit(to - room * 1000f / PartySfxBoard.SAMPLE_RATE, if (room == riser.size) riser else riser.copyOfRange(riser.size - room, riser.size), 0.4f)
 }
 
-/** Recorded drums for the DJ's own beat, for [Trick.DRUMS]. */
-internal class DrumKit(private val kick: FloatArray, private val clap: FloatArray, private val hat: FloatArray) {
-    /** [beats] beats from [start]: a kick on each, claps on 2 and 4, hats in between, and a fill at the end. */
-    fun pattern(start: Float, beat: Float, beats: Int): List<DjPlan.Hit> = buildList {
+/**
+ * Genre-authentic DJ Drum Machine for [Trick.DRUMS] and Live Beat Layering.
+ * Adapts kick, clap, hi-hat groove and turnaround fills to every [DjStyle] and BPM.
+ */
+internal class DrumKit(val kick: FloatArray, val clap: FloatArray, val hat: FloatArray) {
+    /** [beats] beats from [start], matched to [style], with a musical turnaround fill on the last 2 beats. */
+    fun pattern(start: Float, beat: Float, beats: Int, style: DjStyle = DjStyle.PARTY, includeFill: Boolean = true): List<DjPlan.Hit> = buildList {
+        val calm = style == DjStyle.JAZZ || style == DjStyle.ACOUSTIC || style == DjStyle.CHILL
+        val base = if (calm) 0.58f else 1f
         for (b in 0 until beats) {
             val at = start + b * beat
-            val fill = b >= beats - 2
-            // Comes in slowly, so it doesn't surprise the singer.
-            val loud = (0.5f + b / 8f).coerceAtMost(1f)
-            // A slow song gets a hip-hop beat, a fast one a kick on every beat.
-            if (!fill && (beat < SLOW || b % 2 == 0)) add(DjPlan.Hit(at, kick, 0.5f * loud))
-            if (!fill && beat >= SLOW && b % 4 == 1) add(DjPlan.Hit(at + beat / 2, kick, 0.42f * loud))
-            if (b % 2 == 1 && !fill) add(DjPlan.Hit(at, clap, 0.42f * loud))
-            add(DjPlan.Hit(at + beat / 2, hat, 0.25f * loud))
-            if (fill) for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4, clap, 0.20f + 0.06f * i + if (b == beats - 1) 0.08f else 0f))
+            val inBar = b % 4
+            val fill = includeFill && b >= beats - 2
+            // Comes in smoothly over the first 2 bars so it never jars the listener.
+            val loud = (0.55f + b / 8f).coerceAtMost(1f) * base
+            if (fill) {
+                // Genre-matched turnaround fill into beat 1.
+                when (style) {
+                    DjStyle.EDM, DjStyle.BUDOTS, DjStyle.PARTY -> {
+                        val sub = if (b == beats - 1) 4 else 2
+                        for (i in 0 until sub) add(DjPlan.Hit(at + i * beat / sub, clap, (0.24f + 0.07f * i) * loud))
+                        if (b == beats - 2) add(DjPlan.Hit(at, kick, 0.50f * loud))
+                    }
+                    DjStyle.HIP_HOP, DjStyle.RNB -> {
+                        if (b == beats - 2) add(DjPlan.Hit(at, kick, 0.48f * loud))
+                        add(DjPlan.Hit(at, clap, 0.36f * loud))
+                        for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4, hat, (0.18f + 0.04f * i) * loud))
+                        if (b == beats - 1) add(DjPlan.Hit(at + beat * 0.75f, clap, 0.44f * loud))
+                    }
+                    DjStyle.JAZZ, DjStyle.ACOUSTIC, DjStyle.CHILL -> {
+                        add(DjPlan.Hit(at + beat * 0.5f, hat, 0.20f * loud))
+                        if (b == beats - 1) add(DjPlan.Hit(at + beat * 0.5f, clap, 0.24f * loud))
+                    }
+                    else -> {
+                        for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4, clap, (0.20f + 0.06f * i + if (b == beats - 1) 0.08f else 0f) * loud))
+                    }
+                }
+                continue
+            }
+            when (style) {
+                DjStyle.HOUSE, DjStyle.EDM -> {
+                    // Punchy four-on-the-floor club beat with crisp off-beat open hats.
+                    add(DjPlan.Hit(at, kick, 0.54f * loud))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.44f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, hat, 0.28f * loud))
+                    if (inBar == 3) add(DjPlan.Hit(at + beat * 0.75f, hat, 0.16f * loud))
+                }
+                DjStyle.BUDOTS, DjStyle.PARTY -> {
+                    // High-energy Budots / club bounce with double-time hats and syncopated kick.
+                    add(DjPlan.Hit(at, kick, 0.56f * loud))
+                    if (inBar == 2) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.40f * loud))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.46f * loud))
+                    add(DjPlan.Hit(at + beat * 0.25f, hat, 0.16f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, hat, 0.28f * loud))
+                    add(DjPlan.Hit(at + beat * 0.75f, hat, 0.18f * loud))
+                }
+                DjStyle.HIP_HOP, DjStyle.RNB -> {
+                    // Authentic Boom-Bap / Trap pocket with syncopated kick & crisp hat rolls.
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.52f * loud))
+                    if (inBar == 1) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.44f * loud))
+                    if (inBar == 3) add(DjPlan.Hit(at + beat * 0.75f, kick, 0.36f * loud))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.44f * loud))
+                    add(DjPlan.Hit(at, hat, 0.18f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, hat, 0.24f * loud))
+                    if (inBar == 3) {
+                        add(DjPlan.Hit(at + beat * 0.25f, hat, 0.16f * loud))
+                        add(DjPlan.Hit(at + beat * 0.75f, hat, 0.20f * loud))
+                    }
+                }
+                DjStyle.REGGAE -> {
+                    // Dancehall / Reggae dembow 3+3+2 pocket.
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.52f * loud))
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at + beat * 0.75f, clap, 0.40f * loud))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at + beat * 0.5f, clap, 0.34f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, hat, 0.22f * loud))
+                }
+                DjStyle.POP, DjStyle.KPOP -> {
+                    // Tight dance-pop groove.
+                    add(DjPlan.Hit(at, kick, 0.48f * loud))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.42f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, hat, 0.24f * loud))
+                    if (inBar == 1) add(DjPlan.Hit(at + beat * 0.75f, hat, 0.15f * loud))
+                }
+                DjStyle.ROCK -> {
+                    // Driving rock backbeat.
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.50f * loud))
+                    if (inBar == 1) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.42f * loud))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.46f * loud))
+                    add(DjPlan.Hit(at, hat, 0.20f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, hat, 0.22f * loud))
+                }
+                DjStyle.CHILL, DjStyle.JAZZ, DjStyle.ACOUSTIC -> {
+                    // Soft lo-fi / brush groove that enhances without overpowering.
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.36f * loud))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.24f * loud))
+                    add(DjPlan.Hit(at + beat * 0.62f, hat, 0.22f * loud))
+                }
+            }
         }
     }
 
-    private companion object { const val SLOW = 560f }
+    companion object {
+        private var cachedSynth: DrumKit? = null
+        private var cachedVoice: FloatArray? = null
+
+        /** Synthesizes a clean studio 808 kick, club clap, and crisp hi-hat if OGG assets are not loaded yet. */
+        fun synth(): DrumKit = cachedSynth ?: run {
+            val sr = PartySfxBoard.SAMPLE_RATE
+            val kick = FloatArray((sr * 0.26).toInt()) { i ->
+                val t = i.toDouble() / sr
+                val freq = 48.0 + 130.0 * kotlin.math.exp(-t * 36.0)
+                val phase = 2.0 * PI * (48.0 * t + (130.0 / 36.0) * (1.0 - kotlin.math.exp(-t * 36.0)))
+                val env = kotlin.math.exp(-t * 14.0)
+                (kotlin.math.sin(phase) * env * 0.85).toFloat()
+            }
+            val rnd = Random(808)
+            val clap = FloatArray((sr * 0.16).toInt()) { i ->
+                val t = i.toDouble() / sr
+                val burst = if (t < 0.025) (if ((i / 280) % 2 == 0) 1.0 else 0.3) else 1.0
+                val env = kotlin.math.exp(-t * 28.0) * burst
+                ((rnd.nextDouble() * 2.0 - 1.0) * env * 0.65).toFloat()
+            }
+            val hat = FloatArray((sr * 0.08).toInt()) { i ->
+                val t = i.toDouble() / sr
+                val env = kotlin.math.exp(-t * 68.0)
+                val prev = if (i % 2 == 0) 1.0 else -1.0
+                ((rnd.nextDouble() * 2.0 - 1.0) * 0.7 + prev * 0.3 * rnd.nextDouble()).let { (it * env * 0.45).toFloat() }
+            }
+            DrumKit(kick, clap, hat).also { cachedSynth = it }
+        }
+
+        /** Synthesizes a warm vocal-formant "Ahh" scratch sample as fallback before OGG voice cuts finish loading. */
+        fun scratchVoice(): FloatArray = cachedVoice ?: run {
+            val sr = PartySfxBoard.SAMPLE_RATE
+            val len = (sr * 0.55).toInt()
+            FloatArray(len) { i ->
+                val t = i.toDouble() / sr
+                val env = min(1.0, t / 0.015) * kotlin.math.exp(-t * 3.2)
+                val f0 = 220.0
+                val s = 0.50 * kotlin.math.sin(2 * PI * f0 * t) +
+                    0.35 * kotlin.math.sin(2 * PI * (f0 * 3.0) * t) +
+                    0.22 * kotlin.math.sin(2 * PI * (f0 * 5.0) * t) +
+                    0.12 * kotlin.math.sin(2 * PI * (f0 * 8.0) * t)
+                (s * env * 0.65).toFloat()
+            }.also { cachedVoice = it }
+        }
+    }
 }
 
 /** Ways to stop a song that sound like you meant it. */

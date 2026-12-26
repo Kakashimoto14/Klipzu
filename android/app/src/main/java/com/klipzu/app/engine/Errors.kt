@@ -17,7 +17,7 @@ object Errors {
         fun has(re: String) = Regex(re, RegexOption.IGNORE_CASE).containsMatchIn(line)
         fun hasAny(re: String) = Regex(re, RegexOption.IGNORE_CASE).containsMatchIn(text)
         return when {
-            has("cancel") && !has("http error") -> ErrorKind.CANCELLED
+            isCancelledMessage(line) && !has("http error") -> ErrorKind.CANCELLED
             has("no space left|enospc|not enough (free )?space") -> ErrorKind.NO_SPACE
             has("enametoolong|file name too long|errno 36") -> ErrorKind.STORAGE
             has("permission denied|eacces|operation not permitted|storage permission") -> ErrorKind.STORAGE_PERMISSION
@@ -32,8 +32,8 @@ object Errors {
             has("live event will begin|is_live|live stream") -> ErrorKind.LIVE
             has("HTTP Error 429|too many requests|rate.?limit") -> ErrorKind.RATE_LIMIT
             has("HTTP Error 5\\d\\d") -> ErrorKind.SERVER
-            has("url.*expired|signature.*expired|token.*expired|HTTP Error 403.*(expir|signature|fbcdn|googlevideo)|HTTP Error 410.*(expir|fbcdn|cdn)") -> ErrorKind.EXPIRED_URL
-            has("HTTP Error 404|HTTP Error 410|removed|deleted|does not exist|unavailable") -> ErrorKind.UNAVAILABLE
+            has("url.*expired|signature.*expired|token.*expired|HTTP Error 403|HTTP Error 410") -> ErrorKind.EXPIRED_URL
+            has("HTTP Error 404|removed|deleted|does not exist|unavailable") -> ErrorKind.UNAVAILABLE
             has("unsupported url") -> ErrorKind.UNSUPPORTED
             has("is not a valid url|invalid url|no scheme") -> ErrorKind.INVALID_URL
             has("unsupported codec|unknown decoder|decoder .* not found|codec not currently supported") -> ErrorKind.UNSUPPORTED_CODEC
@@ -48,10 +48,19 @@ object Errors {
         }
     }
 
+    private fun isCancelledMessage(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.equals("Cancelled", ignoreCase = true) || trimmed.equals("Canceled", ignoreCase = true)) return true
+        return Regex(
+            "^(?:ERROR:\\s*)?(?:download|operation|job|task|request)?\\s*cancell?ed\\b|\\b(?:download|operation|job|task|request)\\s+(?:was\\s+)?cancell?ed\\b|\\bcancell?ed\\s+by\\s+user\\b",
+            RegexOption.IGNORE_CASE,
+        ).containsMatchIn(trimmed)
+    }
+
     /** Lookup, connection and TLS failures: the site couldn't be reached at all. */
     private const val NETWORK = "name or service not known|nodename nor servname|getaddrinfo|no address associated|" +
         "temporary failure in name resolution|failed to resolve|network is unreachable|connection refused|" +
-        "connection reset|connection aborted|remote end closed|timed out|read operation timed out|" +
+        "connection reset|connection aborted|remote end closed|timed out|read operation timed out|\\btimeout\\b|" +
         "certificate verify failed|\\bssl\\b|sslerror|eof occurred in violation|unable to download webpage: <urlopen error|" +
         "transport ?error|max retries exceeded|newconnectionerror|incomplete ?read|bytes read, \\d+ more expected|" +
         // aria2c (Turbo): 2 = timed out, 6 = network problem, 19 = name lookup failed.

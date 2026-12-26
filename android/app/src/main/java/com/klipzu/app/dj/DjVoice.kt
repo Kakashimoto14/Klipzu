@@ -138,13 +138,15 @@ class DjVoice(private val rate: Int) {
         // The echo loses its highs each time around, like on tape.
         var time = (if (beatMs > 0f) beatMs * 0.75f else 300f)
         while (time > 520f) time /= 2f
-        echoTime += (time / 1000f * rate - echoTime) * 0.0002f
+        val glideAlpha = (1.0 - exp(-1.0 / (0.105 * rate))).toFloat()
+        val dampAlpha = (1.0 - exp(-2.0 * PI * 4_600.0 / rate)).toFloat().coerceIn(0.15f, 0.9f)
+        echoTime += (time / 1000f * rate - echoTime) * glideAlpha
         var from = at - echoTime
         if (from < 0) from += ring.size
         val i = from.toInt().coerceIn(0, ring.size - 1)
         val f = from - i
         val back = ring[i] * (1 - f) + ring[if (i + 1 == ring.size) 0 else i + 1] * f
-        soft += (back - soft) * 0.45f
+        soft += (back - soft) * dampAlpha
         ring[at] = (v + soft * (0.25f + 0.45f * echo)) * if (echo > 0.01f) 1f else 0f
         if (++at == ring.size) at = 0
         var out = v + soft * echo * 0.9f

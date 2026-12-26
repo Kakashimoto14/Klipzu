@@ -99,6 +99,43 @@ internal object DjScratch {
         TEAR + CHIRP + CHIRP + SCRIBBLE + STAB + STAB,
         FLARE + FLARE + CHIRP + CHIRP + CRAB,
     )
+    /** Clean club/EDM/Pop scratch phrases: crisp rhythm without chaotic clatter. */
+    private val CLUB_CALLS = listOf(
+        STAB + REST + CHIRP + CHIRP + BABY,
+        BABY + BABY + CHIRP + CHIRP + STAB + STAB,
+        STAB + STAB + TEAR + CHIRP + CHIRP,
+    )
+    private val CLUB_ANSWERS = listOf(
+        CHIRP + CHIRP + FLARE + STAB + STAB,
+        TEAR + STAB + STAB + BABY + CHIRP + CHIRP,
+        TRANSFORM + BABY + CHIRP + CHIRP,
+    )
+    /** Smooth, laid-back vinyl pulls for Reggae, R&B, and Chill grooves. */
+    private val SMOOTH_CALLS = listOf(
+        BABY + REST + BABY + REST,
+        TEAR + REST + STAB + REST + BABY,
+        BABY + CHIRP + CHIRP + REST + BABY,
+    )
+    /** High-energy party & Budots hype scratches with fast stabs and scribbles. */
+    private val HYPE_ANSWERS = listOf(
+        SCRIBBLE + STAB + STAB + TRANSFORM,
+        STAB + STAB + STAB + STAB + FLARE + CRAB,
+        CHIRP + CHIRP + SCRIBBLE + FLARE + STAB + STAB,
+    )
+
+    private fun callsFor(style: DjStyle): List<List<Stroke>> = when (style) {
+        DjStyle.HIP_HOP -> CALLS
+        DjStyle.BUDOTS, DjStyle.PARTY -> CALLS + CLUB_CALLS
+        DjStyle.EDM, DjStyle.HOUSE, DjStyle.POP, DjStyle.KPOP, DjStyle.ROCK -> CLUB_CALLS
+        DjStyle.REGGAE, DjStyle.RNB, DjStyle.CHILL, DjStyle.JAZZ, DjStyle.ACOUSTIC -> SMOOTH_CALLS
+    }
+
+    private fun answersFor(style: DjStyle): List<List<Stroke>> = when (style) {
+        DjStyle.HIP_HOP -> ANSWERS
+        DjStyle.BUDOTS, DjStyle.PARTY -> HYPE_ANSWERS + ANSWERS
+        DjStyle.EDM, DjStyle.HOUSE, DjStyle.POP, DjStyle.KPOP, DjStyle.ROCK -> CLUB_ANSWERS
+        DjStyle.REGGAE, DjStyle.RNB, DjStyle.CHILL, DjStyle.JAZZ, DjStyle.ACOUSTIC -> SMOOTH_CALLS
+    }
 
     /** Turns [strokes] into a hand. The arm goes [reach] ms far, and the record begins at [from] ms. */
     fun hand(strokes: List<Stroke>, beat: Float, reach: Float, from: Float = 0f): DjHand {
@@ -114,18 +151,26 @@ internal object DjScratch {
         }
     }
 
-    /** How far the arm goes at this tempo, ms of record. */
-    private fun reach(beat: Float) = (beat * 0.62f).coerceIn(240f, 460f)
+    /** How far the arm goes at this tempo, ms of record — tighter at high BPM so scratches stay punchy and never screech. */
+    private fun reach(beat: Float) = (beat * if (beat < 450f) 0.54f else 0.62f).coerceIn(210f, 440f)
 
-    /** [bars] bars with a sound of [long] ms. */
-    fun solo(beat: Float, long: Float, random: Random, bars: Int = 2): DjHand =
-        hand((0 until bars).flatMap { (if (it % 2 == 0) CALLS else ANSWERS).random(random) }, beat, min(long - 20f, reach(beat)))
+    /** [bars] bars with a sound of [long] ms, matched to [style]. */
+    fun solo(beat: Float, long: Float, random: Random, bars: Int = 2, style: DjStyle = DjStyle.HIP_HOP): DjHand {
+        val calls = callsFor(style)
+        val answers = answersFor(style)
+        return hand(
+            (0 until bars).flatMap { (if (it % 2 == 0) calls else answers).random(random) },
+            beat,
+            min(long - 20f, reach(beat)).coerceAtLeast(1f),
+        )
+    }
 
-    /** A bar with the beat the song just played. */
-    fun song(beat: Float, random: Random): DjHand = hand((CALLS + ANSWERS).random(random), beat, min(beat * 0.9f, reach(beat)), -beat)
+    /** A bar with the beat the song just played, matched to [style]. */
+    fun song(beat: Float, random: Random, style: DjStyle = DjStyle.PARTY): DjHand =
+        hand((callsFor(style) + answersFor(style)).random(random), beat, min(beat * 0.85f, reach(beat)), -beat)
 
     /** A record is louder the faster it moves under the needle, and silent when it stands still. */
-    fun loudness(speed: Double): Float = min(1.15, abs(speed).pow(0.6)).toFloat()
+    fun loudness(speed: Double): Float = min(1.12, abs(speed).pow(0.58)).toFloat()
 }
 
 /** Reads a sound at any speed. Skipping or guessing samples would make it crackle and hiss; this keeps it as smooth as a record. */

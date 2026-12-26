@@ -91,8 +91,19 @@ object MarkFinder {
     fun pgm(width: Int, height: Int, mark: BooleanArray, at: PixelRect): ByteArray {
         val header = "P5\n$width $height\n255\n".toByteArray(Charsets.US_ASCII)
         val out = header.copyOf(header.size + width * height)
-        for (y in 0 until at.h) for (x in 0 until at.w) {
-            if (mark[y * at.w + x]) out[header.size + (at.y + y) * width + at.x + x] = -1
+        val maxX = width - 2
+        val maxY = height - 2
+        // Keep the 2px perimeter of the full frame zeroed so removelogo never samples off-edge pixels.
+        for (y in 0 until at.h) {
+            val gy = at.y + y
+            if (gy < 2 || gy >= maxY) continue
+            val srcRow = y * at.w
+            val dstRow = header.size + gy * width
+            for (x in 0 until at.w) {
+                val gx = at.x + x
+                if (gx < 2 || gx >= maxX) continue
+                if (mark[srcRow + x]) out[dstRow + gx] = -1
+            }
         }
         return out
     }
@@ -114,9 +125,9 @@ object MarkFinder {
     }
 
     /**
-     * Fills [out] with how far each pixel is from the weighted average colour around it, taking the
-     * lower end of what the frames show: a mark is always lighter (or darker) than its surroundings,
-     * a passing detail only now and then.
+     * Fills [out] with how far each pixel is from the weighted average colour around it, combining
+     * signed persistent contrast (always lighter or darker) with temporally steady median local
+     * contrast (so mid-tone watermarks over dark-and-light moving scenes are also caught).
      */
     private fun standsOut(frames: List<IntArray>, weight: FloatArray, w: Int, h: Int, radius: Int, out: IntArray) {
         out.fill(0)
@@ -124,7 +135,11 @@ object MarkFinder {
         val total = table(w, h) { weight[it].toDouble() }
         val away = Array(frames.size) { ShortArray(w * h) }
         val sorted = IntArray(frames.size)
+        val absSorted = IntArray(frames.size)
+        val vals = IntArray(frames.size)
         val low = frames.size / 4
+        val mid = frames.size / 2
+        val hi = frames.size - 1 - low
         for (shift in intArrayOf(16, 8, 0)) {
             for ((f, px) in frames.withIndex()) {
                 val sums = table(w, h) { weight[it].toDouble() * (px[it] shr shift and 0xFF) }
@@ -140,9 +155,25 @@ object MarkFinder {
                 }
             }
             for (i in out.indices) {
-                for (f in sorted.indices) sorted[f] = away[f][i].toInt()
+                for (f in sorted.indices) {
+                    val v = away[f][i].toInt()
+                    sorted[f] = v
+                    absSorted[f] = if (v < 0) -v else v
+                }
                 sorted.sort()
-                out[i] = max(out[i], max(sorted[low], -sorted[sorted.size - 1 - low]))
+                val signed = max(sorted[low], -sorted[hi])
+                val combined = if (frames.size >= 3) {
+                    absSorted.sort()
+                    val medianAbs = absSorted[mid]
+                    for (f in vals.indices) vals[f] = frames[f][i] shr shift and 0xFF
+                    vals.sort()
+                    val iqr = vals[hi] - vals[low]
+                    val steadyContrast = (medianAbs - iqr).coerceAtLeast(0)
+                    max(signed, steadyContrast)
+                } else {
+                    signed
+                }
+                out[i] = max(out[i], combined)
             }
         }
     }

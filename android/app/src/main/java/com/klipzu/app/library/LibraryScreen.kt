@@ -1,7 +1,6 @@
 package com.klipzu.app.library
 
 import android.app.Activity
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -73,11 +73,13 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,7 +95,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.klipzu.app.R
 import com.klipzu.app.music.MusicPlayer
 import com.klipzu.app.music.MusicScreen
@@ -107,6 +108,11 @@ import com.klipzu.app.ui.components.SearchPill
 import com.klipzu.app.ui.theme.Space
 import com.klipzu.app.ui.theme.hairlineBorder
 import kotlinx.coroutines.launch
+
+private val StringSetSaver: Saver<Set<String>, ArrayList<String>> = Saver(
+    save = { ArrayList(it) },
+    restore = { it.toSet() },
+)
 
 private enum class LibTab(val label: Int, val icon: ImageVector) {
     VIDEOS(R.string.lib_videos, Icons.Rounded.Videocam),
@@ -135,23 +141,28 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf(setOf<Uri>()) }
+    var selected by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
     var renaming by remember { mutableStateOf<LocalMedia?>(null) }
     var deleting by remember { mutableStateOf<List<LocalMedia>?>(null) }
     var details by remember { mutableStateOf<LocalMedia?>(null) }
     var addingToPlaylist by remember { mutableStateOf<List<LocalMedia>?>(null) }
     var pendingRename by remember { mutableStateOf<Pair<LocalMedia, String>?>(null) }
+    var pendingDelete by remember { mutableStateOf<List<LocalMedia>?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
 
-    val unknown = stringResource(R.string.lib_unknown)
     val other = stringResource(R.string.lib_other)
 
     val approve = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             pendingRename?.let { (item, name) -> scope.launch { vm.rename(item, name) } }
-            vm.refresh(300)
+            pendingDelete?.let { items ->
+                vm.onDeleteApproved(items)
+                selected = emptySet()
+            }
+            if (pendingDelete == null) vm.refresh(300)
         }
         pendingRename = null
+        pendingDelete = null
     }
     fun handle(change: MediaRepo.Change, failed: String) {
         when (change) {
@@ -167,17 +178,48 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
         if (uris.isNotEmpty()) vm.import(uris)
     }
 
-    val byKind = when (tab) {
-        LibTab.VIDEOS -> all.filter { it.kind == LocalMedia.Kind.VIDEO }
-        LibTab.AUDIO -> all.filter { it.kind == LocalMedia.Kind.AUDIO }
-        LibTab.PHOTOS -> all.filter { it.kind == LocalMedia.Kind.IMAGE }
-        LibTab.FAVORITES -> all.filter { it.uri.toString() in favorites }
-        LibTab.COLLECTIONS -> all
+    LaunchedEffect(tab) {
+        if (tab == LibTab.AUDIO && searching) {
+            searching = false
+            query = ""
+        }
     }
-    val groups = if (tab == LibTab.COLLECTIONS) LibraryViewModel.bySource(LibraryViewModel.search(all, query), other) else emptyList()
-    val group = groups.firstOrNull { it.key == openGroup }
-    val shown = LibraryViewModel.sort(LibraryViewModel.search(group?.items ?: byKind, query), sort)
-    val selectedItems = shown.filter { it.uri in selected }
+
+    val byKind = remember(all, tab, favorites) {
+        when (tab) {
+            LibTab.VIDEOS -> all.filter { it.kind == LocalMedia.Kind.VIDEO }
+            LibTab.AUDIO -> all.filter { it.kind == LocalMedia.Kind.AUDIO }
+            LibTab.PHOTOS -> all.filter { it.kind == LocalMedia.Kind.IMAGE }
+            LibTab.FAVORITES -> all.filter { it.uri.toString() in favorites }
+            LibTab.COLLECTIONS -> all
+        }
+    }
+    val groups = remember(tab, all, query, other) {
+        if (tab == LibTab.COLLECTIONS) LibraryViewModel.bySource(LibraryViewModel.search(all, query), other) else emptyList()
+    }
+    val group = remember(groups, openGroup) { groups.firstOrNull { it.key == openGroup } }
+    val shown = remember(group, byKind, query, sort) {
+        LibraryViewModel.sort(LibraryViewModel.search(group?.items ?: byKind, query), sort)
+    }
+    val totalSize = remember(shown) { shown.sumOf { it.size } }
+    val selectedItems = remember(shown, selected) {
+        if (selected.isEmpty()) emptyList() else shown.filter { it.uri.toString() in selected }
+    }
+
+    LaunchedEffect(shown) {
+        if (selected.isNotEmpty()) {
+            val visible = shown.mapTo(HashSet(shown.size)) { it.uri.toString() }
+            val pruned = selected.filterTo(HashSet()) { it in visible }
+            if (pruned.size != selected.size) selected = pruned
+        }
+    }
+
+    fun requestAllOnPhone() {
+        val kinds = LocalMedia.Kind.entries.toSet()
+        val missingKinds = kinds.filterNot { MediaRepo.canReadAll(context, it) }.toSet()
+        if (missingKinds.isEmpty()) vm.setKlipzuOnly(false)
+        else askAll.launch(MediaRepo.permissionsFor(missingKinds))
+    }
 
     BackHandler(!nowPlayingOpen && (selected.isNotEmpty() || openGroup != null || searching)) {
         when {
@@ -205,11 +247,11 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
     Column(Modifier.fillMaxSize()) {
         if (selected.isNotEmpty()) {
             SelectionBar(
-                count = selected.size,
+                count = selectedItems.size,
                 allAudio = selectedItems.isNotEmpty() && selectedItems.all { it.kind == LocalMedia.Kind.AUDIO },
                 allFav = selectedItems.isNotEmpty() && selectedItems.all { it.uri.toString() in favorites },
                 onClose = { selected = emptySet() },
-                onSelectAll = { selected = shown.map { it.uri }.toSet() },
+                onSelectAll = { selected = shown.map { it.uri.toString() }.toSet() },
                 onShare = { Open.share(context, selectedItems.map { it.uri }, selectedItems.map { it.mime }) },
                 onFavorite = { vm.toggleFavorite(selectedItems) },
                 onPlaylist = { addingToPlaylist = selectedItems },
@@ -225,7 +267,20 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                 if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
                 if (tab != LibTab.AUDIO) IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
                 if (tab == LibTab.AUDIO) {
-                    IconButton(onClick = { com.klipzu.app.dj.DjStudioActivity.start(context) }) { Icon(Icons.Rounded.MusicNote, stringResource(R.string.dj_title)) }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.clip(CircleShape).clickable { com.klipzu.app.dj.DjStudioActivity.start(context) },
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(Icons.Rounded.Album, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(stringResource(R.string.dj_live), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1)
+                        }
+                    }
                     IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
                 }
                 if (tab != LibTab.AUDIO) SortMenu(sort) { sort = it }
@@ -233,10 +288,9 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                     Icon(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, stringResource(if (grid) R.string.lib_as_list else R.string.lib_as_grid))
                 }
                 IconButton(onClick = { pickFiles.launch(arrayOf("video/*", "audio/*", "image/*")) }) { Icon(Icons.Rounded.Add, stringResource(R.string.lib_add_files)) }
-
             }
         }
-        if (searching) {
+        if (searching && tab != LibTab.AUDIO) {
             SearchPill(
                 value = query,
                 onValueChange = { query = it },
@@ -253,7 +307,12 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                 LibTab.entries.take(3).forEach { t ->
                     Tab(
                         selected = tab == t,
-                        onClick = { tab = t; openGroup = null; selected = emptySet() },
+                        onClick = {
+                            tab = t
+                            openGroup = null
+                            selected = emptySet()
+                            if (t == LibTab.AUDIO) { searching = false; query = "" }
+                        },
                         text = { Text(stringResource(t.label)) },
                         icon = { Icon(t.icon, null) },
                     )
@@ -276,11 +335,7 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
             if (tab != LibTab.AUDIO) {
                 Row(Modifier.padding(horizontal = Space.screen, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     FilterChip(selected = klipzuOnly, onClick = { vm.setKlipzuOnly(true) }, label = { Text(stringResource(R.string.lib_from_klipzu)) })
-                    FilterChip(selected = !klipzuOnly, onClick = {
-                        val kinds = LocalMedia.Kind.entries.toSet()
-                        val need = MediaRepo.permissionsFor(kinds).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-                        if (need.isEmpty()) vm.setKlipzuOnly(false) else askAll.launch(need.toTypedArray())
-                    }, label = { Text(stringResource(R.string.lib_all_on_phone)) })
+                    FilterChip(selected = !klipzuOnly, onClick = { requestAllOnPhone() }, label = { Text(stringResource(R.string.lib_all_on_phone)) })
                 }
             }
         }
@@ -302,13 +357,7 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                 embedded = true,
                 klipzuOnly = klipzuOnly,
                 onSelectSource = { onlyKlipzu ->
-                    if (onlyKlipzu) {
-                        vm.setKlipzuOnly(true)
-                    } else {
-                        val kinds = LocalMedia.Kind.entries.toSet()
-                        val need = MediaRepo.permissionsFor(kinds).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-                        if (need.isEmpty()) vm.setKlipzuOnly(false) else askAll.launch(need.toTypedArray())
-                    }
+                    if (onlyKlipzu) vm.setKlipzuOnly(true) else requestAllOnPhone()
                 },
                 modifier = Modifier.weight(1f),
             )
@@ -341,24 +390,25 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    stringResource(R.string.lib_n_items, shown.size, Format.size(shown.sumOf { it.size }) ?: "0 B"),
+                    stringResource(R.string.lib_n_items, shown.size, Format.size(totalSize) ?: "0 B"),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             items(shown, key = { it.uri.toString() }) { item ->
-                val isSel = item.uri in selected
+                val uriKey = item.uri.toString()
+                val isSel = uriKey in selected
                 val onClick: () -> Unit = {
                     if (selected.isNotEmpty()) {
-                        selected = if (isSel) selected - item.uri else selected + item.uri
+                        selected = if (isSel) selected - uriKey else selected + uriKey
                     } else {
                         open(item)
                     }
                 }
-                val onLong: () -> Unit = { selected = if (isSel) selected - item.uri else selected + item.uri }
+                val onLong: () -> Unit = { selected = if (isSel) selected - uriKey else selected + uriKey }
                 val menu: @Composable () -> Unit = {
                     ItemMenu(
                         item = item,
-                        favorite = item.uri.toString() in favorites,
+                        favorite = uriKey in favorites,
                         onOpenWith = { Open.external(context, item.uri, item.mime) },
                         onShare = { Open.share(context, listOf(item.uri), listOf(item.mime)) },
                         onRename = { renaming = item },
@@ -371,8 +421,8 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                         onDelete = { deleting = listOf(item) },
                     )
                 }
-                if (grid) GridTile(item, isSel, item.uri.toString() in favorites, onClick, onLong)
-                else ListRow(item, isSel, item.uri.toString() in favorites, onClick, onLong, menu)
+                if (grid) GridTile(item, isSel, uriKey in favorites, selected.isNotEmpty(), onClick, onLong, menu)
+                else ListRow(item, isSel, uriKey in favorites, onClick, onLong, menu)
             }
         }
     }
@@ -393,8 +443,13 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
             confirm = stringResource(R.string.delete),
             onConfirm = {
                 scope.launch {
-                    handle(vm.delete(items), context.getString(R.string.lib_delete_failed))
-                    selected = emptySet()
+                    val change = vm.delete(items)
+                    when (change) {
+                        is MediaRepo.Change.NeedsApproval -> pendingDelete = items
+                        MediaRepo.Change.Done -> selected = emptySet()
+                        is MediaRepo.Change.Failed -> Unit
+                    }
+                    handle(change, context.getString(R.string.lib_delete_failed))
                 }
             },
             onDismiss = { deleting = null },
@@ -466,7 +521,15 @@ fun MediaThumb(item: LocalMedia, modifier: Modifier, px: Int = 320) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GridTile(item: LocalMedia, selected: Boolean, favorite: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+private fun GridTile(
+    item: LocalMedia,
+    selected: Boolean,
+    favorite: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLong: () -> Unit,
+    menu: @Composable () -> Unit,
+) {
     val desc = listOfNotNull(item.title, item.durationMs.takeIf { it > 0 }?.let { Format.durationMs(it) }).joinToString(", ")
     val video = item.kind == LocalMedia.Kind.VIDEO
     Column(
@@ -497,12 +560,17 @@ private fun GridTile(item: LocalMedia, selected: Boolean, favorite: Boolean, onC
             }
         }
         Spacer(Modifier.size(Space.xs))
-        Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-        val meta = listOfNotNull(
-            item.site ?: item.folder?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
-            Format.size(item.size),
-        ).joinToString(" · ")
-        if (meta.isNotBlank()) Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                val meta = listOfNotNull(
+                    item.site ?: item.folder?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
+                    Format.size(item.size),
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!selecting) menu()
+        }
     }
 }
 

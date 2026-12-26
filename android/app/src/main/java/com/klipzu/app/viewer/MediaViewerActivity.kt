@@ -4,6 +4,7 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -79,14 +80,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -99,6 +107,7 @@ import coil3.request.ImageRequest
 import coil3.video.VideoFrameDecoder
 import com.klipzu.app.R
 import com.klipzu.app.player.PlayerActivity
+import com.klipzu.app.studio.ImageOps
 import com.klipzu.app.studio.StudioActivity
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.Open
@@ -107,8 +116,10 @@ import com.klipzu.app.ui.theme.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Collections
 
 /**
  * Built-in universal media viewer for Klipzu:
@@ -127,6 +138,10 @@ class MediaViewerActivity : ComponentActivity() {
     ) {
         val isVideo: Boolean get() = mime.startsWith("video/", ignoreCase = true)
         val isGif: Boolean get() = mime.equals("image/gif", ignoreCase = true) || uri.toString().lowercase().endsWith(".gif")
+        val isJpegCandidate: Boolean
+            get() = mime.equals("image/jpeg", ignoreCase = true) ||
+                mime.equals("image/jpg", ignoreCase = true) ||
+                mime.equals("image/*", ignoreCase = true)
     }
 
     private data class MediaMeta(
@@ -140,6 +155,7 @@ class MediaViewerActivity : ComponentActivity() {
     )
 
     private lateinit var animatedLoader: ImageLoader
+    private val extractedLiveFiles = Collections.synchronizedSet(mutableSetOf<File>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -189,6 +205,16 @@ class MediaViewerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { animatedLoader.shutdown() }
+        synchronized(extractedLiveFiles) {
+            extractedLiveFiles.forEach { runCatching { it.delete() } }
+            extractedLiveFiles.clear()
+        }
+        if (isFinishing) {
+            runCatching {
+                cacheDir.listFiles { f -> f.name.startsWith("live_") && f.name.endsWith(".mp4") }
+                    ?.forEach { it.delete() }
+            }
+        }
         super.onDestroy()
     }
 
@@ -233,6 +259,7 @@ class MediaViewerActivity : ComponentActivity() {
                     item.isVideo -> InlineVideoPage(
                         uri = item.uri,
                         active = isCurrent,
+                        chromeVisible = chromeVisible,
                         onToggleChrome = { chromeVisible = !chromeVisible },
                         onOpenFullPlayer = {
                             PlayerActivity.start(
@@ -407,11 +434,15 @@ class MediaViewerActivity : ComponentActivity() {
         val context = LocalContext.current
         var scale by remember(uri) { mutableFloatStateOf(1f) }
         var offset by remember(uri) { mutableStateOf(Offset.Zero) }
+        var boxSize by remember { mutableStateOf(IntSize.Zero) }
         val transformState = rememberTransformableState { zoomChange, panChange, _ ->
             val next = (scale * zoomChange).coerceIn(1f, 5f)
             scale = next
             offset = if (next > 1.02f) {
-                offset + panChange
+                val maxX = ((boxSize.width * (next - 1f)) / 2f).coerceAtLeast(0f)
+                val maxY = ((boxSize.height * (next - 1f)) / 2f).coerceAtLeast(0f)
+                val raw = offset + panChange
+                Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
             } else {
                 Offset.Zero
             }
@@ -422,6 +453,7 @@ class MediaViewerActivity : ComponentActivity() {
         Box(
             Modifier
                 .fillMaxSize()
+                .onSizeChanged { boxSize = it }
                 .pointerInput(uri) {
                     detectTapGestures(
                         onTap = { onSingleTap() },
@@ -477,15 +509,31 @@ class MediaViewerActivity : ComponentActivity() {
         onToggleChrome: () -> Unit,
     ) {
         val context = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
         val player = remember(videoFile.absolutePath) {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
-                repeatMode = Player.REPEAT_MODE_ALL
-                prepare()
-            }
+            ExoPlayer.Builder(context)
+                .setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                    true,
+                )
+                .setHandleAudioBecomingNoisy(true)
+                .build().apply {
+                    setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
+                    repeatMode = Player.REPEAT_MODE_ALL
+                    prepare()
+                }
         }
-        DisposableEffect(player) {
-            onDispose { player.release() }
+        DisposableEffect(lifecycleOwner, player) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                    player.pause()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                player.release()
+            }
         }
         LaunchedEffect(active, player) {
             player.playWhenReady = active
@@ -512,6 +560,7 @@ class MediaViewerActivity : ComponentActivity() {
                     }
                 },
                 update = { it.player = player },
+                onRelease = { it.player = null },
                 modifier = Modifier.fillMaxSize().graphicsLayer(rotationZ = rotationDeg),
             )
         }
@@ -521,31 +570,47 @@ class MediaViewerActivity : ComponentActivity() {
     private fun InlineVideoPage(
         uri: Uri,
         active: Boolean,
+        chromeVisible: Boolean,
         onToggleChrome: () -> Unit,
         onOpenFullPlayer: () -> Unit,
     ) {
         val context = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
         val player = remember(uri) {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(uri))
-                repeatMode = Player.REPEAT_MODE_ONE
-                prepare()
-            }
+            ExoPlayer.Builder(context)
+                .setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                    true,
+                )
+                .setHandleAudioBecomingNoisy(true)
+                .build().apply {
+                    setMediaItem(MediaItem.fromUri(uri))
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    prepare()
+                }
         }
         var playing by remember(uri) { mutableStateOf(active) }
         var muted by remember(uri) { mutableStateOf(false) }
         var posMs by remember(uri) { mutableLongStateOf(0L) }
         var durMs by remember(uri) { mutableLongStateOf(0L) }
+        var draggingFrac by remember(uri) { mutableStateOf<Float?>(null) }
 
-        DisposableEffect(player) {
+        DisposableEffect(lifecycleOwner, player) {
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     durMs = player.duration.coerceAtLeast(0L)
                 }
             }
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                    player.pause()
+                }
+            }
             player.addListener(listener)
+            lifecycleOwner.lifecycle.addObserver(observer)
             onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
                 player.removeListener(listener)
                 player.release()
             }
@@ -555,10 +620,12 @@ class MediaViewerActivity : ComponentActivity() {
             player.playWhenReady = active
         }
         LaunchedEffect(active, playing) {
-            while (active) {
+            posMs = player.currentPosition.coerceAtLeast(0L)
+            durMs = player.duration.coerceAtLeast(0L)
+            while (active && playing) {
+                delay(250)
                 posMs = player.currentPosition.coerceAtLeast(0L)
                 durMs = player.duration.coerceAtLeast(0L)
-                delay(250)
             }
         }
 
@@ -572,80 +639,91 @@ class MediaViewerActivity : ComponentActivity() {
                     }
                 },
                 update = { it.player = player },
+                onRelease = { it.player = null },
                 modifier = Modifier.fillMaxSize(),
             )
 
             // Compact inline play/mute/scrubber + Full Player button above the bottom dock
-            Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 76.dp),
+            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 76.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.58f),
-                        modifier = Modifier.size(40.dp).clickable {
-                            if (player.isPlaying) player.pause() else player.play()
-                        },
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White)
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f),
+                            modifier = Modifier.size(40.dp).clickable {
+                                if (player.isPlaying) player.pause() else player.play()
+                            },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White)
+                            }
                         }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.58f),
-                        modifier = Modifier.size(40.dp).clickable {
-                            muted = !muted
-                            player.volume = if (muted) 0f else 1f
-                        },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f),
+                            modifier = Modifier.size(40.dp).clickable {
+                                muted = !muted
+                                player.volume = if (muted) 0f else 1f
+                            },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable {
+                                player.pause()
+                                onOpenFullPlayer()
+                            },
+                        ) {
+                            Text(
+                                getString(R.string.full_player),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             )
                         }
                     }
-                    Spacer(Modifier.weight(1f))
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable {
-                            player.pause()
-                            onOpenFullPlayer()
-                        },
-                    ) {
-                        Text(
-                            getString(R.string.full_player),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    if (durMs > 0L) {
+                        Slider(
+                            value = draggingFrac ?: (posMs.toFloat() / durMs).coerceIn(0f, 1f),
+                            onValueChange = { frac -> draggingFrac = frac },
+                            onValueChangeFinished = {
+                                draggingFrac?.let { frac ->
+                                    val target = (frac * durMs).toLong()
+                                    player.seekTo(target)
+                                    posMs = target
+                                }
+                                draggingFrac = null
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                            ),
                         )
                     }
-                }
-                if (durMs > 0L) {
-                    Slider(
-                        value = (posMs.toFloat() / durMs).coerceIn(0f, 1f),
-                        onValueChange = { frac ->
-                            val target = (frac * durMs).toLong()
-                            player.seekTo(target)
-                            posMs = target
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-                        ),
-                    )
                 }
             }
         }
@@ -711,12 +789,22 @@ class MediaViewerActivity : ComponentActivity() {
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 contentResolver.openInputStream(item.uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
                 if (opts.outWidth > 0 && opts.outHeight > 0) {
-                    w = opts.outWidth
-                    h = opts.outHeight
+                    val orient = runCatching {
+                        contentResolver.openInputStream(item.uri)?.use { inp ->
+                            ExifInterface(inp).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                        } ?: ExifInterface.ORIENTATION_NORMAL
+                    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+                    if (ImageOps.swapsDimensions(orient)) {
+                        w = opts.outHeight
+                        h = opts.outWidth
+                    } else {
+                        w = opts.outWidth
+                        h = opts.outHeight
+                    }
                 }
             }
         }
-        val motionFile = if (!item.isVideo && !item.isGif) extractEmbeddedMotionMp4(item.uri) else null
+        val motionFile = if (!item.isVideo && !item.isGif && item.isJpegCandidate) extractEmbeddedMotionMp4(item.uri) else null
         return MediaMeta(
             name = name,
             mime = item.mime,
@@ -729,50 +817,137 @@ class MediaViewerActivity : ComponentActivity() {
     }
 
     /**
-     * Detects Android Motion Photo / Google Pixel / Samsung / Klipzu Live Photos where an MP4
-     * container (`....ftyp`) is appended after the JPEG EOI marker (`FF D9`) and extracts it to cache.
+     * Streams a JPEG to verify SOI (`FF D8`), walks headers past SOS (`FF DA`) to locate the true
+     * EOI (`FF D9`), and streams any appended MP4 (`....ftyp`) to cache using a small buffer
+     * without buffering the whole file on the heap.
      */
     private fun extractEmbeddedMotionMp4(uri: Uri): File? {
         return runCatching {
-            val maxRead = 25 * 1024 * 1024 // guard against huge non-motion files
+            val maxBytes = 40L * 1024 * 1024
             val declaredSize = contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
             }
-            if (declaredSize != null && (declaredSize > maxRead || declaredSize < 4096L)) return null
+            if (declaredSize != null && (declaredSize > maxBytes || declaredSize < 4096L)) return null
 
-            val bytes = contentResolver.openInputStream(uri)?.use { stream ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
-                var total = 0
+            contentResolver.openInputStream(uri)?.use { raw ->
+                val inp = BufferedInputStream(raw, 64 * 1024)
+                // 1. Verify JPEG SOI marker (FF D8)
+                if (inp.read() != 0xFF || inp.read() != 0xD8) return null
+
+                // 2. Walk JPEG markers up to SOS (FF DA), inspecting APP1 XMP metadata.
+                var foundSos = false
                 while (true) {
-                    val r = stream.read(buf)
-                    if (r <= 0) break
-                    total += r
-                    if (total > maxRead) return null
-                    out.write(buf, 0, r)
+                    var b = inp.read()
+                    if (b < 0) return null
+                    while (b != 0xFF) {
+                        b = inp.read()
+                        if (b < 0) return null
+                    }
+                    var marker = inp.read()
+                    while (marker == 0xFF) marker = inp.read()
+                    if (marker < 0 || marker == 0xD9) return null // EOI before SOS or EOF
+                    if (marker == 0xDA) {
+                        foundSos = true
+                        break
+                    }
+                    // Standalone markers without length
+                    if (marker == 0x01 || marker in 0xD0..0xD7) continue
+                    val hi = inp.read(); val lo = inp.read()
+                    if (hi < 0 || lo < 0) return null
+                    val segLen = ((hi shl 8) or lo) - 2
+                    if (segLen < 0) return null
+                    var toSkip = segLen.toLong()
+                    while (toSkip > 0) {
+                        val skipped = inp.skip(toSkip)
+                        if (skipped <= 0) {
+                            if (inp.read() < 0) return null
+                            toSkip--
+                        } else {
+                            toSkip -= skipped
+                        }
+                    }
                 }
-                if (total < 4096) return null
-                out.toByteArray()
-            } ?: return null
+                if (!foundSos) return null
 
-            // Locate MP4 box signature `ftyp` occurring after byte 1024 (past JPEG header)
-            var mp4Start = -1
-            for (i in 1024 until bytes.size - 8) {
-                if (bytes[i] == 0x66.toByte() && bytes[i + 1] == 0x74.toByte() &&
-                    bytes[i + 2] == 0x79.toByte() && bytes[i + 3] == 0x70.toByte()
-                ) {
-                    if (i >= 4 && bytes[i - 4] == 0.toByte() && bytes[i - 3] == 0.toByte()) {
-                        mp4Start = i - 4
+                // 3. Stream-scan entropy data for true EOI (FF D9) with a 64 KB buffer
+                val buf = ByteArray(64 * 1024)
+                var prev = 0
+                var eoiBufIdx = -1
+                var nRead = 0
+                var scanned = 0L
+                while (eoiBufIdx < 0) {
+                    nRead = inp.read(buf)
+                    if (nRead <= 0) return null
+                    scanned += nRead
+                    if (scanned > maxBytes) return null
+                    for (i in 0 until nRead) {
+                        val cur = buf[i].toInt() and 0xFF
+                        if (prev == 0xFF && cur == 0xD9) {
+                            eoiBufIdx = i + 1
+                            break
+                        }
+                        prev = cur
+                    }
+                }
+
+                // 4. Inspect bytes immediately after EOI for an MP4 box (`00 00 xx xx 'f' 't' 'y' 'p'`)
+                val tailHead = ByteArray(512)
+                var tailLen = 0
+                val remInBuf = nRead - eoiBufIdx
+                val copyNow = minOf(remInBuf, tailHead.size)
+                if (copyNow > 0) {
+                    System.arraycopy(buf, eoiBufIdx, tailHead, 0, copyNow)
+                    tailLen += copyNow
+                }
+                while (tailLen < tailHead.size) {
+                    val r = inp.read(tailHead, tailLen, tailHead.size - tailLen)
+                    if (r <= 0) break
+                    tailLen += r
+                }
+                if (tailLen < 12) return null
+
+                var ftypOffset = -1
+                for (i in 4..tailLen - 4) {
+                    if (tailHead[i] == 0x66.toByte() && tailHead[i + 1] == 0x74.toByte() &&
+                        tailHead[i + 2] == 0x79.toByte() && tailHead[i + 3] == 0x70.toByte() &&
+                        tailHead[i - 4] == 0.toByte() && tailHead[i - 3] == 0.toByte()
+                    ) {
+                        ftypOffset = i - 4
                         break
                     }
                 }
+                if (ftypOffset < 0) return null
+
+                // 5. Stream MP4 directly to cache file
+                val outFile = File(cacheDir, "live_${uri.toString().hashCode().toUInt()}.mp4")
+                var written = 0L
+                FileOutputStream(outFile).use { fos ->
+                    val headRem = tailLen - ftypOffset
+                    fos.write(tailHead, ftypOffset, headRem)
+                    written += headRem
+                    if (remInBuf > copyNow) {
+                        val extra = remInBuf - copyNow
+                        fos.write(buf, eoiBufIdx + copyNow, extra)
+                        written += extra
+                    }
+                    while (true) {
+                        val r = inp.read(buf)
+                        if (r <= 0) break
+                        written += r
+                        if (written > maxBytes) {
+                            outFile.delete()
+                            return null
+                        }
+                        fos.write(buf, 0, r)
+                    }
+                }
+                if (written < 4096L) {
+                    outFile.delete()
+                    return null
+                }
+                extractedLiveFiles.add(outFile)
+                outFile
             }
-            if (mp4Start < 0 || bytes.size - mp4Start < 4096) return null
-            val outFile = File(cacheDir, "live_${uri.toString().hashCode().toUInt()}.mp4")
-            if (!outFile.exists() || outFile.length() != (bytes.size - mp4Start).toLong()) {
-                FileOutputStream(outFile).use { it.write(bytes, mp4Start, bytes.size - mp4Start) }
-            }
-            outFile
         }.getOrNull()
     }
 

@@ -7,7 +7,13 @@ import com.klipzu.app.engine.Engine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import java.io.File
+import java.net.URI
+import java.security.InvalidKeyException
+import java.security.UnrecoverableKeyException
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.AEADBadTagException
 
 /** One cookie with the attributes a cookies.txt can carry. */
 @Serializable
@@ -28,13 +34,22 @@ data class SiteSession(val site: String, val userAgent: String?, val savedAt: Lo
 
 /** The Netscape cookies.txt format that yt-dlp reads. Pure, so it's unit tested. */
 object Netscape {
+    private fun sanitize(s: String): String = s.replace("\t", "").replace("\r", "").replace("\n", "")
+
     fun render(cookies: List<CookieEntry>): String = buildString {
         appendLine("# Netscape HTTP Cookie File")
         cookies.forEach { c ->
             // "#HttpOnly_" is how cookies.txt marks HttpOnly cookies; yt-dlp keeps the flag.
-            val domain = (if (c.httpOnly) "#HttpOnly_" else "") + c.domain
-            appendLine(listOf(domain, if (c.includeSubdomains) "TRUE" else "FALSE", c.path, if (c.secure) "TRUE" else "FALSE",
-                c.expiry.toString(), c.name, c.value).joinToString("\t"))
+            val domain = (if (c.httpOnly) "#HttpOnly_" else "") + sanitize(c.domain)
+            appendLine(listOf(
+                domain,
+                if (c.includeSubdomains) "TRUE" else "FALSE",
+                sanitize(c.path).ifBlank { "/" },
+                if (c.secure) "TRUE" else "FALSE",
+                c.expiry.toString(),
+                sanitize(c.name),
+                sanitize(c.value),
+            ).joinToString("\t"))
         }
     }
 
@@ -52,9 +67,38 @@ object Netscape {
      * so the attributes are the safe choice: the whole site, HTTPS only, kept for [days].
      */
     fun fromHeader(site: String, header: String?, now: Long, days: Int = 180): List<CookieEntry> =
-        header.orEmpty().split(";").map { it.trim() }.filter { it.contains("=") }.map { c ->
-            CookieEntry(".$site", true, "/", true, now / 1000 + days * 86400L, c.substringBefore("="), c.substringAfter("="))
+        header.orEmpty().split(";").map { it.trim() }.filter { it.contains("=") }.mapNotNull { c ->
+            val name = sanitize(c.substringBefore("=")).trim()
+            if (name.isEmpty()) return@mapNotNull null
+            val value = sanitize(c.substringAfter("="))
+            CookieEntry(".$site", true, "/", true, now / 1000 + days * 86400L, name, value)
         }
+
+    /**
+     * Builds a Cookie header for [url], filtering out expired cookies, enforcing Secure on HTTPS,
+     * and checking domain/subdomain and path scope. Pure, so it's unit tested.
+     */
+    fun matchingHeader(cookies: List<CookieEntry>, url: String, nowSec: Long = System.currentTimeMillis() / 1000): String? {
+        val parsed = runCatching { URI(url.trim()) }.getOrNull() ?: return null
+        val host = parsed.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
+        val path = parsed.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+        val isHttps = parsed.scheme.equals("https", ignoreCase = true)
+        return cookies.asSequence()
+            .filter { c -> c.expiry == 0L || c.expiry > nowSec }
+            .filter { c -> !c.secure || isHttps }
+            .filter { c ->
+                val cd = c.domain.lowercase().trimStart('.')
+                if (cd.isEmpty()) false
+                else if (c.includeSubdomains || c.domain.startsWith(".")) host == cd || host.endsWith(".$cd")
+                else host == cd
+            }
+            .filter { c ->
+                val cp = c.path.ifBlank { "/" }
+                cp == "/" || path == cp || (cp.endsWith("/") && path.startsWith(cp)) || path.startsWith("$cp/")
+            }
+            .joinToString("; ") { "${it.name}=${it.value}" }
+            .ifBlank { null }
+    }
 }
 
 /**
@@ -68,12 +112,13 @@ object SiteCookies {
     private lateinit var tmp: File
     private val _sites = MutableStateFlow<List<String>>(emptyList())
     val sites: StateFlow<List<String>> = _sites
+    private val savedAtCache = ConcurrentHashMap<String, Long>()
 
     fun init(context: Context) {
         dir = File(context.noBackupFilesDir, "site-sessions").apply { mkdirs() }
         tmp = File(context.cacheDir, "cookies").apply { deleteRecursively(); mkdirs() }
         migratePlaintext(context)
-        refresh()
+        refresh(loadTimestamps = true)
     }
 
     /** Klipzu 1.0.x kept cookies.txt files in plain text: encrypt them and delete the originals. */
@@ -98,23 +143,46 @@ object SiteCookies {
         val part = File(f.path + ".tmp")
         part.writeBytes(sealed)
         if (!part.renameTo(f)) { f.delete(); part.renameTo(f) }
+        savedAtCache[session.site] = session.savedAt
     }
 
+    internal fun isPermanentReadFailure(t: Throwable): Boolean =
+        generateSequence(t) { it.cause }.any { cause ->
+            cause is AEADBadTagException ||
+                cause is UnrecoverableKeyException ||
+                cause is InvalidKeyException ||
+                cause is SerializationException ||
+                cause is IllegalArgumentException
+        }
+
     fun read(site: String): SiteSession? {
+        if (!::dir.isInitialized) return null
         val f = fileFor(site).takeIf { it.exists() } ?: return null
         return try {
-            History.json.decodeFromString<SiteSession>(String(SecureBox.open(SecureBox.key(), f.readBytes(), site.toByteArray())))
+            val session = History.json.decodeFromString<SiteSession>(String(SecureBox.open(SecureBox.key(), f.readBytes(), site.toByteArray())))
+            savedAtCache[site] = session.savedAt
+            session
         } catch (t: Throwable) {
-            // The key is gone (restored to a new phone, or the lock screen was reset): the sign-in can't be used.
-            Log.w(TAG, "couldn't open the saved sign-in for $site")
-            f.delete()
-            refresh()
+            val permanent = isPermanentReadFailure(t)
+            Log.w(TAG, "couldn't open the saved sign-in for $site (permanent=$permanent)", t)
+            if (permanent) {
+                // The key is gone or data is corrupted: the sign-in can't be used.
+                f.delete()
+                savedAtCache.remove(site)
+                refresh()
+            }
             null
         }
     }
 
-    private fun refresh() {
-        _sites.value = dir.listFiles()?.filter { it.extension == "bin" }?.map { it.nameWithoutExtension }?.sorted().orEmpty()
+    private fun refresh(loadTimestamps: Boolean = false) {
+        if (!::dir.isInitialized) return
+        val current = dir.listFiles()?.filter { it.extension == "bin" }?.map { it.nameWithoutExtension }?.sorted().orEmpty()
+        savedAtCache.keys.retainAll(current.toSet())
+        if (loadTimestamps) {
+            current.forEach { site -> if (!savedAtCache.containsKey(site)) read(site) }
+        }
+        _sites.value = current
     }
 
     /**
@@ -126,6 +194,7 @@ object SiteCookies {
         val key = Engine.siteKey(url) ?: return null
         if (key !in _sites.value) return null
         val session = read(key) ?: return null
+        tmp.mkdirs()
         val copy = File(tmp, "$key-${System.nanoTime()}.txt")
         copy.writeText(Netscape.render(session.cookies))
         return copy to session.userAgent
@@ -140,7 +209,7 @@ object SiteCookies {
         val key = Engine.siteKey(url) ?: return null
         if (key !in _sites.value) return null
         val session = read(key) ?: return null
-        val header = session.cookies.joinToString("; ") { "${it.name}=${it.value}" }.ifBlank { return null }
+        val header = Netscape.matchingHeader(session.cookies, url) ?: return null
         return header to session.userAgent
     }
 
@@ -148,6 +217,7 @@ object SiteCookies {
 
     /** Saves the browser's cookies for [site] (a site key like "bilibili.com"). Returns how many were saved. */
     fun save(site: String, pageUrls: List<String>, userAgent: String?): Int {
+        if (!::dir.isInitialized) return 0
         val cm = CookieManager.getInstance()
         cm.flush()
         val urls = (pageUrls + listOf("https://$site/", "https://www.$site/", "https://m.$site/")).distinct()
@@ -161,7 +231,8 @@ object SiteCookies {
 
     /** Signs out: deletes Klipzu's encrypted copy and the browser's cookies for the site. */
     fun remove(site: String) {
-        fileFor(site).delete()
+        if (::dir.isInitialized) fileFor(site).delete()
+        savedAtCache.remove(site)
         val cm = CookieManager.getInstance()
         listOf("https://$site/", "https://www.$site/", "https://m.$site/").forEach { url ->
             cm.getCookie(url)?.split(";")?.map { it.trim().substringBefore("=") }?.forEach { name ->
@@ -174,8 +245,8 @@ object SiteCookies {
         Engine.forgetAll()
     }
 
-    /** When you signed in, for Settings. */
-    fun savedAt(site: String): Long? = read(site)?.savedAt
+    /** When you signed in, for Settings. Always served from memory (never blocks the Main thread). */
+    fun savedAt(site: String): Long? = savedAtCache[site]
 
     /** Common sites with a sign-in page, for the Settings list. */
     val suggestions = listOf(

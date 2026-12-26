@@ -86,70 +86,138 @@ class MixerDsp(private val sampleRate: Int, private val channels: Int) {
         }
 
         /** The curve's highest point in dB (0 if it only cuts), from a fine frequency grid. */
-        fun peakBoostDb(p: MixerParams, sampleRate: Int = 48000): Double {
-            val filters = design(p, sampleRate)
+        fun peakBoostDb(p: MixerParams, sampleRate: Int = 48000): Double =
+            peakBoostDb(design(p, sampleRate), sampleRate)
+
+        private fun peakBoostDb(filters: List<Biquad.Coefs>, sampleRate: Int): Double {
             if (filters.isEmpty()) return 0.0
             var peak = 0.0
             var f = 20.0
-            while (f < minOf(20000.0, sampleRate / 2.0 * 0.95)) {
-                val db = filters.sumOf { it.magnitudeDb(f, sampleRate) }
+            val maxF = minOf(20000.0, sampleRate / 2.0 * 0.95)
+            while (f < maxF) {
+                var db = 0.0
+                for (i in filters.indices) db += filters[i].magnitudeDb(f, sampleRate)
                 if (db > peak) peak = db
-                f *= 1.02
+                f *= 1.04
             }
             return peak
         }
 
         /** The response in dB at [hz], for drawing the curve on screen. */
-        fun responseDb(p: MixerParams, hz: Double, sampleRate: Int = 48000): Double =
-            design(p, sampleRate).sumOf { it.magnitudeDb(hz, sampleRate) } + overallGainDb(p, sampleRate)
+        fun responseDb(p: MixerParams, hz: Double, sampleRate: Int = 48000): Double {
+            val filters = design(p, sampleRate)
+            val base = p.preampDb + (if (p.autoLevel) -peakBoostDb(filters, sampleRate) else 0.0)
+            var sum = base
+            for (i in filters.indices) sum += filters[i].magnitudeDb(hz, sampleRate)
+            return sum
+        }
+
+        /** Fast batch response curve: designs filters and auto-headroom once for all [freqs]. */
+        fun responseCurve(p: MixerParams, freqs: DoubleArray, sampleRate: Int = 48000): FloatArray {
+            if (!p.enabled) return FloatArray(freqs.size)
+            val filters = design(p, sampleRate)
+            val base = p.preampDb + (if (p.autoLevel) -peakBoostDb(filters, sampleRate) else 0.0)
+            return FloatArray(freqs.size) { idx ->
+                var db = base
+                val hz = freqs[idx]
+                for (i in filters.indices) db += filters[i].magnitudeDb(hz, sampleRate)
+                db.toFloat()
+            }
+        }
 
         /** Preamp plus automatic headroom, in dB. */
         fun overallGainDb(p: MixerParams, sampleRate: Int = 48000): Double =
             p.preampDb + (if (p.autoLevel) -peakBoostDb(p, sampleRate) else 0.0)
+
+        private val TOTAL_SLOTS = BANDS_HZ.size + 4
+        private val FLAT = Biquad.Coefs(1.0, 0.0, 0.0, 0.0, 0.0)
     }
 
     private var params: MixerParams? = null
-    private var stages: Array<Biquad> = emptyArray()
+    // Fixed per-band slots so turning any band through 0 dB never shifts filter memory onto another frequency.
+    private val slots = Array(TOTAL_SLOTS) { Biquad(channels) }
+    private val active = BooleanArray(TOTAL_SLOTS)
+    private var activeCount = 0
+    private val activeIdx = IntArray(TOTAL_SLOTS)
     private var gain = 1.0
     private var targetGain = 1.0
     private var leftGain = 1.0
     private var rightGain = 1.0
+    private var targetLeftGain = 1.0
+    private var targetRightGain = 1.0
     private var limiterGain = 1.0
-    // About 80 ms for the limiter to recover after a peak, and 30 ms to glide to a new preamp.
+    // About 80 ms for the limiter to recover after a peak, and 30 ms to glide to a new preamp/balance.
     private val release = 1.0 - kotlin.math.exp(-1.0 / (0.08 * sampleRate))
     private val glide = 1.0 - kotlin.math.exp(-1.0 / (0.03 * sampleRate))
 
-    /** Applies new settings. Filter memory is kept, so moving a slider doesn't click. */
+    /** Applies new settings. Filter memory stays with its own band, so moving sliders never clicks. */
     fun configure(p: MixerParams) {
         if (p == params) return
-        val coefs = design(p, sampleRate)
-        val old = stages
-        stages = Array(coefs.size) { i -> (old.getOrNull(i) ?: Biquad(channels)).also { it.coefs = coefs[i] } }
-        targetGain = dbToGain(overallGainDb(p, sampleRate))
-        if (params == null) gain = targetGain
-        val b = p.balance.toDouble()
-        leftGain = if (channels == 2) (1.0 - b).coerceIn(0.0, 1.0) else 1.0
-        rightGain = if (channels == 2) (1.0 + b).coerceIn(0.0, 1.0) else 1.0
+        val nyquist = sampleRate / 2.0
+        val designed = ArrayList<Biquad.Coefs>(TOTAL_SLOTS)
+        var count = 0
+        fun setSlot(idx: Int, on: Boolean, build: () -> Biquad.Coefs) {
+            if (on) {
+                val c = build()
+                slots[idx].coefs = c
+                if (!active[idx]) slots[idx].reset()
+                active[idx] = true
+                activeIdx[count++] = idx
+                designed.add(c)
+            } else {
+                active[idx] = false
+                slots[idx].coefs = FLAT
+            }
+        }
+        for (i in BANDS_HZ.indices) {
+            val f = BANDS_HZ[i].toDouble()
+            val g = p.bands.getOrElse(i) { 0f }.toDouble()
+            setSlot(i, g != 0.0 && f < nyquist * 0.9) { Biquad.peaking(f, BAND_Q, g, sampleRate) }
+        }
+        val b = BANDS_HZ.size
+        setSlot(b, p.bassDb > 0f) { Biquad.lowShelf(BASS_HZ, p.bassDb.toDouble(), sampleRate) }
+        setSlot(b + 1, p.trebleDb > 0f && TREBLE_HZ < nyquist * 0.9) { Biquad.highShelf(TREBLE_HZ, p.trebleDb.toDouble(), sampleRate) }
+        setSlot(b + 2, p.vocal > 0f) { Biquad.peaking(3000.0, 1.0, 5.0 * p.vocal, sampleRate) }
+        setSlot(b + 3, p.vocal > 0f) { Biquad.peaking(250.0, 0.8, -2.0 * p.vocal, sampleRate) }
+        activeCount = count
+
+        val overallDb = p.preampDb + (if (p.autoLevel) -peakBoostDb(designed, sampleRate) else 0.0)
+        targetGain = dbToGain(overallDb)
+        val bal = p.balance.toDouble()
+        targetLeftGain = if (channels == 2) (1.0 - bal).coerceIn(0.0, 1.0) else 1.0
+        targetRightGain = if (channels == 2) (1.0 + bal).coerceIn(0.0, 1.0) else 1.0
+        if (params == null) {
+            gain = targetGain
+            leftGain = targetLeftGain
+            rightGain = targetRightGain
+        }
         params = p
     }
 
     /** Clears filter memory (after a seek or a new song). */
     fun reset() {
-        stages.forEach { it.reset() }
+        for (s in slots) s.reset()
         limiterGain = 1.0
         gain = targetGain
+        leftGain = targetLeftGain
+        rightGain = targetRightGain
     }
 
     /** Processes [frames] interleaved frames of [buf] in place. */
     fun process(buf: FloatArray, frames: Int) {
         val ch = channels
+        val nActive = activeCount
         var i = 0
         for (frame in 0 until frames) {
             gain += (targetGain - gain) * glide
+            if (ch == 2) {
+                leftGain += (targetLeftGain - leftGain) * glide
+                rightGain += (targetRightGain - rightGain) * glide
+            }
             var peak = 0.0
             for (c in 0 until ch) {
                 var x = buf[i + c].toDouble()
-                for (s in stages) x = s.step(x, c)
+                for (k in 0 until nActive) x = slots[activeIdx[k]].step(x, c)
                 x *= gain
                 if (ch == 2) x *= if (c == 0) leftGain else rightGain
                 buf[i + c] = x.toFloat()

@@ -318,10 +318,9 @@ private fun Curve(p: MixerParams, modifier: Modifier) {
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     val points = remember(p) {
         val n = 64
-        List(n) { i ->
-            val hz = 20.0 * Math.pow(1000.0, i / (n - 1.0))
-            (ln(hz / 20.0) / ln(1000.0)).toFloat() to if (p.enabled) MixerDsp.responseDb(p, hz).toFloat() else 0f
-        }
+        val freqs = DoubleArray(n) { i -> 20.0 * Math.pow(1000.0, i / (n - 1.0)) }
+        val dbs = MixerDsp.responseCurve(p, freqs)
+        List(n) { i -> (ln(freqs[i] / 20.0) / ln(1000.0)).toFloat() to dbs[i] }
     }
     val description = stringResource(R.string.mix_curve_desc)
     Canvas(modifier.semantics { contentDescription = description }) {

@@ -203,14 +203,31 @@ internal fun PadButton(
                         tapped
                     }
                     if (soon == false) return@awaitEachGesture
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    tap()
-                    if (soon == true) return@awaitEachGesture
-                    pressed = true
-                    try {
-                        val over = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(); true }
-                        if (over == null) { held?.invoke(); waitForUpOrCancellation() }
-                    } finally { pressed = false }
+                    if (held == null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        tap()
+                        if (soon == true) return@awaitEachGesture
+                        pressed = true
+                        try { waitForUpOrCancellation() } finally { pressed = false }
+                    } else {
+                        if (soon == true) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            tap()
+                            return@awaitEachGesture
+                        }
+                        pressed = true
+                        try {
+                            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(); true }
+                            if (up == null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                held?.invoke()
+                                waitForUpOrCancellation()
+                            } else {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                tap()
+                            }
+                        } finally { pressed = false }
+                    }
                 }
             },
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
@@ -488,6 +505,9 @@ private fun DrawScope.marker(x: Float, color: Color) {
 internal fun SongOverview(deck: Deck, mixer: DjMixer, description: String, modifier: Modifier = Modifier) {
     // In whole percents: screen readers would otherwise be told something new with every frame.
     val done by remember(deck) { derivedStateOf { if (deck.durMs > 0) (deck.posMs * 100 / deck.durMs).coerceIn(0, 100) / 100f else 0f } }
+    val peaks = deck.peaks
+    val durMs = deck.durMs
+    val cache = remember { arrayOf<Any?>(null, 0L, 0, FloatArray(0)) }
     Canvas(
         modifier
             .clip(RoundedCornerShape(6.dp))
@@ -499,26 +519,35 @@ internal fun SongOverview(deck: Deck, mixer: DjMixer, description: String, modif
                 setProgress { if (deck.durMs > 0) mixer.seek(deck, (it * deck.durMs).toLong()); true }
             },
     ) {
-        val here = if (deck.durMs > 0) deck.posMs.toFloat() / deck.durMs * size.width else 0f
+        val here = if (durMs > 0) deck.posMs.toFloat() / durMs * size.width else 0f
         val mid = size.height / 2
-        val peaks = deck.peaks
         val step = 3.dp.toPx()
+        val count = ((size.width - step / 2) / step).toInt().coerceAtLeast(0)
         // While the song is still being read, the picture grows from the left.
-        val total = if (deck.durMs > 0) (deck.durMs * TrackInfo.PEAKS_PER_SECOND / 1000f) else peaks?.size?.toFloat() ?: 0f
-        if (peaks != null && total > 0) {
-            var x = step / 2
-            while (x < size.width) {
-                val a = ((x - step / 2) / size.width * total).toInt()
-                val b = ((x + step / 2) / size.width * total).toInt().coerceAtLeast(a + 1)
-                var m = 0
-                for (i in a until minOf(b, peaks.size)) m = maxOf(m, peaks[i].toInt() and 255)
-                val h = m / 255f * mid * 0.85f + 0.5f
-                drawLine(if (x <= here) deck.accent else DjColors.quiet.copy(alpha = 0.45f), Offset(x, mid - h), Offset(x, mid + h), step * 0.6f)
-                x += step
+        val total = if (durMs > 0) (durMs * TrackInfo.PEAKS_PER_SECOND / 1000f) else peaks?.size?.toFloat() ?: 0f
+        if (peaks != null && total > 0 && count > 0) {
+            var bars = cache[3] as FloatArray
+            if (cache[0] !== peaks || cache[1] != durMs || cache[2] != count) {
+                bars = FloatArray(count) { idx ->
+                    val x = step / 2 + idx * step
+                    val a = ((x - step / 2) / size.width * total).toInt()
+                    val b = ((x + step / 2) / size.width * total).toInt().coerceAtLeast(a + 1)
+                    var m = 0
+                    for (i in a until minOf(b, peaks.size)) m = maxOf(m, peaks[i].toInt() and 255)
+                    m / 255f
+                }
+                cache[0] = peaks; cache[1] = durMs; cache[2] = count; cache[3] = bars
+            }
+            val stroke = step * 0.6f
+            val quietColor = DjColors.quiet.copy(alpha = 0.45f)
+            for (idx in 0 until count) {
+                val x = step / 2 + idx * step
+                val h = bars[idx] * mid * 0.85f + 0.5f
+                drawLine(if (x <= here) deck.accent else quietColor, Offset(x, mid - h), Offset(x, mid + h), stroke)
             }
         }
-        deck.hotCues.forEach { c -> if (c != null && deck.durMs > 0) marker(c.toFloat() / deck.durMs * size.width, Color.White) }
-        if (deck.durMs > 0) drawLine(Color.White, Offset(here, 0f), Offset(here, size.height), 2.dp.toPx())
+        deck.hotCues.forEach { c -> if (c != null && durMs > 0) marker(c.toFloat() / durMs * size.width, Color.White) }
+        if (durMs > 0) drawLine(Color.White, Offset(here, 0f), Offset(here, size.height), 2.dp.toPx())
     }
 }
 

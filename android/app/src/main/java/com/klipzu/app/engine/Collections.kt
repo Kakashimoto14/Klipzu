@@ -100,8 +100,9 @@ object Collections {
 
     /** Adds a page from [Engine.collectionPage], skipping items already listed. */
     fun merge(a: MediaCollection, page: MediaCollection): MediaCollection {
-        val seen = a.entries.map { it.id ?: it.url }.toHashSet()
-        val fresh = page.entries.filter { (it.id ?: it.url) !in seen }
+        fun keyOf(e: MediaCollection.Entry): String = e.id ?: "${e.url}#${e.playlistIndex ?: e.index}"
+        val seen = a.entries.map(::keyOf).toHashSet()
+        val fresh = page.entries.filter { keyOf(it) !in seen }
         return a.copy(entries = a.entries + fresh, hasMore = page.hasMore && fresh.isNotEmpty(), totalCount = page.totalCount ?: a.totalCount)
     }
 }

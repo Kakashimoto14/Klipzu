@@ -290,7 +290,8 @@ object TrackReader {
             var shorts = ShortArray(0)
             var fed = false
             // Soon after the start, and then less and less often.
-            var nextShow = 12_000_000L
+            var nextShow = 24_000_000L
+            var lastBeatInfo: TrackInfo? = null
             val info = MediaCodec.BufferInfo()
             while (!cancelled()) {
                 // Keeps the decoder full: waiting for each piece on its own makes it several times slower.
@@ -343,8 +344,14 @@ object TrackReader {
                     c.releaseOutputBuffer(o, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return a.finish()
                     if (info.presentationTimeUs > nextShow) {
+                        val snap = if (lastBeatInfo == null || lastBeatInfo.bpm == 0f || nextShow <= 48_000_000L) {
+                            a.finish().also { lastBeatInfo = it }
+                        } else {
+                            val (peaks, bass) = a.waveform()
+                            TrackInfo(lastBeatInfo.bpm, lastBeatInfo.beatMs, peaks, bass, lastBeatInfo.key, lastBeatInfo.loudness, lastBeatInfo.depth)
+                        }
                         nextShow *= 2
-                        onSoFar(a.finish())
+                        onSoFar(snap)
                     }
                 }
             }
@@ -377,6 +384,7 @@ class TrackStore(private val dir: File) {
             val info = if (d.readBoolean() && version == VERSION) {
                 val bpm = d.readFloat(); val beat = d.readFloat()
                 val size = d.readInt()
+                if (size !in 0..MAX_PEAKS) return null
                 val peaks = ByteArray(size).also(d::readFully)
                 TrackInfo(bpm, beat, peaks, ByteArray(size).also(d::readFully), d.readInt(), d.readFloat(), d.readFloat())
             } else null
@@ -406,5 +414,5 @@ class TrackStore(private val dir: File) {
         }
     }
 
-    private companion object { const val VERSION = 3; const val KEEP = 400 }
+    private companion object { const val VERSION = 3; const val KEEP = 400; const val MAX_PEAKS = 200_000 }
 }

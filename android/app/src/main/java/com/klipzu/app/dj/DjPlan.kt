@@ -8,11 +8,16 @@ internal data class DjRide(
     val reverb: Float = 0f, val noVoice: Boolean = false,
     /** Lets the echo ring out without taking in anything new. */
     val ringOut: Boolean = false,
+    /** Pro club FX unit driven by Auto DJ / Tricks on top of manual unit selection. */
+    val unit: DjUnit? = null,
+    val unitAmount: Float = 0f,
 ) {
     fun on(fx: DjFxParams) = fx.copy(
         filterSweep = if (filter != 0f) filter else fx.filterSweep,
         echoWet = max(fx.echoWet, echo), flangerWet = max(fx.flangerWet, flanger), reverbWet = max(fx.reverbWet, reverb),
         bassOut = bassOut, cut = cut, noVoice = fx.noVoice || noVoice, ringOut = ringOut,
+        unit = unit ?: fx.unit,
+        unitAmount = if (unit != null) unitAmount else fx.unitAmount,
     )
 }
 

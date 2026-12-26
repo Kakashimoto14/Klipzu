@@ -136,8 +136,10 @@ object Platforms {
         return DIRECT_MEDIA_EXT.containsMatchIn(url)
     }
 
+    private val COLLECTION_HINT = Regex("[?&]list=|/playlist|/channel/|/c/|/user/|youtube\\.com/@|/videos/?$|/shorts/?$|/sets/|/album/", RegexOption.IGNORE_CASE)
+    private val SINGLE_VIDEO_HINT = Regex("[?&]v=|youtu\\.be/", RegexOption.IGNORE_CASE)
+
     /** Looks like a playlist or channel rather than one video (the lookup has the final say). */
     fun looksLikeCollection(url: String): Boolean =
-        Regex("[?&]list=|/playlist|/channel/|/c/|/user/|youtube\\.com/@|/videos/?$|/shorts/?$|/sets/|/album/", RegexOption.IGNORE_CASE).containsMatchIn(url) &&
-            !Regex("[?&]v=|youtu\\.be/", RegexOption.IGNORE_CASE).containsMatchIn(url)
+        COLLECTION_HINT.containsMatchIn(url) && !SINGLE_VIDEO_HINT.containsMatchIn(url)
 }

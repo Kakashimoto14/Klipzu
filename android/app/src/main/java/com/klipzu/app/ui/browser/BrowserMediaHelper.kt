@@ -181,6 +181,25 @@ object BrowserMediaHelper {
     fun chromeMajor(userAgent: String?): Int? =
         userAgent?.let { Regex("""Chrome/(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
+    /** Detects the container label (MP4, WEBM, MKV, MOV, M4A, MP3, etc.) from URL path or MIME type. */
+    fun detectContainer(url: String, mimeType: String? = null): String {
+        val mime = mimeType?.lowercase().orEmpty()
+        val path = runCatching { URI(url).rawPath?.lowercase().orEmpty() }.getOrDefault(url.substringBefore('?').lowercase())
+        return when {
+            path.endsWith(".webm") || "webm" in mime -> "WEBM"
+            path.endsWith(".mkv") || "matroska" in mime -> "MKV"
+            path.endsWith(".mov") || "quicktime" in mime -> "MOV"
+            path.endsWith(".m4v") -> "M4V"
+            path.endsWith(".m4a") || "audio/mp4" in mime -> "M4A"
+            path.endsWith(".mp3") || "audio/mpeg" in mime -> "MP3"
+            path.endsWith(".ogg") || path.endsWith(".opus") || "audio/ogg" in mime -> "OGG"
+            path.endsWith(".aac") || "audio/aac" in mime -> "AAC"
+            path.endsWith(".m3u8") || "mpegurl" in mime -> "HLS"
+            path.endsWith(".mpd") || "dash+xml" in mime -> "DASH"
+            else -> "MP4"
+        }
+    }
+
     /** Maps a video pixel height (e.g. 720, 1080, 480) into a clean standard resolution label. */
     fun resolutionLabel(height: Int?): String? {
         val h = height?.takeIf { it >= 144 } ?: return null

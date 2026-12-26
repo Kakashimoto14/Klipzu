@@ -14,4 +14,13 @@
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="true">klipzu-app.vercel.app</domain>
+        <domain includeSubdomains="false">cloudflare-dns.com</domain>
+        <domain includeSubdomains="false">dns.google</domain>
+        <domain includeSubdomains="false">1.1.1.1</domain>
+        <domain includeSubdomains="false">8.8.8.8</domain>
+    </domain-config>
 </network-security-config>

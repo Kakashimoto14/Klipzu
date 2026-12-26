@@ -56,11 +56,18 @@ data class DjTrack(
     val glance: Boolean = false,
     /** You put it in its place in Up next, so it's played in that order whoever chose it. */
     val pinned: Boolean = false,
+    /** Unique queue identity so duplicate URIs reorder and animate cleanly. */
+    val uid: Long = nextUid(),
 ) {
     /** The DJ may play it whenever it fits best. */
     val free get() = fromSet && !pinned
 
     constructor(m: LocalMedia) : this(m.uri, m.title, m.artist, m.kind == LocalMedia.Kind.VIDEO)
+
+    companion object {
+        private val seq = java.util.concurrent.atomic.AtomicLong(1L)
+        fun nextUid(): Long = seq.getAndIncrement()
+    }
 }
 
 /** One deck: its player, its sound path, and everything the screen shows about it. Change it through [DjMixer]. */
@@ -164,7 +171,8 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     // Beat matching.
     internal var settleAt = 0L
     internal var nudgeUntil = 0L
-    /** How far the last change of speed was meant to move the song, ms. 0f when something else moved it since. */
+    /** Beat error before the last nudge began, and commanded nudge distance (ms). */
+    internal var nudgeFrom = 0f
     internal var nudged = 0f
     internal var jumpsLeft = 0
     internal val offsets = ArrayList<Float>()
@@ -447,12 +455,33 @@ class DjMixer(
     var vibe by mutableStateOf(Vibe.OFF)
         private set
 
-    private val brain = DjBrain().also { it.energy = energy }
+    /** Layers a live, tempo-locked, genre-matched DJ drum groove over the leading deck. */
+    var beatLayer by mutableStateOf(false)
+        private set
+
+    fun toggleBeatLayer(on: Boolean = !beatLayer) {
+        beatLayer = on
+        syncBeatLayer()
+    }
+
+    private fun syncBeatLayer() {
+        val lead = if (beatLayer) leading().takeIf { it.isPlaying && it.bpm > 0f } else null
+        val kit = pads.kit ?: DrumKit.synth()
+        for (d in decks) {
+            d.processor.beatGroove = if (d === lead && fade == null && trick != Trick.DRUMS) {
+                DjAudioProcessor.BeatGroove(d.beatLength, d.parts?.drop ?: d.beatMs, d.style, kit)
+            } else null
+        }
+    }
+
+    private val brain = DjBrain().also { it.energy = energy; it.loadFrom(prefs) }
     internal var random by brain::random
     /** Songs mixed in since the set began, for its ups and downs. */
     private var played = 0
 
     private var trick by mutableStateOf<Trick?>(null)
+    /** True when the current trick was initiated by Auto DJ rather than a manual tap. */
+    private var trickAuto = false
     /** The deck of the trick, and its first and last moment in song time. */
     private var trickDeck: Deck? = null
     private var trickFrom = 0f
@@ -785,7 +814,7 @@ class DjMixer(
     fun matchKey(d: Deck): Boolean {
         val lead = other(d).key
         if (d.ownKey == DjKey.UNKNOWN || lead == DjKey.UNKNOWN) return false
-        listOf(0, 1, -1, 2, -2, 3, -3).firstOrNull { DjKey.fit(DjKey.shifted(d.ownKey, it), lead) }?.let { setPitch(d, it) }
+        DjKey.bestShift(d.ownKey, lead, 3)?.let { setPitch(d, it) }
         return true
     }
 
@@ -845,7 +874,7 @@ class DjMixer(
     }
 
     private fun lookForBeat(d: Deck) {
-        for (x in decks) if (x.synced || x.anchor != null) { x.jumpsLeft = 3; x.jump.forget(); x.nudged = 0f; x.settleAt = now() + 400; x.offsets.clear() }
+        for (x in decks) if (x.synced || x.anchor != null) { x.jumpsLeft = 3; x.jump.forget(); x.nudgeFrom = 0f; x.nudged = 0f; x.settleAt = now() + 400; x.offsets.clear() }
         d.nudgeUntil = 0
         if (d.player.playbackParameters.speed != d.speed) d.player.setPlaybackSpeed(d.speed)
     }
@@ -874,7 +903,11 @@ class DjMixer(
         d.offsets.clear()
         Log.i("KlipzuDj", "beat of ${d.id}: ${off.toInt()} ms off at ${recorder.nowMs()}")
         d.jump.landed(off)
-        if (abs(d.nudged) > 20f) overshoot = (overshoot + 0.8f * ((d.nudged - off) / d.nudged - overshoot)).coerceIn(0.7f, 2.5f)
+        if (abs(d.nudged) > 20f) {
+            val actual = d.nudgeFrom - off
+            overshoot = (overshoot + 0.8f * (actual / d.nudged - overshoot)).coerceIn(0.7f, 2.5f)
+        }
+        d.nudgeFrom = 0f
         d.nudged = 0f
         val f = fade?.takeIf { it.to === d && d.plan?.before?.cut == 1f }
         // How long nobody hears this deck yet, so it may hurry.
@@ -891,8 +924,10 @@ class DjMixer(
             }
             else -> {
                 // Too little to hear: a bit faster or slower until the beats meet.
-                val (by, ms) = beatNudge(off / overshoot, silent)
-                d.nudged = if (silent > 500 && ms < abs(off / overshoot / by) - 1) 0f else off / overshoot
+                val cmd = off / overshoot
+                val (by, ms) = beatNudge(cmd, silent)
+                d.nudgeFrom = off
+                d.nudged = if (silent > 500 && ms < abs(cmd / by) - 1) 0f else cmd
                 d.player.setPlaybackSpeed(d.speed * (1f + by))
                 d.nudgeUntil = t + ms
             }
@@ -974,7 +1009,7 @@ class DjMixer(
     // ---- Mixing ----
 
     fun moveCrossfader(x: Float) {
-        cancelFade()
+        cancelFade(userOverride = true)
         crossfader = x.coerceIn(0f, 1f)
         applyVolumes()
     }
@@ -1042,7 +1077,7 @@ class DjMixer(
             setSpeed(to, if (together) speedWith(from, to) else vibe.speed)
         }
         var keysFit = from.key == DjKey.UNKNOWN || to.key == DjKey.UNKNOWN || DjKey.fit(from.key, to.key)
-        if (auto && together && !keysFit) listOf(1, -1).firstOrNull { DjKey.fit(DjKey.shifted(to.key, it), from.key) }?.let { setPitch(to, to.pitch + it); keysFit = true }
+        if (auto && together && !keysFit) DjKey.bestShift(to.key, from.key, 1)?.let { setPitch(to, to.pitch + it); keysFit = true }
         val mix = if (auto) brain.mix(from.style, to.style, together, keysFit) else if (together) Mix.BLEND else null
 
         val pos = from.player.currentPosition.toFloat()
@@ -1083,7 +1118,7 @@ class DjMixer(
         fun ofOld(b: Float) = mix?.old(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false) } ?: DjRide(cut = Mix.fade(b / beats))
         fun ofNew(b: Float) = mix?.new(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false) } ?: DjRide(cut = Mix.fade(1f - b / beats))
         val turns = mix?.turns(beats).orEmpty()
-        val riser = pads.pcm(PartySfxBoard.Pad.RISER)?.takeIf { mix == Mix.BUILD }
+        val riser = pads.pcm(PartySfxBoard.Pad.RISER)?.takeIf { mix == Mix.BUILD || mix == Mix.DROP_SWAP }
         from.plan = DjPlan(
             begin, f.end,
             rolls = mix?.loops(beats).orEmpty().map { (a, b, long) -> DjPlan.Roll(begin + a * beat, begin + b * beat, long * beat) },
@@ -1095,7 +1130,7 @@ class DjMixer(
         val shout = if (auto) brain.shout(to.style, now(), jokes, true)?.let(pads::pcm) else null
         to.plan = DjPlan(
             entry, entry + beats * step, hits = listOfNotNull(shout?.let { DjPlan.Hit(entry + beats * step, it, SHOUT) }),
-            moves = mix?.newMoves(entry, step, beats, random).orEmpty(),
+            moves = mix?.newMoves(entry, step, beats, random, to.style).orEmpty(),
             cuts = turns.map { entry + it * step }, before = if (to.isPlaying) DjRide() else DjRide(cut = 1f),
         ) { ms -> ofNew((ms - entry) / step) }
         fade = f
@@ -1126,7 +1161,7 @@ class DjMixer(
         val x = ((pos - f.at) / (f.end - f.at)).coerceIn(0f, 1f)
         share(f.started && x > 0f && x < 1f && f.mix?.apart != true)
         val end = if (f.to === b) 1f else 0f
-        val shown = if (f.mix?.apart == true || f.mix == Mix.BUILD || f.mix == Mix.SCRATCH) floor(x) else x
+        val shown = if (f.mix?.apart == true || f.mix == Mix.BUILD || f.mix == Mix.SCRATCH || f.mix == Mix.DROP_SWAP) floor(x) else x
         crossfader = f.slider + (end - f.slider) * shown
         // A little longer, for the last echo.
         if (over || pos >= f.end + TAIL_BEATS * f.beat) finishFade(f)
@@ -1143,13 +1178,18 @@ class DjMixer(
         stopSync(f.to)
         trickPhrase = Int.MIN_VALUE
         fillPhrase = Int.MIN_VALUE
+        f.mix?.let { brain.learnMix(it, 0.15f); brain.saveTo(prefs) }
         brain.newSong()
     }
 
-    private fun cancelFade() {
+    private fun cancelFade(userOverride: Boolean = false) {
         val f = fade ?: return
         fade = null
         share(false)
+        if (userOverride && f.mix != null && f.from.player.currentPosition >= f.at) {
+            brain.learnMix(f.mix, -0.25f)
+            brain.saveTo(prefs)
+        }
         val unheard = f.started && f.from.player.currentPosition < f.at && f.to.plan?.before?.cut == 1f
         decks.forEach { it.plan = null; it.anchor = null }
         f.from.processor.letGo()
@@ -1176,7 +1216,7 @@ class DjMixer(
         if (at < 8f && phrase != fillPhrase && untilMix > (24 - at) * parts.beat) {
             fillPhrase = phrase
             val t = brain.fill(parts, phrase, d.style)
-            if (t != null && at + d.ahead() / parts.beat < 16 - t.beats) return startTrick(d, t, start + 16 * parts.beat, parts.beat)
+            if (t != null && at + d.ahead() / parts.beat < 16 - t.beats) return startTrick(d, t, start + 16 * parts.beat, parts.beat, auto = true)
         }
         if (phrase == trickPhrase || at < 8f || at > 24f) return
         trickPhrase = phrase
@@ -1185,37 +1225,49 @@ class DjMixer(
         val idea = brain.idea(parts, phrase, d.style, now(), jokes) ?: return
         if (at + d.ahead() / parts.beat > idea.trick.from) return
         val to = start + SongParts.PHRASE * parts.beat
-        startTrick(d, idea.trick, to, parts.beat, listOfNotNull(idea.shout?.let(pads::pcm)?.let { DjPlan.Hit(to, it, SHOUT) }))
+        startTrick(d, idea.trick, to, parts.beat, listOfNotNull(idea.shout?.let(pads::pcm)?.let { DjPlan.Hit(to, it, SHOUT) }), auto = true)
     }
 
     /** Does [t] on the song you hear, on the next beat that suits it, until a bar is over. The same trick again stops it. */
     fun doTrick(t: Trick) {
         val same = trick == t
+        val wasAuto = trickAuto
         endTrick()
+        if (same) {
+            if (wasAuto) { brain.learnTrick(t, -0.25f); brain.saveTo(prefs) }
+            return
+        }
         val d = leading()
-        if (same || !d.isPlaying || d.ending != null || fade != null) return
+        if (!d.isPlaying || d.ending != null || fade != null) return
+        brain.learnTrick(t, 0.35f)
+        brain.saveTo(prefs)
         val soon = d.player.currentPosition + d.ahead()
         // A loop has to begin on its beat; the others may as well come in halfway.
         val least = if (t.whole) t.beats else t.beats * 0.6f
-        startTrick(d, t, barAfter(d, soon + least * d.beatLength), d.beatLength)
+        startTrick(d, t, barAfter(d, soon + least * d.beatLength), d.beatLength, auto = false)
     }
 
-    private fun startTrick(d: Deck, t: Trick, to: Float, beat: Float, hits: List<DjPlan.Hit> = emptyList()) {
-        trick = t; trickDeck = d
+    private fun startTrick(d: Deck, t: Trick, to: Float, beat: Float, hits: List<DjPlan.Hit> = emptyList(), auto: Boolean = false) {
+        trick = t; trickDeck = d; trickAuto = auto
         trickFrom = to - t.beats * beat
         trickTo = to + t.tail * beat
-        d.plan = t.plan(to, beat, hits, pads.kit, pads.pcm(PartySfxBoard.Pad.RISER), pads.voices.randomOrNull(random), random)
+        d.plan = t.plan(to, beat, hits, pads.kit, pads.pcm(PartySfxBoard.Pad.RISER), pads.voices.randomOrNull(random), random, d.style)
         Log.i("KlipzuDj", "trick $t until ${to.toLong()} ms${if (hits.isEmpty()) "" else ", with a shout"}")
     }
 
     private fun stepTrick() {
         val d = trickDeck ?: return
-        if (d.player.currentPosition >= trickTo || !d.isPlaying || fade != null || d.looping) endTrick()
+        val doneNaturally = d.player.currentPosition >= trickTo
+        if (doneNaturally || !d.isPlaying || fade != null || d.looping) {
+            if (doneNaturally && trickAuto) trick?.let { brain.learnTrick(it, 0.10f); brain.saveTo(prefs) }
+            endTrick()
+        }
     }
 
     private fun endTrick() {
         if (trick == null) return
         trick = null
+        trickAuto = false
         trickDeck?.plan = null
         trickDeck = null
     }
@@ -1302,7 +1354,12 @@ class DjMixer(
         if (deck?.track == track) {
             deck.fresh = false
             hurrySince = 0L
-            nextSong()?.let { load(deck, it) }
+            val replacement = nextSong()
+            if (replacement != null) load(deck, replacement) else {
+                deck.analysis?.cancel()
+                deck.track = null
+                deck.player.clearMediaItems()
+            }
         } else queue.remove(track)
     }
 
@@ -1322,7 +1379,13 @@ class DjMixer(
         val live = leading()
         val next = other(live)
         if (fade != null || live.isPlaying && next.isPlaying) { playNext(track); if (autoDj) hurrySince = now(); return }
-        if (autoDj) playNext(track) else { queue.remove(track); load(next, track.copy(pinned = true)) }
+        if (autoDj && next.coming == null) {
+            playNext(track)
+        } else {
+            if (next.coming != null) { next.fetching?.cancel(); next.coming = null }
+            queue.remove(track)
+            load(next, track.copy(pinned = true))
+        }
         if (live.isPlaying) hurrySince = now() else startFade(live, next)
     }
 
@@ -1384,12 +1447,14 @@ class DjMixer(
         val up = played % 5 != 4
         return songs.minByOrNull { t ->
             val i = info(t)
+            val compat = DjKey.compatibility(now.key, i?.key ?: DjKey.UNKNOWN)
             DjBrain.step(
                 tempo = if (i != null && i.bpm > 0f && now.bpm > 0f) DjMath.syncSpeed(now.bpm, i.bpm) - 1f else null,
-                keyFits = DjKey.fit(now.key, i?.key ?: DjKey.UNKNOWN),
+                keyFits = compat <= 1,
                 style = DjStyle.of(t.title, t.artist, wish.takeIf { t.fromSet }, null).step(now.style),
                 sameArtist = t.artist != null && t.artist.equals(now.track?.artist, true),
                 lift = if (i != null && before != null) lively(i) - before else 0f, wantLift = up,
+                keyCompat = compat,
             )
         }
     }
@@ -1490,7 +1555,7 @@ class DjMixer(
             d.meter = maxOf(if (d.isPlaying) d.processor.level * d.volume else 0f, d.meter * 0.82f).let { if (it < 0.01f) 0f else it }
             // The song goes on under a loop: before it runs out, move it back.
             if (d.looping && d.isPlaying && d.durMs > 0 && d.durMs - d.player.currentPosition < 1_500) {
-                val done = (d.player.currentPosition - d.loopBase) % d.loopLength
+                val done = (d.player.currentPosition - d.loopBase).mod(d.loopLength)
                 val back = minOf(d.loopStart, d.durMs - 10_000).coerceAtLeast(0)
                 d.player.seekTo(back)
                 d.loopBase = back - done
@@ -1505,6 +1570,7 @@ class DjMixer(
         autoDjStep()
         doing = fade?.let { f -> if (f.from.player.currentPosition < f.at) R.string.dj_now_cue else (f.mix ?: Mix.BLEND).label }
             ?: trick?.label?.takeIf { (trickDeck?.player?.currentPosition ?: 0) >= trickFrom }
+        if (beatLayer) syncBeatLayer()
         mic.beatMs = leading().let { if (it.isPlaying && it.bpm > 0f) it.beatLength / it.speed else 0f }
         val bed = pads.bedOn && pads.lowerMusic
         val loud = if (bed) UNDER_BED else if (autoDuck && mic.active.value && mic.speaking.value) 0.3f else 1f

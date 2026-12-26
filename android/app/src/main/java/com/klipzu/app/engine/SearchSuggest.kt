@@ -113,16 +113,18 @@ object SearchSuggest {
 
         val rootHeaders = headersOf(root)
 
-        // 1. Pick best audio-only stream (prefer m4a/aac for universal ExoPlayer hardware decode, fallback opus/webm)
+        // 1. Pick best audio-only stream (prefer direct https m4a/aac, allow m3u8_native HLS audio too)
         val audioFormats = formats.filter { f ->
             val u = str(f, "url") ?: return@filter false
             val vcodec = str(f, "vcodec")
             val acodec = str(f, "acodec")
+            val proto = str(f, "protocol").orEmpty()
             u.startsWith("http", true) && (vcodec == null || vcodec == "none") && acodec != null && acodec != "none" &&
-                str(f, "protocol")?.contains("m3u8", true) != true
+                (proto.isEmpty() || proto == "https" || proto == "http" || proto.equals("m3u8_native", true))
         }
         val bestAudio = audioFormats.sortedWith(
-            compareByDescending<JsonObject> { str(it, "ext").equals("m4a", true) }
+            compareByDescending<JsonObject> { str(it, "protocol")?.contains("m3u8", true) != true }
+                .thenByDescending { str(it, "ext").equals("m4a", true) || str(it, "acodec").orEmpty().startsWith("mp4a", true) }
                 .thenByDescending { (it["abr"] as? JsonPrimitive)?.doubleOrNull ?: (it["tbr"] as? JsonPrimitive)?.doubleOrNull ?: 0.0 }
         ).firstOrNull()
         val bestAudioUrl = bestAudio?.let { str(it, "url") }
@@ -139,8 +141,9 @@ object SearchSuggest {
             if (vcodec != null && vcodec != "none" && acodec != null && acodec != "none" && h >= 144) {
                 val stdH = snapHeight(h)
                 val isMp4 = str(f, "ext").equals("mp4", true)
+                val isDirect = str(f, "protocol")?.contains("m3u8", true) != true
                 val existing = progressiveByHeight[stdH]
-                if (existing == null || isMp4) {
+                if (existing == null || (isMp4 && isDirect)) {
                     progressiveByHeight[stdH] = WatchStream(
                         label = "${stdH}p",
                         height = stdH,
@@ -152,14 +155,15 @@ object SearchSuggest {
             }
         }
 
-        // 3. Collect adaptive video-only streams paired with bestAudioUrl (gives 1080p, 720p, 480p, 360p!)
+        // 3. Collect adaptive video-only streams paired with bestAudioUrl (supports direct https AND m3u8_native HLS!)
         val adaptiveByHeight = linkedMapOf<Int, Pair<Int, WatchStream>>()
         if (bestAudioUrl != null) {
             formats.forEach { f ->
                 val u = str(f, "url") ?: return@forEach
                 if (!u.startsWith("http", true)) return@forEach
                 val proto = str(f, "protocol").orEmpty()
-                if (proto.contains("m3u8", true) || proto.contains("dash", true)) return@forEach
+                if (proto.contains("dash", true)) return@forEach
+                if (proto.isNotEmpty() && proto != "https" && proto != "http" && !proto.equals("m3u8_native", true)) return@forEach
                 val vcodec = str(f, "vcodec")
                 val acodec = str(f, "acodec")
                 val h = (f["height"] as? JsonPrimitive)?.intOrNull ?: return@forEach
@@ -167,7 +171,9 @@ object SearchSuggest {
                     val stdH = snapHeight(h)
                     val isAvc = vcodec.startsWith("avc", true) || vcodec.startsWith("h264", true)
                     val isVp9 = vcodec.startsWith("vp9", true) || vcodec.startsWith("vp09", true)
-                    val score = (if (preferH264 && isAvc) 30 else if (isAvc) 20 else if (isVp9) 15 else 5) +
+                    val isDirect = !proto.contains("m3u8", true)
+                    val score = (if (isDirect) 25 else 0) +
+                        (if (preferH264 && isAvc) 30 else if (isAvc) 20 else if (isVp9) 15 else 5) +
                         (if (str(f, "ext").equals("mp4", true)) 10 else 0)
                     val prev = adaptiveByHeight[stdH]
                     if (prev == null || score > prev.first) {

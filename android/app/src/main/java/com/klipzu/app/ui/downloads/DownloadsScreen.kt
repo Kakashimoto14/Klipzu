@@ -3,6 +3,7 @@ package com.klipzu.app.ui.downloads
 import android.content.ClipData
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -63,6 +65,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +99,7 @@ import com.klipzu.app.ui.components.SectionHeader
 import com.klipzu.app.ui.theme.Space
 import com.klipzu.app.ui.theme.hairlineBorder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -103,41 +107,64 @@ import kotlinx.coroutines.withContext
 fun DownloadsScreen() {
     val all by History.items.collectAsState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirmDelete by remember { mutableStateOf<Set<String>?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<DownloadItem?>(null) }
     val selecting = selected.isNotEmpty()
 
-    val pending = all.filter { it.isPending }
-    val processing = pending.filter { it.isProcessing }
-    val inProgress = pending.filter { !it.isProcessing }
-    val finished = all.filter { !it.isPending }
-    val kinds = listOf(null to R.string.filter_all, "VIDEO" to R.string.filter_videos, "AUDIO" to R.string.filter_audio, "PHOTOS" to R.string.filter_photos, "FAILED" to R.string.filter_failed)
-        .filter { (k, _) -> k == null || (if (k == "FAILED") finished.any { it.status == Status.FAILED } else finished.any { it.kind == k }) }
-    val shown = finished.filter { item ->
-        when (filter) { null -> true; "FAILED" -> item.status == Status.FAILED; else -> item.kind == filter }
-    }.filter { q -> query.isBlank() || q.title.contains(query.trim(), true) || q.site.contains(query.trim(), true) || q.creator?.contains(query.trim(), true) == true }
-    val shownFailed = if (filter == null) shown.filter { it.status == Status.FAILED } else emptyList()
-    val shownCompleted = if (filter == null) shown.filter { it.status != Status.FAILED } else shown
+    BackHandler(enabled = selecting) { selected = emptySet() }
+
+    val pending = remember(all) { all.filter { it.isPending } }
+    val processing = remember(pending) { pending.filter { it.isProcessing } }
+    val inProgress = remember(pending) { pending.filter { !it.isProcessing } }
+    val finished = remember(all) { all.filter { !it.isPending } }
+    val kinds = remember(finished) {
+        listOf(null to R.string.filter_all, "VIDEO" to R.string.filter_videos, "AUDIO" to R.string.filter_audio, "PHOTOS" to R.string.filter_photos, "FAILED" to R.string.filter_failed)
+            .filter { (k, _) -> k == null || (if (k == "FAILED") finished.any { it.status == Status.FAILED } else finished.any { it.kind == k }) }
+    }
+    LaunchedEffect(kinds, filter) {
+        if (filter != null && kinds.none { it.first == filter }) {
+            filter = null
+        }
+    }
+    val shown = remember(finished, filter, query) {
+        val trimmed = query.trim()
+        finished.filter { item ->
+            when (filter) { null -> true; "FAILED" -> item.status == Status.FAILED; else -> item.kind == filter }
+        }.filter { q ->
+            trimmed.isEmpty() || q.title.contains(trimmed, true) || q.site.contains(trimmed, true) || q.creator?.contains(trimmed, true) == true
+        }
+    }
+    val shownFailed = remember(shown, filter) { if (filter == null) shown.filter { it.status == Status.FAILED } else emptyList() }
+    val shownCompleted = remember(shown, filter) { if (filter == null) shown.filter { it.status != Status.FAILED } else shown }
+    val retryableSelected = remember(all, selected) {
+        all.filter { it.id in selected && (it.status == Status.FAILED || it.status == Status.CANCELLED) }.map { it.id }
+    }
 
     Column(Modifier.fillMaxSize()) {
         if (selecting) {
             SelectionBar(
                 count = selected.size,
+                canRetry = retryableSelected.isNotEmpty(),
                 onClose = { selected = emptySet() },
                 onRemove = { History.remove(selected); selected = emptySet() },
                 onDelete = { confirmDelete = selected },
-                onRetry = { selected.forEach { Downloads.retry(context, it) }; selected = emptySet() },
+                onRetry = {
+                    retryableSelected.forEach { Downloads.retry(context, it) }
+                    selected = emptySet()
+                },
                 onAll = { selected = shown.map { it.id }.toSet() + pending.map { it.id } },
             )
         } else {
             ScreenTitle(stringResource(R.string.shortcut_downloads)) {
                 if (pending.any { it.isActive }) TextButton(onClick = { Downloads.pauseAll() }) { Text(stringResource(R.string.action_pause_all)) }
                 else if (pending.any { it.status == Status.PAUSED }) TextButton(onClick = { Downloads.resumeAll(context) }) { Text(stringResource(R.string.resume_all)) }
-                if (finished.isNotEmpty()) TextButton(onClick = { History.clearFinished() }) {
+                if (finished.isNotEmpty()) TextButton(onClick = { confirmClear = true }) {
                     Icon(Icons.Rounded.DeleteSweep, null, Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text(stringResource(R.string.clear_list))
                 }
             }
@@ -230,20 +257,35 @@ fun DownloadsScreen() {
         }
     }
 
+    if (confirmClear) {
+        ConfirmDialog(
+            title = stringResource(R.string.clear_list),
+            body = stringResource(R.string.remove_from_list),
+            confirm = stringResource(R.string.clear_list),
+            onConfirm = { History.clearFinished() },
+            onDismiss = { confirmClear = false },
+            destructive = false,
+        )
+    }
+
     confirmDelete?.let { ids ->
         val items = all.filter { it.id in ids }
         val files = items.sumOf { it.files.size }
         ConfirmDialog(
-            title = stringResource(R.string.delete_files_title, files),
-            body = stringResource(R.string.delete_files_body),
-            confirm = stringResource(R.string.delete),
+            title = if (files > 0) stringResource(R.string.delete_files_title, files) else stringResource(R.string.remove_from_list),
+            body = if (files > 0) stringResource(R.string.delete_files_body) else stringResource(R.string.n_selected, items.size),
+            confirm = stringResource(if (files > 0) R.string.delete else R.string.remove),
             onConfirm = {
-                items.forEach { item ->
-                    if (item.isPending) Downloads.cancel(item.id)
-                    item.files.forEach { MediaSaver.delete(context, it) }
+                scope.launch {
+                    items.forEach { item -> if (item.isPending) Downloads.cancel(item.id) }
+                    if (files > 0) {
+                        withContext(Dispatchers.IO) {
+                            items.forEach { item -> item.files.forEach { MediaSaver.delete(context, it) } }
+                        }
+                    }
+                    History.remove(ids)
+                    selected = emptySet()
                 }
-                History.remove(ids)
-                selected = emptySet()
             },
             onDismiss = { confirmDelete = null },
         )
@@ -252,13 +294,21 @@ fun DownloadsScreen() {
 }
 
 @Composable
-private fun SelectionBar(count: Int, onClose: () -> Unit, onRemove: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit, onAll: () -> Unit) {
+private fun SelectionBar(
+    count: Int,
+    canRetry: Boolean,
+    onClose: () -> Unit,
+    onRemove: () -> Unit,
+    onDelete: () -> Unit,
+    onRetry: () -> Unit,
+    onAll: () -> Unit,
+) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.xs, vertical = Space.xs), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.done_selecting)) }
             Text(stringResource(R.string.n_selected, count), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TextButton(onClick = onAll) { Text(stringResource(R.string.select_all)) }
-            IconButton(onClick = onRetry) { Icon(Icons.Rounded.Refresh, stringResource(R.string.retry)) }
+            if (canRetry) IconButton(onClick = onRetry) { Icon(Icons.Rounded.Refresh, stringResource(R.string.retry)) }
             IconButton(onClick = onRemove) { Icon(Icons.Rounded.PlaylistRemove, stringResource(R.string.remove_from_list)) }
             IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, stringResource(R.string.delete_files)) }
         }

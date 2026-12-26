@@ -181,13 +181,13 @@ class DjRemixTest {
 
     @Test fun songsThatFitAreMixedInTheWaysOfTheirMusic() {
         autoDj()
-        assertEquals(setOf(Mix.BUILD, Mix.CHOP, Mix.LOOP, Mix.BLEND, Mix.SCRATCH, Mix.STOP), mixes(128f, 124f, "budots"))
+        assertEquals(setOf(Mix.BUILD, Mix.DROP_SWAP, Mix.CHOP, Mix.LOOP, Mix.BLEND, Mix.SCRATCH, Mix.STOP), mixes(128f, 124f, "budots"))
         assertEquals("nothing wild in calm music", setOf(Mix.BLEND, Mix.FILTER), mixes(128f, 124f, "smooth jazz"))
     }
 
     @Test fun songsWithOtherTemposAreNotPlayedOverEachOther() {
         autoDj()
-        assertEquals(setOf(Mix.ECHO, Mix.SPIN, Mix.SLAM, Mix.STOP), mixes(128f, 100f, "budots"))
+        assertEquals(setOf(Mix.WASH_OUT, Mix.ECHO, Mix.SPIN, Mix.SLAM, Mix.STOP), mixes(128f, 100f, "budots"))
     }
 
     @Test fun aMixBeginsOnABarOfTheOldSong() {

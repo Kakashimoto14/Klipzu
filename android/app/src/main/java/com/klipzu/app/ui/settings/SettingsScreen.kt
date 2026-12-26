@@ -56,8 +56,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +75,7 @@ import com.klipzu.app.BuildConfig
 import com.klipzu.app.R
 import com.klipzu.app.data.Accent
 import com.klipzu.app.data.AppSettings
+import com.klipzu.app.data.DefaultKind
 import com.klipzu.app.data.Diagnostics
 import com.klipzu.app.data.DuplicateMode
 import com.klipzu.app.data.MediaFile
@@ -96,6 +99,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val DOMAIN_PATTERN = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", RegexOption.IGNORE_CASE)
+
 @Composable
 fun SettingsScreen(settings: Settings) {
     val s by settings.flow.collectAsState(initial = AppSettings())
@@ -103,7 +108,7 @@ fun SettingsScreen(settings: Settings) {
     val context = LocalContext.current
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     fun set(block: (AppSettings) -> AppSettings) = scope.launch { settings.update(block) }
-    var selectedCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("all") }
+    var selectedCategory by rememberSaveable { mutableStateOf("all") }
     var categoryMenuOpen by remember { mutableStateOf(false) }
     val categories = listOf(
         "all" to stringResource(R.string.all),
@@ -127,6 +132,7 @@ fun SettingsScreen(settings: Settings) {
     val quickCategories = listOf(
         "browser" to stringResource(R.string.shields),
         "quality" to stringResource(R.string.set_quality),
+        "tools" to stringResource(R.string.set_tools),
         "files" to stringResource(R.string.set_files),
         "look" to stringResource(R.string.set_look),
         "privacy" to stringResource(R.string.set_privacy),
@@ -156,7 +162,7 @@ fun SettingsScreen(settings: Settings) {
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                categories.first { it.first == selectedCategory }.second,
+                                categories.firstOrNull { it.first == selectedCategory }?.second ?: categories.first().second,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
@@ -211,229 +217,249 @@ fun SettingsScreen(settings: Settings) {
                     }
                 }
             }
-            Column(Modifier.animateContentSize().weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
-        if (show("queue")) {
-            UpdatesCard(s, settings)
+            Column(Modifier.weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
+                // Pinned above category filters so tapping Home's Update badge always reveals it.
+                UpdatesCard(s, settings)
 
-            // Queue
-        Section(stringResource(R.string.set_queue))
-        Choice(stringResource(R.string.set_parallel), (1..6).map { it to it.toString() }, s.maxConcurrent) { v -> set { it.copy(maxConcurrent = v) } }
-        Toggle(stringResource(R.string.set_wifi_only), stringResource(R.string.set_wifi_only_desc), s.wifiOnly) { v -> set { it.copy(wifiOnly = v) } }
-        Toggle(stringResource(R.string.set_notify_done), stringResource(R.string.set_notify_done_desc), s.notifyFinished) { v -> set { it.copy(notifyFinished = v) } }
-        Choice(stringResource(R.string.set_max_collection), listOf(50, 100, 200, 500, 1000, 2000).map { it to Format.number(it.toLong()) }, s.maxCollection) { v -> set { it.copy(maxCollection = v) } }
+                if (show("queue")) {
+                    // Queue
+                    Section(stringResource(R.string.set_queue))
+                    Choice(stringResource(R.string.set_parallel), (1..6).map { it to it.toString() }, s.maxConcurrent) { v -> set { it.copy(maxConcurrent = v) } }
+                    Toggle(stringResource(R.string.set_wifi_only), stringResource(R.string.set_wifi_only_desc), s.wifiOnly) { v -> set { it.copy(wifiOnly = v) } }
+                    Toggle(stringResource(R.string.set_notify_done), stringResource(R.string.set_notify_done_desc), s.notifyFinished) { v -> set { it.copy(notifyFinished = v) } }
+                    Choice(stringResource(R.string.set_max_collection), listOf(50, 100, 200, 500, 1000, 2000).map { it to Format.number(it.toLong()) }, s.maxCollection) { v -> set { it.copy(maxCollection = v) } }
+                }
 
-        }
+                if (show("quality")) {
+                    // Quality
+                    Section(stringResource(R.string.set_quality))
+                    Choice(stringResource(R.string.set_default_profile), Profile.entries.map { it to Downloads.profileLabel(context, it) }, s.defaultProfile) { v -> set { it.copy(defaultProfile = v) } }
+                    Choice(
+                        "${stringResource(R.string.lib_type)} (${stringResource(R.string.kind_video)} / ${stringResource(R.string.kind_audio)})",
+                        listOf(
+                            DefaultKind.AUTO to stringResource(R.string.auto),
+                            DefaultKind.VIDEO to stringResource(R.string.kind_video),
+                            DefaultKind.AUDIO to stringResource(R.string.kind_audio),
+                        ),
+                        s.defaultKind,
+                    ) { v -> set { it.copy(defaultKind = v) } }
+                    Choice(
+                        stringResource(R.string.set_video_quality),
+                        listOf(0 to stringResource(R.string.quality_best), 2160 to "4K", 1440 to "1440p", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p"),
+                        s.maxHeight,
+                    ) { v -> set { it.copy(maxHeight = v) } }
+                    Toggle(stringResource(R.string.set_h264), stringResource(R.string.set_h264_desc), s.preferH264) { v -> set { it.copy(preferH264 = v) } }
+                    Toggle(stringResource(R.string.set_hdr), stringResource(R.string.set_hdr_desc), s.allowHdr) { v -> set { it.copy(allowHdr = v) } }
+                    Choice(
+                        stringResource(R.string.set_audio_format),
+                        listOf("mp3" to "MP3", "m4a" to "M4A (AAC)", "original" to stringResource(R.string.set_audio_original)),
+                        s.audioFormat,
+                    ) { v -> set { it.copy(audioFormat = v) } }
+                    if (s.audioFormat != "original") {
+                        Choice(
+                            stringResource(R.string.set_audio_quality),
+                            listOf("0" to stringResource(R.string.set_audio_best), "320K" to "320 kbps", "192K" to "192 kbps", "128K" to "128 kbps"),
+                            s.audioQuality,
+                        ) { v -> set { it.copy(audioQuality = v) } }
+                    }
+                    Toggle(stringResource(R.string.set_metadata), stringResource(R.string.set_metadata_desc), s.embedMetadata) { v -> set { it.copy(embedMetadata = v) } }
+                    Toggle(stringResource(R.string.set_subs), stringResource(R.string.set_subs_desc), s.embedSubs) { v -> set { it.copy(embedSubs = v) } }
+                    if (s.embedSubs) {
+                        Choice(
+                            stringResource(R.string.set_sub_langs),
+                            listOf("en.*,fil,tl" to stringResource(R.string.set_sub_en_fil), "en.*" to stringResource(R.string.set_sub_en), "fil,tl" to stringResource(R.string.set_sub_fil), "all" to stringResource(R.string.set_sub_all)),
+                            s.subLangs,
+                        ) { v -> set { it.copy(subLangs = v) } }
+                    }
+                    Toggle(stringResource(R.string.set_chapters), stringResource(R.string.set_chapters_desc), s.embedChapters) { v -> set { it.copy(embedChapters = v) } }
+                    Toggle(stringResource(R.string.set_sponsor), stringResource(R.string.set_sponsor_desc), s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } }
+                    Toggle(stringResource(R.string.set_turbo), stringResource(R.string.set_turbo_desc), s.turbo) { v -> set { it.copy(turbo = v) } }
+                }
 
-        if (show("quality")) {
-        // Quality
-        Section(stringResource(R.string.set_quality))
-        Choice(stringResource(R.string.set_default_profile), Profile.entries.map { it to Downloads.profileLabel(context, it) }, s.defaultProfile) { v -> set { it.copy(defaultProfile = v) } }
-        Choice(
-            stringResource(R.string.set_video_quality),
-            listOf(0 to stringResource(R.string.quality_best), 2160 to "4K", 1440 to "1440p", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p"),
-            s.maxHeight,
-        ) { v -> set { it.copy(maxHeight = v) } }
-        Toggle(stringResource(R.string.set_h264), stringResource(R.string.set_h264_desc), s.preferH264) { v -> set { it.copy(preferH264 = v) } }
-        Toggle(stringResource(R.string.set_hdr), stringResource(R.string.set_hdr_desc), s.allowHdr) { v -> set { it.copy(allowHdr = v) } }
-        Choice(
-            stringResource(R.string.set_audio_format),
-            listOf("mp3" to "MP3", "m4a" to "M4A (AAC)", "original" to stringResource(R.string.set_audio_original)),
-            s.audioFormat,
-        ) { v -> set { it.copy(audioFormat = v) } }
-        if (s.audioFormat != "original") {
-            Choice(
-                stringResource(R.string.set_audio_quality),
-                listOf("0" to stringResource(R.string.set_audio_best), "320K" to "320 kbps", "192K" to "192 kbps", "128K" to "128 kbps"),
-                s.audioQuality,
-            ) { v -> set { it.copy(audioQuality = v) } }
-        }
-        Toggle(stringResource(R.string.set_metadata), stringResource(R.string.set_metadata_desc), s.embedMetadata) { v -> set { it.copy(embedMetadata = v) } }
-        Toggle(stringResource(R.string.set_subs), stringResource(R.string.set_subs_desc), s.embedSubs) { v -> set { it.copy(embedSubs = v) } }
-        if (s.embedSubs) {
-            Choice(
-                stringResource(R.string.set_sub_langs),
-                listOf("en.*,fil,tl" to stringResource(R.string.set_sub_en_fil), "en.*" to stringResource(R.string.set_sub_en), "fil,tl" to stringResource(R.string.set_sub_fil), "all" to stringResource(R.string.set_sub_all)),
-                s.subLangs,
-            ) { v -> set { it.copy(subLangs = v) } }
-        }
-        Toggle(stringResource(R.string.set_chapters), stringResource(R.string.set_chapters_desc), s.embedChapters) { v -> set { it.copy(embedChapters = v) } }
-        Toggle(stringResource(R.string.set_sponsor), stringResource(R.string.set_sponsor_desc), s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } }
-        Toggle(stringResource(R.string.set_turbo), stringResource(R.string.set_turbo_desc), s.turbo) { v -> set { it.copy(turbo = v) } }
+                if (show("browser")) {
+                    // Browser & Ad blocking (Klipzu Shields)
+                    Section(stringResource(R.string.set_browser))
+                    Toggle(
+                        stringResource(R.string.set_shields),
+                        stringResource(R.string.set_shields_desc),
+                        s.browserAdBlock,
+                    ) { v -> set { it.copy(browserAdBlock = v) } }
+                    if (s.browserAdBlock) {
+                        Toggle(
+                            stringResource(R.string.set_sh_aggressive),
+                            stringResource(R.string.set_sh_aggressive_desc),
+                            s.browserShieldsAggressive,
+                        ) { v -> set { it.copy(browserShieldsAggressive = v) } }
+                        Toggle(
+                            stringResource(R.string.sh_block_popups),
+                            stringResource(R.string.sh_block_popups_desc),
+                            s.browserBlockPopups,
+                        ) { v -> set { it.copy(browserBlockPopups = v) } }
+                        Toggle(
+                            stringResource(R.string.sh_hide),
+                            stringResource(R.string.sh_hide_desc),
+                            s.browserCosmeticFilter,
+                        ) { v -> set { it.copy(browserCosmeticFilter = v) } }
+                        Toggle(
+                            stringResource(R.string.set_strip),
+                            stringResource(R.string.set_strip_desc),
+                            s.browserStripTrackers,
+                        ) { v -> set { it.copy(browserStripTrackers = v) } }
+                    }
+                    var shields by remember { mutableStateOf<com.klipzu.app.ui.browser.AdBlockEngine?>(null) }
+                    LaunchedEffect(context) {
+                        shields = withContext(Dispatchers.IO) { com.klipzu.app.ui.browser.AdBlockEngine.get(context) }
+                    }
+                    Info(
+                        stringResource(R.string.set_rules, shields?.rulesVersion ?: "…"),
+                        shields?.let { stringResource(R.string.set_rules_desc, it.networkRuleCount, it.cosmeticRuleCount) } ?: "…",
+                    ) {
+                        scope.launch {
+                            val fresh = withContext(Dispatchers.IO) { com.klipzu.app.ui.browser.AdBlockEngine.resetToBundled(context) }
+                            shields = fresh
+                            Toast.makeText(context, context.getString(R.string.set_rules_reset, fresh.ruleCount), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    if (s.browserShieldsAllowlist.isNotEmpty()) {
+                        Info(
+                            stringResource(R.string.set_sh_sites, s.browserShieldsAllowlist.size),
+                            stringResource(R.string.set_sh_sites_desc, s.browserShieldsAllowlist.sorted().joinToString(", ")),
+                        ) {
+                            set { it.copy(browserShieldsAllowlist = emptySet()) }
+                            Toast.makeText(context, context.getString(R.string.set_sh_sites_done), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
 
-        }
+                if (show("files")) {
+                    // Files and folders
+                    Section(stringResource(R.string.set_files))
+                    FileNameSetting(s.filenameTemplate) { v -> set { it.copy(filenameTemplate = v) } }
+                    Choice(
+                        stringResource(R.string.set_duplicates),
+                        listOf(
+                            DuplicateMode.KEEP_BOTH to stringResource(R.string.set_dup_keep),
+                            DuplicateMode.SKIP to stringResource(R.string.set_dup_skip),
+                            DuplicateMode.REPLACE to stringResource(R.string.set_dup_replace),
+                        ),
+                        s.duplicateMode,
+                    ) { v -> set { it.copy(duplicateMode = v) } }
+                    FolderSetting(stringResource(R.string.set_folder_video), MediaSaver.Category.VIDEO, s.folderVideo) { v -> set { it.copy(folderVideo = v) } }
+                    FolderSetting(stringResource(R.string.set_folder_music), MediaSaver.Category.MUSIC, s.folderMusic) { v -> set { it.copy(folderMusic = v) } }
+                    FolderSetting(stringResource(R.string.set_folder_photo), MediaSaver.Category.PHOTO, s.folderPhoto) { v -> set { it.copy(folderPhoto = v) } }
+                }
 
-        if (show("browser")) {
-        // Browser & Ad blocking (Klipzu Shields)
-        Section(stringResource(R.string.set_browser))
-        Toggle(
-            stringResource(R.string.set_shields),
-            stringResource(R.string.set_shields_desc),
-            s.browserAdBlock,
-        ) { v -> set { it.copy(browserAdBlock = v) } }
-        if (s.browserAdBlock) {
-            Toggle(
-                stringResource(R.string.set_sh_aggressive),
-                stringResource(R.string.set_sh_aggressive_desc),
-                s.browserShieldsAggressive,
-            ) { v -> set { it.copy(browserShieldsAggressive = v) } }
-            Toggle(
-                stringResource(R.string.sh_block_popups),
-                stringResource(R.string.sh_block_popups_desc),
-                s.browserBlockPopups,
-            ) { v -> set { it.copy(browserBlockPopups = v) } }
-            Toggle(
-                stringResource(R.string.sh_hide),
-                stringResource(R.string.sh_hide_desc),
-                s.browserCosmeticFilter,
-            ) { v -> set { it.copy(browserCosmeticFilter = v) } }
-            Toggle(
-                stringResource(R.string.set_strip),
-                stringResource(R.string.set_strip_desc),
-                s.browserStripTrackers,
-            ) { v -> set { it.copy(browserStripTrackers = v) } }
-        }
-        val shields = remember { com.klipzu.app.ui.browser.AdBlockEngine.get(context) }
-        Info(
-            stringResource(R.string.set_rules, shields.rulesVersion),
-            stringResource(R.string.set_rules_desc, shields.networkRuleCount, shields.cosmeticRuleCount),
-        ) {
-            val fresh = com.klipzu.app.ui.browser.AdBlockEngine.resetToBundled(context)
-            Toast.makeText(context, context.getString(R.string.set_rules_reset, fresh.ruleCount), Toast.LENGTH_SHORT).show()
-        }
-        if (s.browserShieldsAllowlist.isNotEmpty()) {
-            Info(
-                stringResource(R.string.set_sh_sites, s.browserShieldsAllowlist.size),
-                stringResource(R.string.set_sh_sites_desc, s.browserShieldsAllowlist.sorted().joinToString(", ")),
-            ) {
-                set { it.copy(browserShieldsAllowlist = emptySet()) }
-                Toast.makeText(context, context.getString(R.string.set_sh_sites_done), Toast.LENGTH_SHORT).show()
-            }
-        }
-        }
+                if (show("network")) {
+                    // Network
+                    Section(stringResource(R.string.set_network))
+                    Toggle(stringResource(R.string.set_secure_dns), stringResource(R.string.set_secure_dns_desc), s.secureDns) { v -> set { it.copy(secureDns = v) } }
+                }
 
-        if (show("files")) {
-        // Files and folders
-        Section(stringResource(R.string.set_files))
-        FileNameSetting(s.filenameTemplate) { v -> set { it.copy(filenameTemplate = v) } }
-        Choice(
-            stringResource(R.string.set_duplicates),
-            listOf(
-                DuplicateMode.KEEP_BOTH to stringResource(R.string.set_dup_keep),
-                DuplicateMode.SKIP to stringResource(R.string.set_dup_skip),
-                DuplicateMode.REPLACE to stringResource(R.string.set_dup_replace),
-            ),
-            s.duplicateMode,
-        ) { v -> set { it.copy(duplicateMode = v) } }
-        FolderSetting(stringResource(R.string.set_folder_video), MediaSaver.Category.VIDEO, s.folderVideo) { v -> set { it.copy(folderVideo = v) } }
-        FolderSetting(stringResource(R.string.set_folder_music), MediaSaver.Category.MUSIC, s.folderMusic) { v -> set { it.copy(folderMusic = v) } }
-        FolderSetting(stringResource(R.string.set_folder_photo), MediaSaver.Category.PHOTO, s.folderPhoto) { v -> set { it.copy(folderPhoto = v) } }
+                if (show("sharing")) {
+                    // Sharing and clipboard
+                    Section(stringResource(R.string.set_sharing))
+                    Choice(
+                        stringResource(R.string.set_share_action),
+                        listOf(
+                            ShareAction.ASK to stringResource(R.string.set_share_ask),
+                            ShareAction.VIDEO to stringResource(R.string.set_share_video),
+                            ShareAction.AUDIO to stringResource(R.string.set_share_audio),
+                        ),
+                        s.shareAction,
+                    ) { v -> set { it.copy(shareAction = v) } }
+                    Toggle(stringResource(R.string.set_clip_suggest), stringResource(R.string.set_clip_suggest_desc), s.clipboardSuggest) { v -> set { it.copy(clipboardSuggest = v) } }
+                    Toggle(stringResource(R.string.set_clip_analyze), stringResource(R.string.set_clip_analyze_desc), s.clipboardAutoAnalyze) { v ->
+                        set { it.copy(clipboardAutoAnalyze = v, clipboardAutoDownload = if (v) it.clipboardAutoDownload else false) }
+                    }
+                    if (s.clipboardAutoAnalyze) {
+                        Toggle(stringResource(R.string.set_clip_download), stringResource(R.string.set_clip_download_desc), s.clipboardAutoDownload) { v -> set { it.copy(clipboardAutoDownload = v) } }
+                    }
+                }
 
-        }
+                if (show("player")) {
+                    // Player
+                    Section(stringResource(R.string.set_player))
+                    Toggle(stringResource(R.string.set_resume), stringResource(R.string.set_resume_desc), s.resumePlayback) { v -> set { it.copy(resumePlayback = v) } }
+                }
 
-        if (show("network")) {
-        // Network
-        Section(stringResource(R.string.set_network))
-        Toggle(stringResource(R.string.set_secure_dns), stringResource(R.string.set_secure_dns_desc), s.secureDns) { v -> set { it.copy(secureDns = v) } }
+                if (show("tools")) {
+                    // Tools
+                    Section(stringResource(R.string.set_tools))
+                    Info(
+                        stringResource(R.string.dj_title),
+                        listOf(
+                            stringResource(R.string.dj_live),
+                            stringResource(R.string.dj_auto_mix),
+                            stringResource(R.string.dj_sfx),
+                            stringResource(R.string.dj_tab_mic),
+                        ).joinToString(" · "),
+                    ) { com.klipzu.app.dj.DjStudioActivity.start(context) }
+                    Info(stringResource(R.string.mix_title), stringResource(R.string.set_mixer_desc)) { com.klipzu.app.audio.MixerActivity.start(context) }
+                    Info(stringResource(R.string.studio_title), stringResource(R.string.set_studio_desc)) { com.klipzu.app.studio.StudioActivity.start(context) }
+                }
 
-        }
+                if (show("look")) {
+                    // Look
+                    Section(stringResource(R.string.set_look))
+                    Choice(
+                        stringResource(R.string.set_theme),
+                        listOf(ThemeMode.SYSTEM to stringResource(R.string.set_theme_system), ThemeMode.DARK to stringResource(R.string.set_theme_dark), ThemeMode.LIGHT to stringResource(R.string.set_theme_light)),
+                        s.theme,
+                    ) { v -> set { it.copy(theme = v) } }
+                    Choice(
+                        stringResource(R.string.set_accent),
+                        listOf(Accent.LIME to stringResource(R.string.set_accent_lime), Accent.MINT to stringResource(R.string.set_accent_mint)),
+                        s.accent,
+                    ) { v -> set { it.copy(accent = v) } }
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        Toggle(stringResource(R.string.set_wallpaper), stringResource(R.string.set_wallpaper_desc), s.dynamicColor) { v -> set { it.copy(dynamicColor = v) } }
+                    }
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        Info(stringResource(R.string.set_language), stringResource(R.string.set_language_desc)) {
+                            runCatching {
+                                context.startActivity(Intent(AndroidSettings.ACTION_APP_LOCALE_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }
+                    }
+                }
 
-        if (show("sharing")) {
-        // Sharing and clipboard
-        Section(stringResource(R.string.set_sharing))
-        Choice(
-            stringResource(R.string.set_share_action),
-            listOf(
-                ShareAction.ASK to stringResource(R.string.set_share_ask),
-                ShareAction.VIDEO to stringResource(R.string.set_share_video),
-                ShareAction.AUDIO to stringResource(R.string.set_share_audio),
-            ),
-            s.shareAction,
-        ) { v -> set { it.copy(shareAction = v) } }
-        Toggle(stringResource(R.string.set_clip_suggest), stringResource(R.string.set_clip_suggest_desc), s.clipboardSuggest) { v -> set { it.copy(clipboardSuggest = v) } }
-        Toggle(stringResource(R.string.set_clip_analyze), stringResource(R.string.set_clip_analyze_desc), s.clipboardAutoAnalyze) { v ->
-            set { it.copy(clipboardAutoAnalyze = v, clipboardAutoDownload = if (v) it.clipboardAutoDownload else false) }
-        }
-        if (s.clipboardAutoAnalyze) {
-            Toggle(stringResource(R.string.set_clip_download), stringResource(R.string.set_clip_download_desc), s.clipboardAutoDownload) { v -> set { it.copy(clipboardAutoDownload = v) } }
-        }
+                if (show("privacy")) {
+                    // Privacy
+                    Section(stringResource(R.string.set_privacy))
+                    SignedInSites()
+                }
 
-        }
+                if (show("storage")) {
+                    // Storage and diagnostics
+                    Section(stringResource(R.string.set_storage))
+                    StorageSetting()
+                    DiagnosticsSetting()
+                }
 
-        if (show("player")) {
-        // Player
-        Section(stringResource(R.string.set_player))
-        Toggle(stringResource(R.string.set_resume), stringResource(R.string.set_resume_desc), s.resumePlayback) { v -> set { it.copy(resumePlayback = v) } }
-
-        }
-
-        if (show("tools")) {
-        // Tools
-        Section(stringResource(R.string.set_tools))
-        Info(stringResource(R.string.mix_title), stringResource(R.string.set_mixer_desc)) { com.klipzu.app.audio.MixerActivity.start(context) }
-        Info(stringResource(R.string.studio_title), stringResource(R.string.set_studio_desc)) { com.klipzu.app.studio.StudioActivity.start(context) }
-
-        }
-
-        if (show("look")) {
-        // Look
-        Section(stringResource(R.string.set_look))
-        Choice(
-            stringResource(R.string.set_theme),
-            listOf(ThemeMode.SYSTEM to stringResource(R.string.set_theme_system), ThemeMode.DARK to stringResource(R.string.set_theme_dark), ThemeMode.LIGHT to stringResource(R.string.set_theme_light)),
-            s.theme,
-        ) { v -> set { it.copy(theme = v) } }
-        Choice(
-            stringResource(R.string.set_accent),
-            listOf(Accent.LIME to stringResource(R.string.set_accent_lime), Accent.MINT to stringResource(R.string.set_accent_mint)),
-            s.accent,
-        ) { v -> set { it.copy(accent = v) } }
-        if (Build.VERSION.SDK_INT >= 31) {
-            Toggle(stringResource(R.string.set_wallpaper), stringResource(R.string.set_wallpaper_desc), s.dynamicColor) { v -> set { it.copy(dynamicColor = v) } }
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            Info(stringResource(R.string.set_language), stringResource(R.string.set_language_desc)) {
-                runCatching {
-                    context.startActivity(Intent(AndroidSettings.ACTION_APP_LOCALE_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (show("about")) {
+                    // About
+                    Section(stringResource(R.string.set_about))
+                    val engineVersion by produceState<String?>(initialValue = null, context) {
+                        value = withContext(Dispatchers.IO) { Engine.version(context) }
+                    }
+                    Info(stringResource(R.string.set_where), stringResource(R.string.set_where_desc))
+                    Info(stringResource(R.string.set_engine), stringResource(R.string.set_engine_desc, engineVersion ?: "…"))
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://klipzu.onrender.com")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }.padding(horizontal = Space.screen, vertical = Space.m),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Logo(40.dp)
+                        Column(Modifier.padding(start = Space.m)) {
+                            Text("Klipzu ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.set_about_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
-        }
-
-        }
-
-        if (show("privacy")) {
-        // Privacy
-        Section(stringResource(R.string.set_privacy))
-        SignedInSites()
-
-        }
-
-        if (show("storage")) {
-        // Storage and diagnostics
-        Section(stringResource(R.string.set_storage))
-        StorageSetting()
-        DiagnosticsSetting()
-
-        }
-
-        if (show("about")) {
-        // About
-        Section(stringResource(R.string.set_about))
-        Info(stringResource(R.string.set_where), stringResource(R.string.set_where_desc))
-        Info(stringResource(R.string.set_engine), stringResource(R.string.set_engine_desc, Engine.version(context) ?: "…"))
-        Row(
-            Modifier.fillMaxWidth().clickable {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://klipzu.onrender.com")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.padding(horizontal = Space.screen, vertical = Space.m),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Logo(40.dp)
-            Column(Modifier.padding(start = Space.m)) {
-                Text("Klipzu ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
-                Text(stringResource(R.string.set_about_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        }
-        }
         }
     }
 }
@@ -445,7 +471,11 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
     val scope = rememberCoroutineScope()
     var engineBusy by remember { mutableStateOf(false) }
 
-    Surface(Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s).animateContentSize(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
         Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary)
@@ -467,7 +497,15 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
                     Text(stringResource(R.string.set_update_downloading, st.info.version, st.percent), style = MaterialTheme.typography.bodyMedium)
                     LinearProgressIndicator(progress = { st.percent / 100f }, modifier = Modifier.fillMaxWidth())
                 }
-                is AppUpdater.State.Installing -> Text(stringResource(R.string.set_update_installing, st.info.version), style = MaterialTheme.typography.bodyMedium)
+                is AppUpdater.State.Installing -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(stringResource(R.string.set_update_installing, st.info.version), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { AppUpdater.retryInstall(context, st.info) }) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    }
+                }
                 AppUpdater.State.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text(stringResource(R.string.set_checking), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = Space.s))
@@ -502,11 +540,11 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FileNameSetting(template: String, onChange: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val example = mapOf("platform" to "TikTok", "creator" to "klipzu", "title" to "Sunset at Manila Bay", "id" to "7301234567", "date" to "2026-12-17", "quality" to "1080p")
+    var open by rememberSaveable { mutableStateOf(false) }
+    val example = remember { mapOf("platform" to "TikTok", "creator" to "klipzu", "title" to "Sunset at Manila Bay", "id" to "7301234567", "date" to "2026-12-17", "quality" to "1080p") }
     Info(stringResource(R.string.set_file_names), MediaFile.fromTemplate(template, example, "mp4")) { open = true }
     if (!open) return
-    var text by remember { mutableStateOf(template) }
+    var text by rememberSaveable(template) { mutableStateOf(template) }
     AlertDialog(
         onDismissRequest = { open = false },
         title = { Text(stringResource(R.string.set_file_names)) },
@@ -520,9 +558,14 @@ private fun FileNameSetting(template: String, onChange: (String) -> Unit) {
                 Text(stringResource(R.string.set_file_names_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = { onChange(text.ifBlank { MediaFile.DEFAULT_TEMPLATE }); open = false }) { Text(stringResource(R.string.save)) } },
+        confirmButton = {
+            TextButton(onClick = { onChange(text.ifBlank { MediaFile.DEFAULT_TEMPLATE }); open = false }) { Text(stringResource(R.string.save)) }
+        },
         dismissButton = {
-            TextButton(onClick = { onChange(MediaFile.DEFAULT_TEMPLATE); open = false }) { Text(stringResource(R.string.set_reset)) }
+            Row {
+                TextButton(onClick = { text = MediaFile.DEFAULT_TEMPLATE }) { Text(stringResource(R.string.set_reset)) }
+                TextButton(onClick = { open = false }) { Text(stringResource(R.string.cancel)) }
+            }
         },
     )
 }
@@ -538,10 +581,15 @@ private fun FolderSetting(title: String, category: MediaSaver.Category, tree: St
             onChange(uri.toString())
         }
     }
-    val usable = remember(tree) { MediaSaver.folderUsable(context, tree) }
+    val usable by produceState(initialValue = tree == null, key1 = tree) {
+        value = withContext(Dispatchers.IO) { MediaSaver.folderUsable(context, tree) }
+    }
+    val folderLabel by produceState<String?>(initialValue = null, key1 = tree, key2 = usable) {
+        value = if (tree != null && usable) withContext(Dispatchers.IO) { MediaSaver.folderLabel(context, tree) } else null
+    }
     val label = when {
         tree == null -> stringResource(R.string.set_folder_default, MediaSaver.defaultFolder(category))
-        usable -> MediaSaver.folderLabel(context, tree) ?: tree
+        usable -> folderLabel ?: tree
         else -> stringResource(R.string.set_folder_gone, MediaSaver.defaultFolder(category))
     }
     Surface(
@@ -591,7 +639,9 @@ private fun DiagnosticsSetting() {
     var open by remember { mutableStateOf(false) }
     Info(stringResource(R.string.set_diagnostics), stringResource(R.string.set_diagnostics_desc, entries.size)) { open = true }
     if (!open) return
-    val report = remember(entries) { Diagnostics.report(context, Engine.version(context)) }
+    val report by produceState(initialValue = "…", key1 = entries) {
+        value = withContext(Dispatchers.IO) { Diagnostics.report(context, Engine.version(context)) }
+    }
     AlertDialog(
         onDismissRequest = { open = false },
         title = { Text(stringResource(R.string.set_diagnostics)) },
@@ -650,17 +700,39 @@ private fun SignedInSites() {
         )
     }
     if (other) {
-        var text by remember { mutableStateOf("") }
+        var text by rememberSaveable { mutableStateOf("") }
+        val trimmed = text.trim()
+        val resolvedSite = remember(trimmed) {
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) null
+            else {
+                val url = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed else "https://$trimmed"
+                Engine.siteKey(url)?.takeIf { DOMAIN_PATTERN.matches(it) }
+            }
+        }
+        val showError = trimmed.isNotEmpty() && resolvedSite == null
         AlertDialog(
             onDismissRequest = { other = false },
             title = { Text(stringResource(R.string.set_signin_other_title)) },
-            text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, placeholder = { Text("example.com") }) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    isError = showError,
+                    placeholder = { Text("example.com") },
+                    supportingText = if (showError) {
+                        { Text(stringResource(R.string.err_not_a_link)) }
+                    } else null,
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    val url = if (text.trim().startsWith("http")) text.trim() else "https://${text.trim()}"
-                    Engine.siteKey(url)?.let { BrowserActivity.signIn(context, it) }
-                    other = false
-                }) { Text(stringResource(R.string.open)) }
+                TextButton(
+                    enabled = resolvedSite != null,
+                    onClick = {
+                        resolvedSite?.let { BrowserActivity.signIn(context, it) }
+                        other = false
+                    },
+                ) { Text(stringResource(R.string.open)) }
             },
             dismissButton = { TextButton(onClick = { other = false }) { Text(stringResource(R.string.cancel)) } },
         )
@@ -751,7 +823,7 @@ private fun <T> Choice(title: String, options: List<Pair<T, String>>, value: T, 
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     options.forEach { (v, label) ->
                         Row(
-                            Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { onChange(v); open = false }.padding(vertical = Space.xs),
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.RadioButton) { onChange(v); open = false }.padding(vertical = Space.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(selected = v == value, onClick = null)

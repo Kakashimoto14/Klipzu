@@ -35,6 +35,7 @@ object FacebookExtractor {
 
     private val client by lazy {
         OkHttpClient.Builder()
+            .dns(com.klipzu.app.net.DohProxy.fallbackDns)
             .followRedirects(true)
             .followSslRedirects(true)
             .ownSiteCookies(saved = false)
@@ -45,6 +46,7 @@ object FacebookExtractor {
 
     private val probeClient by lazy {
         OkHttpClient.Builder()
+            .dns(com.klipzu.app.net.DohProxy.fallbackDns)
             .followRedirects(true)
             .followSslRedirects(true)
             .ownSiteCookies(saved = false)
@@ -285,18 +287,44 @@ object FacebookExtractor {
             if (seenUrls.add(clean)) tracks += t.copy(url = clean)
         }
 
-        // 1. Direct progressive JSON fields (`browser_native_hd_url`, `playable_url_quality_hd`, etc.)
         val progressivePatterns = listOf(
             Triple(Regex(""""browser_native_hd_url"\s*:\s*"(https?:[^"]+)""""), 720, "720p"),
             Triple(Regex(""""playable_url_quality_hd"\s*:\s*"(https?:[^"]+)""""), 720, "720p"),
             Triple(Regex(""""browser_native_sd_url"\s*:\s*"(https?:[^"]+)""""), 480, "480p"),
             Triple(Regex(""""playable_url"\s*:\s*"(https?:[^"]+)""""), 480, "480p"),
         )
-        for ((re, defaultH, _) in progressivePatterns) {
-            re.findAll(html).take(3).forEach { m ->
+        val progObjRe = Regex(""""progressive_url"\s*:\s*"(https?:[^"]+)"[^}]{0,220}?"quality"\s*:\s*"(HD|SD)"""", RegexOption.IGNORE_CASE)
+        val dashReClean = Regex(""""(?:dash_manifest|manifest_xml|dash_manifest_xml_string)"\s*:\s*"((?:\\.|[^"\\])+)"""")
+
+        fun scanSource(source: String) {
+            // 1. Direct progressive JSON fields (`browser_native_hd_url`, `playable_url_quality_hd`, etc.)
+            for ((re, defaultH, _) in progressivePatterns) {
+                re.findAll(source).take(3).forEach { m ->
+                    val decoded = unescapeJsonUrl(m.groupValues[1]) ?: return@forEach
+                    val meta = inspectFbCdnStream(decoded)
+                    val h = meta?.height ?: defaultH
+                    addTrack(
+                        ExtractedTrack(
+                            url = meta?.cleanUrl ?: decoded,
+                            isAudio = false,
+                            hasAudio = true,
+                            height = h,
+                            width = null,
+                            label = "${h}p",
+                            codec = meta?.codec ?: "H.264",
+                            bitrateKbps = null,
+                            container = "MP4",
+                        )
+                    )
+                }
+            }
+
+            // 2. New `progressive_urls` objects (`"progressive_url":"...","metadata":{"quality":"HD"}`)
+            progObjRe.findAll(source).take(4).forEach { m ->
                 val decoded = unescapeJsonUrl(m.groupValues[1]) ?: return@forEach
+                val isHd = m.groupValues[2].equals("HD", ignoreCase = true)
                 val meta = inspectFbCdnStream(decoded)
-                val h = meta?.height ?: defaultH
+                val h = meta?.height ?: if (isHd) 720 else 480
                 addTrack(
                     ExtractedTrack(
                         url = meta?.cleanUrl ?: decoded,
@@ -311,35 +339,22 @@ object FacebookExtractor {
                     )
                 )
             }
+
+            // 3. Embedded DASH XML manifests (`"dash_manifest":"..."` / `"manifest_xml":"..."`)
+            dashReClean.findAll(source).take(3).forEach { m ->
+                val xml = unescapeJsonString(m.groupValues[1])
+                parseDashManifestXml(xml).forEach(::addTrack)
+            }
         }
 
-        // 2. New `progressive_urls` objects (`"progressive_url":"...","metadata":{"quality":"HD"}`)
-        val progObjRe = Regex(""""progressive_url"\s*:\s*"(https?:[^"]+)"[^}]{0,220}?"quality"\s*:\s*"(HD|SD)"""", RegexOption.IGNORE_CASE)
-        progObjRe.findAll(html).take(4).forEach { m ->
-            val decoded = unescapeJsonUrl(m.groupValues[1]) ?: return@forEach
-            val isHd = m.groupValues[2].equals("HD", ignoreCase = true)
-            val meta = inspectFbCdnStream(decoded)
-            val h = meta?.height ?: if (isHd) 720 else 480
-            addTrack(
-                ExtractedTrack(
-                    url = meta?.cleanUrl ?: decoded,
-                    isAudio = false,
-                    hasAudio = true,
-                    height = h,
-                    width = null,
-                    label = "${h}p",
-                    codec = meta?.codec ?: "H.264",
-                    bitrateKbps = null,
-                    container = "MP4",
-                )
-            )
+        // When knownVideoId is present, scope extraction around its occurrences first so unrelated
+        // recommended/feed videos on the same Facebook page don't hijack the result.
+        val scoped = knownVideoId?.takeIf { it.isNotBlank() }?.let { extractVideoIdSlices(html, it) }
+        if (!scoped.isNullOrEmpty()) {
+            scoped.forEach(::scanSource)
         }
-
-        // 3. Embedded DASH XML manifests (`"dash_manifest":"..."` / `"manifest_xml":"..."`)
-        val dashReClean = Regex(""""(?:dash_manifest|manifest_xml|dash_manifest_xml_string)"\s*:\s*"((?:\\.|[^"\\])+)"""")
-        dashReClean.findAll(html).take(3).forEach { m ->
-            val xml = unescapeJsonString(m.groupValues[1])
-            parseDashManifestXml(xml).forEach(::addTrack)
+        if (tracks.isEmpty()) {
+            scanSource(html)
         }
 
         // Metadata extraction
@@ -360,15 +375,22 @@ object FacebookExtractor {
             ?.takeIf { it.isNotBlank() && !it.equals("Facebook", true) && !it.equals("Log in or sign up to view", true) }
             ?: videoId?.let { "Facebook $it" }
 
-        val uploader = Regex(""""owner"\s*:\s*\{[^}]{0,200}?"name"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.getOrNull(1)
+        val metaSource = scoped?.firstOrNull() ?: html
+        val uploader = Regex(""""owner"\s*:\s*\{[^}]{0,200}?"name"\s*:\s*"([^"]+)"""").find(metaSource)?.groupValues?.getOrNull(1)
             ?.let(::unescapeJsonString)
             ?.takeIf { it.isNotBlank() }
+            ?: Regex(""""owner"\s*:\s*\{[^}]{0,200}?"name"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.getOrNull(1)
+                ?.let(::unescapeJsonString)
+                ?.takeIf { it.isNotBlank() }
 
         val thumbnail = Regex(""""preferred_thumbnail"\s*:\s*\{[^}]{0,250}?"uri"\s*:\s*"(https?:[^"]+)"""")
-            .find(html)?.groupValues?.getOrNull(1)?.let(::unescapeJsonUrl)
+            .find(metaSource)?.groupValues?.getOrNull(1)?.let(::unescapeJsonUrl)
+            ?: Regex(""""preferred_thumbnail"\s*:\s*\{[^}]{0,250}?"uri"\s*:\s*"(https?:[^"]+)"""")
+                .find(html)?.groupValues?.getOrNull(1)?.let(::unescapeJsonUrl)
             ?: extractMeta(html, "og:image")?.let(::unescapeHtmlEntities)?.takeIf { !it.contains("lookaside.fbsbx.com") }
 
-        val durationMs = Regex(""""playable_duration_in_ms"\s*:\s*(\d+)""").find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val durationMs = Regex(""""playable_duration_in_ms"\s*:\s*(\d+)""").find(metaSource)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            ?: Regex(""""playable_duration_in_ms"\s*:\s*(\d+)""").find(html)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val durationSec = durationMs?.div(1000.0)
 
         return ParsedPage(
@@ -379,6 +401,19 @@ object FacebookExtractor {
             durationSec = durationSec,
             tracks = tracks,
         )
+    }
+
+    /** Extracts bounded windows around [videoId] in Facebook JSON/script payloads. */
+    private fun extractVideoIdSlices(html: String, videoId: String): List<String> {
+        val slices = ArrayList<String>()
+        var idx = html.indexOf(videoId)
+        while (idx >= 0 && slices.size < 4) {
+            val start = (idx - 4_000).coerceAtLeast(0)
+            val end = (idx + 32_000).coerceAtMost(html.length)
+            slices += html.substring(start, end)
+            idx = html.indexOf(videoId, end)
+        }
+        return slices
     }
 
     /** Parses Facebook DASH XML `<Representation ...><BaseURL>...</BaseURL></Representation>` entries. */
@@ -430,16 +465,53 @@ object FacebookExtractor {
         return out
     }
 
-    private suspend fun probeSizes(tracks: List<ExtractedTrack>, cookieHeader: String?): List<ExtractedTrack> = coroutineScope {
-        // Deduplicate and cap probes to the top 6 distinct streams so analysis stays snappy.
-        val limited = tracks.take(8)
-        limited.map { t ->
-            async(Dispatchers.IO) {
-                if (t.sizeBytes != null && t.sizeBytes > 0L) return@async t
-                val size = headContentLength(t.url, cookieHeader)
-                if (size != null && size > 0L) t.copy(sizeBytes = size) else t
+    private const val MAX_HEAD_PROBES = 6
+    private const val PROBE_BUDGET_MS = 2_500L
+
+    /**
+     * Probes HEAD Content-Length for the top distinct ranked streams within a bounded [PROBE_BUDGET_MS]
+     * budget, while ALWAYS preserving every track (unprobed tracks are returned intact).
+     */
+    internal suspend fun probeSizes(
+        tracks: List<ExtractedTrack>,
+        cookieHeader: String? = null,
+        probe: suspend (String) -> Long? = { headContentLength(it, cookieHeader) },
+    ): List<ExtractedTrack> {
+        if (tracks.isEmpty()) return tracks
+        val distinct = tracks.distinctBy { it.url }
+        val rankedAudio = distinct.filter { it.isAudio }
+            .sortedByDescending { it.bitrateKbps ?: 0.0 }
+        val rankedVideo = distinct.filter { !it.isAudio }
+            .sortedWith(
+                compareByDescending<ExtractedTrack> { it.height }
+                    .thenByDescending { it.hasAudio }
+                    .thenByDescending { it.codec == "H.264" }
+                    .thenByDescending { it.bitrateKbps ?: 0.0 }
+            )
+            .distinctBy { it.label }
+        val toProbe = buildList {
+            rankedAudio.firstOrNull()?.takeIf { (it.sizeBytes ?: 0L) <= 0L }?.let(::add)
+            for (v in rankedVideo) {
+                if (size >= MAX_HEAD_PROBES) break
+                if ((v.sizeBytes ?: 0L) <= 0L) add(v)
             }
-        }.awaitAll()
+        }
+        if (toProbe.isEmpty()) return distinct
+        val sizes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        kotlinx.coroutines.withTimeoutOrNull(PROBE_BUDGET_MS) {
+            coroutineScope {
+                toProbe.map { t ->
+                    async(Dispatchers.IO) {
+                        val size = runCatching { probe(t.url) }.getOrNull()
+                        if (size != null && size > 0L) sizes[t.url] = size
+                    }
+                }.awaitAll()
+            }
+        }
+        return distinct.map { t ->
+            val probed = sizes[t.url]
+            if (probed != null && (t.sizeBytes == null || t.sizeBytes <= 0L)) t.copy(sizeBytes = probed) else t
+        }
     }
 
     /** Lets [header] reach Facebook's own hosts only, never the CDN or wherever a redirect leads. */

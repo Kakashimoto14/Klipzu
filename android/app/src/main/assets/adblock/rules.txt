@@ -860,7 +860,6 @@ youtube.com,m.youtube.com##.ad-interrupting .ytp-ad-module
 ! Banner, Flash SWF & contextual ad paths (safe on real video streams via media-ext guard)
 /advmaker$always
 /banners/$always
-/banner/$always
 /banner_$always
 /banner-$always
 /banner.gif$always
@@ -893,7 +892,6 @@ youtube.com,m.youtube.com##.ad-interrupting .ytp-ad-module
 ! Banner & Flash cosmetic hiding
 ##img[src*="advmaker"]
 ##img[src*="/banners/"]
-##img[src*="/banner/"]
 ##img[src*="banner.gif"]
 ##img[src*="banner.png"]
 ##img[src*="468x60"]

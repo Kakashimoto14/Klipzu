@@ -32,6 +32,7 @@ object Engine {
 
     private val _state = MutableStateFlow<State>(State.Starting)
     val state: StateFlow<State> = _state
+    private val starting = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -42,6 +43,8 @@ object Engine {
         appContext = context.applicationContext
         infoDir = File(context.cacheDir, "lookups")
         if (_state.value == State.Ready) return
+        if (!starting.compareAndSet(false, true)) return
+        _state.value = State.Starting
         scope.launch {
             try {
                 YoutubeDL.init(context)
@@ -57,6 +60,7 @@ object Engine {
                 _state.value = State.Ready
             } catch (t: Throwable) {
                 Log.e(TAG, "engine init failed", t)
+                starting.set(false)
                 _state.value = State.Failed(t.message ?: "The download engine couldn't start.")
             }
         }
@@ -174,15 +178,28 @@ object Engine {
      * copy so parallel downloads can use different modes (each run is its own process).
      */
     private fun installPlugins(context: Context): File {
-        val base = File(context.filesDir, "ytdlp-plugins").apply { deleteRecursively() }
+        val base = File(context.filesDir, "ytdlp-plugins")
+        val stamp = File(base, ".version")
+        val expected = com.klipzu.app.BuildConfig.VERSION_CODE.toString()
         dnsMemory = SecureDnsMemory(File(context.filesDir, "secure-dns-hosts.txt"))
-        pluginRoots = Dns.entries.associateWith { mode ->
-            val root = File(base, mode.key)
-            copyAssets(context, "plugins", File(root, "klipzu"))
-            File(root, "klipzu/klipzu_dns.json").writeText("{\"mode\": \"${mode.key}\"}")
-            root
+        val roots = Dns.entries.associateWith { File(base, it.key) }
+        val intact = stamp.exists() &&
+            runCatching { stamp.readText().trim() == expected }.getOrDefault(false) &&
+            roots.values.all { File(it, "klipzu/klipzu_dns.json").exists() }
+        if (!intact) {
+            base.deleteRecursively()
+            roots.forEach { (mode, root) ->
+                copyAssets(context, "plugins", File(root, "klipzu"))
+                File(root, "klipzu/klipzu_dns.json").writeText("{\"mode\": \"${mode.key}\"}")
+            }
+            stamp.parentFile?.mkdirs()
+            stamp.writeText(expected)
         }
+        pluginRoots = roots
         dnsUsedLog = File(pluginRoots.getValue(Dns.FALLBACK), "klipzu/klipzu_dns_used.txt")
+        if (dnsUsedLog.exists() && dnsUsedLog.length() > 64 * 1024L) {
+            runCatching { dnsUsedLog.writeText("") }
+        }
         return base
     }
 
@@ -213,9 +230,30 @@ object Engine {
         siteKey(url)?.let(dnsMemory::remember)
     }
 
-    /** True if normal lookups failed in the last runs and secure DNS had to step in. */
-    private fun secureDnsWasUsed(): Boolean = dnsUsedLog.exists() && dnsUsedLog.length() > 0
-    private fun clearDnsLogs() { dnsUsedLog.delete() }
+    private fun dnsLogOffset(): Long =
+        if (::dnsUsedLog.isInitialized && dnsUsedLog.exists()) dnsUsedLog.length() else 0L
+
+    /** True if secure DNS had to step in for a host belonging to [url] since [fromOffset]. */
+    private fun secureDnsWasUsedFor(url: String, fromOffset: Long): Boolean {
+        if (!::dnsUsedLog.isInitialized || !dnsUsedLog.exists()) return false
+        val key = siteKey(url) ?: return false
+        return runCatching {
+            val len = dnsUsedLog.length()
+            if (len <= 0L) return@runCatching false
+            val start = if (fromOffset in 0L..len) fromOffset else 0L
+            val toRead = (len - start).coerceAtMost(64 * 1024L).toInt()
+            if (toRead <= 0) return@runCatching false
+            val bytes = ByteArray(toRead)
+            java.io.RandomAccessFile(dnsUsedLog, "r").use { raf ->
+                raf.seek(start)
+                raf.readFully(bytes)
+            }
+            String(bytes, Charsets.UTF_8).lineSequence().any { raw ->
+                val h = raw.trim().lowercase().trimEnd('.')
+                h == key || h.endsWith(".$key")
+            }
+        }.getOrDefault(false)
+    }
 
     private const val INFO_TTL_MS = 20 * 60 * 1000L
     private const val SIGNED_INFO_TTL_MS = 4 * 60 * 1000L
@@ -346,7 +384,17 @@ object Engine {
     ): Media =
         withContext(Dispatchers.IO) {
             // Native on-device Facebook extractor avoids yt-dlp's curl_cffi impersonation crash on Android.
-            val fbNorm = FacebookUrl.normalize(url)
+            var fbNorm = FacebookUrl.normalize(url)
+            if (fbNorm.isFacebook && fbNorm.needsRedirectResolution) {
+                val cookieHeader = extras?.cookiesFile?.let(::readNetscapeCookieHeader)
+                    ?: com.klipzu.app.data.SiteCookies.cookieHeaderFor(fbNorm.url)?.first
+                when (val resolved = FacebookUrl.resolveShareRedirect(fbNorm.url, cookieHeader = cookieHeader, userAgent = extras?.userAgent)) {
+                    is FacebookUrl.RedirectResolution.Resolved -> {
+                        fbNorm = FacebookUrl.normalize(resolved.canonicalUrl)
+                    }
+                    is FacebookUrl.RedirectResolution.NeedsBrowser -> Unit
+                }
+            }
             if (fbNorm.isFacebook && !fbNorm.needsRedirectResolution) {
                 val cookieHeader = extras?.cookiesFile?.let(::readNetscapeCookieHeader)
                     ?: com.klipzu.app.data.SiteCookies.cookieHeaderFor(fbNorm.url)?.first
@@ -364,13 +412,14 @@ object Engine {
                 }
             }
 
-            if (extras == null) quickYouTube(url, secureDns)?.let { return@withContext toMedia(url, it, it.toString(), allowHdr, preferH264, null) }
+            val targetUrl = if (fbNorm.isFacebook && !fbNorm.needsRedirectResolution) fbNorm.url else url
+            if (extras == null) quickYouTube(targetUrl, secureDns)?.let { return@withContext toMedia(targetUrl, it, it.toString(), allowHdr, preferH264, null) }
 
             ready()
-            val mode = dnsFor(url, secureDns)
-            clearDnsLogs()
+            val mode = dnsFor(targetUrl, secureDns)
+            val dnsOffset = dnsLogOffset()
             val result = try {
-                analyzeOnce(url, mode, allowHdr, preferH264, extras)
+                analyzeOnce(targetUrl, mode, allowHdr, preferH264, extras)
             } catch (e: EngineException) {
                 // If yt-dlp hit Facebook's logged-in impersonation check, retry once without browser cookies for public Reels/videos.
                 if (fbNorm.isFacebook && Errors.isImpersonationError(e.raw) && extras?.cookiesFile != null) {
@@ -380,15 +429,15 @@ object Engine {
                 if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e.withBlockHint(mode)
                 Log.i(TAG, "retrying with secure DNS for every lookup")
                 val media = try {
-                    analyzeOnce(url, Dns.ALWAYS, allowHdr, preferH264, extras)
+                    analyzeOnce(targetUrl, Dns.ALWAYS, allowHdr, preferH264, extras)
                 } catch (e2: EngineException) {
                     throw e2.withBlockHint(Dns.ALWAYS)
                 }
-                rememberSecureDns(url)
+                rememberSecureDns(targetUrl)
                 media
             }
             // In the "always" mode every lookup uses it, which says nothing about the site.
-            if (mode == Dns.FALLBACK && secureDnsWasUsed()) rememberSecureDns(url)
+            if (mode == Dns.FALLBACK && secureDnsWasUsedFor(targetUrl, dnsOffset)) rememberSecureDns(targetUrl)
             result
         }
 
@@ -513,17 +562,31 @@ object Engine {
      */
     suspend fun collectionPage(url: String, start: Int, count: Int, secureDns: Boolean): MediaCollection? = withContext(Dispatchers.IO) {
         ready()
-        val request = baseRequest(url, dnsFor(url, secureDns)).apply {
-            addOption("--dump-single-json")
-            addOption("--ignore-no-formats-error")
-            addOption("--flat-playlist")
-            addOption("--playlist-start", start)
-            addOption("--playlist-end", start + count - 1)
+        val mode = dnsFor(url, secureDns)
+        suspend fun fetch(dns: Dns): MediaCollection? {
+            val request = baseRequest(url, dns).apply {
+                addOption("--dump-single-json")
+                addOption("--ignore-no-formats-error")
+                addOption("--flat-playlist")
+                addOption("--playlist-start", start)
+                addOption("--playlist-end", start + count - 1)
+            }
+            val response = exec(request)
+            val line = response.out.trim().lines().lastOrNull { it.startsWith("{") } ?: return null
+            val root = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return null
+            return Collections.parse(url, root, limit = count, offset = start - 1)
         }
-        val response = exec(request)
-        val line = response.out.trim().lines().lastOrNull { it.startsWith("{") } ?: return@withContext null
-        val root = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return@withContext null
-        Collections.parse(url, root, limit = count, offset = start - 1)
+        try {
+            fetch(mode)
+        } catch (e: EngineException) {
+            if (mode != Dns.FALLBACK || !Errors.isNetwork(e.raw)) throw e.withBlockHint(mode)
+            Log.i(TAG, "collectionPage retrying with secure DNS")
+            try {
+                fetch(Dns.ALWAYS).also { rememberSecureDns(url) }
+            } catch (e2: EngineException) {
+                throw e2.withBlockHint(Dns.ALWAYS)
+            }
+        }
     }
 
     data class Options(
@@ -599,7 +662,12 @@ object Engine {
             return files
         }
 
+        var totalAttempts = 0
+        val maxAttempts = 3
+        var expiredFallbackUsed = false
+
         if (info != null) {
+            totalAttempts++
             try {
                 return@withContext runAndVerify(formatId, formatHasAudio, options, mode, info)
             } catch (e: EngineException) {
@@ -607,25 +675,35 @@ object Engine {
                 Log.i(TAG, "download from saved lookup failed, asking the site again: ${e.raw?.take(200)}")
                 outDir.listFiles()?.forEach { it.deleteRecursively() }
                 forget(url)
-                if (Errors.isExpiredCdn(e.raw) && YouTubeQuick.videoId(url) != null) {
-                    // YouTube stopped trusting this visit: one more quick lookup with a new one.
-                    quick.distrust()
-                    val again = quickYouTube(url, secureDns)?.let { runCatching { saveInfo(url, it.toString()) }.getOrNull() }
-                    if (again != null) try {
-                        return@withContext runAndVerify(formatId, formatHasAudio, options, mode, again)
-                    } catch (e2: EngineException) {
-                        if (Partials.keep(outDir, e2, isOnline())) throw e2.asNetworkError()
-                        outDir.listFiles()?.forEach { it.deleteRecursively() }
+                if (Errors.isExpiredCdn(e.raw)) {
+                    expiredFallbackUsed = true
+                    if (YouTubeQuick.videoId(url) != null && totalAttempts < maxAttempts) {
+                        // YouTube stopped trusting this visit: one more quick lookup with a new one.
+                        quick.distrust()
+                        val again = quickYouTube(url, secureDns)?.let { runCatching { saveInfo(url, it.toString()) }.getOrNull() }
+                        if (again != null) {
+                            totalAttempts++
+                            try {
+                                return@withContext runAndVerify(formatId, formatHasAudio, options, mode, again)
+                            } catch (e2: EngineException) {
+                                if (Partials.keep(outDir, e2, isOnline())) throw e2.asNetworkError()
+                                outDir.listFiles()?.forEach { it.deleteRecursively() }
+                            }
+                        }
                     }
                 }
             }
         }
+        totalAttempts++
         try {
             runAndVerify(formatId, formatHasAudio, options, mode, null)
         } catch (e: EngineException) {
             // The connection dropped: what is already here stays, and the queue's retry carries on from it.
             if (Partials.keep(outDir, e, isOnline())) throw e.asNetworkError()
-            if (Errors.isInvalidMediaInput(e.raw) || Errors.isExpiredCdn(e.raw)) {
+            if (totalAttempts >= maxAttempts) throw e
+            val isInvalid = Errors.isInvalidMediaInput(e.raw)
+            val isExpired = Errors.isExpiredCdn(e.raw)
+            if (isInvalid || (isExpired && !expiredFallbackUsed)) {
                 Log.w(TAG, "media input/post-processing failed; retrying fresh without turbo and with compatible format: ${e.raw?.take(200)}")
                 outDir.listFiles()?.forEach { it.deleteRecursively() }
                 forget(url)
@@ -655,6 +733,11 @@ object Engine {
     private fun EngineException.asNetworkError(): EngineException =
         if (Errors.isNetwork(raw)) this else EngineException(Errors.OFFLINE, "${raw.orEmpty()}\nERROR: network is unreachable", this)
 
+    private val IGNORED_OUTPUT_EXTS = setOf(
+        "part", "ytdl", "temp", "aria2", "jpg", "jpeg", "webp", "png", "json",
+        "vtt", "srt", "ass", "ssa", "ttml", "lrc",
+    )
+
     private suspend fun runDownload(
         url: String, kind: Media.Kind, maxHeight: Int?, formatId: String?, formatHasAudio: Boolean, isTikTok: Boolean,
         options: Options, dns: Dns, extras: RequestExtras?, outDir: File, processId: String, onProgress: (Tick) -> Unit,
@@ -677,9 +760,13 @@ object Engine {
             addOption("--http-chunk-size", "10M")
             addOption("--buffer-size", "1M")
             if (useTurbo) {
-                // 16 connections per file; streams (HLS/DASH) keep yt-dlp's parallel fragments.
+                // 8 parallel connections per file keeps peak speed without triggering CDN throttling;
+                // --summary-interval=1 ensures smooth progress even on non-warm fallback.
                 addOption("--downloader", "http,https:libaria2c.so")
-                addOption("--external-downloader-args", "aria2c:-x 16 -s 16 -j 16 -k 1M --file-allocation=none --optimize-concurrent-downloads=true --max-tries=5 --retry-wait=1")
+                addOption(
+                    "--external-downloader-args",
+                    "aria2c:-x 8 -s 8 -j 8 -k 1M --summary-interval=1 --file-allocation=none --optimize-concurrent-downloads=true --max-tries=5 --retry-wait=1",
+                )
             }
             when (kind) {
                 Media.Kind.VIDEO -> {
@@ -723,23 +810,24 @@ object Engine {
         } catch (e: EngineException) {
             throw if (dns == Dns.ALWAYS) e.withBlockHint(dns) else e
         }
-        return outDir.listFiles()
+        val candidates = outDir.listFiles()
             ?.filter {
                 it.isFile &&
-                    !it.name.endsWith(".part") &&
-                    !it.name.endsWith(".ytdl") &&
-                    !it.name.endsWith(".temp") &&
-                    !it.name.endsWith(".aria2") &&
-                    !it.name.endsWith(".jpg") &&
-                    !it.name.endsWith(".webp") &&
-                    !it.name.endsWith(".png") &&
-                    !it.name.endsWith(".json")
+                    it.extension.lowercase() !in IGNORED_OUTPUT_EXTS &&
+                    !it.name.contains(".part-Frag")
             }
-            // A resumed download can leave a video-only or sound-only half next to the finished file.
-            ?.let { all -> all.filterNot { Partials.isHalf(it.name) }.ifEmpty { all } }
-            ?.sortedByDescending { it.length() }
-            ?.take(1)
             .orEmpty()
+        // A resumed download can leave a video-only or sound-only half next to the finished file.
+        // Never fall back to an unmerged half when we asked for a merged video stream.
+        val complete = candidates.filterNot { Partials.isHalf(it.name) }
+        val picked = when {
+            complete.isNotEmpty() -> complete
+            !formatHasAudio && kind == Media.Kind.VIDEO -> emptyList()
+            else -> candidates
+        }
+        return picked
+            .sortedByDescending { it.length() }
+            .take(1)
             .ifEmpty { throw EngineException("No file came out. Try a lower quality.") }
     }
 
@@ -872,7 +960,10 @@ object Engine {
             songs.save(sound, raw, onProgress)
             if (!sound.pieces || sound.ext == "mp3") raw else withContext(Dispatchers.IO) {
                 // Pieces put together play, but can't be moved through: one proper file, with the same sound.
-                File(dir, "song.m4a").also { com.klipzu.app.media.Ffmpeg.run(appContext, listOf("-i", raw.path, "-vn", "-c", "copy", "-movflags", "+faststart", it.path), 60) }
+                File(dir, "song.m4a").also {
+                    com.klipzu.app.media.Ffmpeg.run(appContext, listOf("-i", raw.path, "-vn", "-c", "copy", "-movflags", "+faststart", it.path), 60)
+                    raw.delete()
+                }
             }
         }
     }
@@ -950,9 +1041,32 @@ object Engine {
         preferH264: Boolean = true,
         secureDns: Boolean = true,
     ): WatchStreamData = withContext(Dispatchers.IO) {
+        val key = LookupKey(videoUrl, allowHdr, preferH264, secureDns)
+        val ttl = minOf(LOOKUP_TTL_MS, infoTtlFor(videoUrl))
+        lookups[key]?.let { (at, cachedMedia) ->
+            val infoPath = cachedMedia.infoFile
+            if (System.currentTimeMillis() - at < ttl &&
+                !FacebookUrl.isExpiredSignedUrl(videoUrl) &&
+                infoPath != null
+            ) {
+                val infoFile = File(infoPath)
+                if (infoFile.exists()) {
+                    val cachedRoot = runCatching { json.parseToJsonElement(infoFile.readText()).jsonObject }.getOrNull()
+                    if (cachedRoot != null) {
+                        val cachedData = SearchSuggest.parseWatchStreams(videoUrl, cachedRoot, allowHdr, preferH264)
+                        if (cachedData.streams.isNotEmpty()) return@withContext cachedData.copy(media = cachedMedia)
+                    }
+                }
+            }
+        }
         quickYouTube(videoUrl, secureDns)?.let { root ->
             val quickData = SearchSuggest.parseWatchStreams(videoUrl, root, allowHdr, preferH264)
-            if (quickData.streams.isNotEmpty()) return@withContext quickData
+            if (quickData.streams.isNotEmpty()) {
+                val savedInfo = runCatching { saveInfo(videoUrl, root.toString()).absolutePath }.getOrNull()
+                val mediaWithInfo = quickData.media.copy(infoFile = savedInfo)
+                lookups[key] = System.currentTimeMillis() to mediaWithInfo
+                return@withContext quickData.copy(media = mediaWithInfo)
+            }
         }
         ready()
         val mode = dnsFor(videoUrl, secureDns)
@@ -967,7 +1081,12 @@ object Engine {
         val root = json.parseToJsonElement(line).jsonObject
         val parsed = SearchSuggest.parseWatchStreams(videoUrl, root, allowHdr, preferH264)
         if (parsed.streams.isEmpty()) throw EngineException("No playable stream found for this video.")
-        parsed
+        val savedInfo = if (!FacebookUrl.hasSignedUrlParams(videoUrl)) {
+            runCatching { saveInfo(videoUrl, line).absolutePath }.getOrNull()
+        } else null
+        val mediaWithInfo = parsed.media.copy(infoFile = savedInfo)
+        lookups[key] = System.currentTimeMillis() to mediaWithInfo
+        parsed.copy(media = mediaWithInfo)
     }
 
     /** Resolves a direct ad-free playable stream URL for instant playback in Klipzu's cinema PlayerActivity. */

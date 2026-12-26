@@ -5,6 +5,7 @@ import android.util.Log
 import com.klipzu.app.engine.Engine
 import java.io.File
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Brave Shields-inspired browser ad, video-ad, tracker, popup, and cosmetic filter engine backed by
@@ -20,6 +21,7 @@ class AdBlockEngine private constructor(
     private val aggressiveDomains: Set<String>,
     private val popupDomains: Set<String>,
     private val exceptionDomains: Set<String>,
+    private val hostPathRules: Map<String, List<HostPathRule>>,
     private val thirdPartyPathPatterns: List<String>,
     private val alwaysPathPatterns: List<String>,
     private val globalCosmeticSelectors: List<String>,
@@ -29,6 +31,16 @@ class AdBlockEngine private constructor(
     val networkRuleCount: Int,
     val cosmeticRuleCount: Int,
 ) {
+    private data class HostPathRule(
+        val domain: String,
+        val pathPrefix: String,
+        val thirdPartyOnly: Boolean,
+        val aggressiveOnly: Boolean,
+        val isPopup: Boolean,
+    )
+
+    private val cosmeticCssCache = ConcurrentHashMap<String, String>()
+
     val ruleCount: Int get() = networkRuleCount + cosmeticRuleCount
 
     enum class Level { OFF, STANDARD, AGGRESSIVE }
@@ -56,6 +68,8 @@ class AdBlockEngine private constructor(
         isMainFrame: Boolean = false,
         enabled: Boolean = true,
         aggressive: Boolean = true,
+        cachedPageHost: String? = null,
+        cachedPageSite: String? = null,
     ): Decision {
         if (!enabled || isMainFrame) return Decision(false)
         val uri = runCatching { URI(url) }.getOrNull() ?: return Decision(false)
@@ -76,10 +90,23 @@ class AdBlockEngine private constructor(
             return Decision(true, "youtube_ad_endpoint", "youtube_ad_path", host = host)
         }
 
-        val pageHost = pageUrl?.let { runCatching { URI(it).host?.lowercase()?.trimEnd('.') }.getOrNull() }
-        val pageSite = pageUrl?.let { Engine.siteKey(it) }
+        val pageHost = cachedPageHost ?: pageUrl?.let { runCatching { URI(it).host?.lowercase()?.trimEnd('.') }.getOrNull() }
+        val pageSite = cachedPageSite ?: pageUrl?.let { Engine.siteKey(it) }
         val reqSite = Engine.siteKey(url)
         val isThirdParty = pageSite != null && reqSite != null && pageSite != reqSite
+
+        // 0b. Host + path rules (e.g. ||cdn.jwplayer.com/libraries/ima^) — more specific than whole-domain rules
+        //     so only the ad library path is blocked while the rest of the CDN keeps working!
+        for (ruleList in collectDomainValues(host, hostPathRules)) {
+            for (rule in ruleList) {
+                if (rule.thirdPartyOnly && !isThirdParty) continue
+                if (rule.aggressiveOnly && !aggressive) continue
+                if (matchesPathPrefix(lowerPath, rule.pathPrefix) || matchesPathPrefix(lowerPathAndQuery, rule.pathPrefix)) {
+                    val cat = if (rule.isPopup) BlockCategory.POPUP_OR_REDIRECT else BlockCategory.AD_OR_TRACKER
+                    return Decision(true, "blocked_host_path", "||${rule.domain}${rule.pathPrefix}^", category = cat, host = host)
+                }
+            }
+        }
 
         // 1. Check domain-level rules & exceptions (more-specific rule wins: e.g. an.facebook.com is blocked
         //    even though www.facebook.com is whitelisted; fbcdn.net is whitelisted so FB Reels never break).
@@ -239,10 +266,13 @@ class AdBlockEngine private constructor(
 
     /**
      * Builds the cosmetic CSS hiding stylesheet for [pageUrl] (global `##` selectors + matching
-     * `domain##` selectors, minus any `domain#@#` cosmetic exceptions).
+     * `domain##` selectors, minus any `domain#@#` cosmetic exceptions), cached per host & mode.
      */
     fun cosmeticCssFor(pageUrl: String?, aggressive: Boolean = true): String {
         val host = pageUrl?.let { runCatching { URI(it).host?.lowercase()?.trimEnd('.') }.getOrNull() }
+        val cacheKey = "${host.orEmpty()}|$aggressive"
+        cosmeticCssCache[cacheKey]?.let { return it }
+
         val excluded = HashSet<String>()
         val specific = LinkedHashSet<String>()
 
@@ -263,7 +293,10 @@ class AdBlockEngine private constructor(
                 if (sel !in excluded) all += sel
             }
         }
-        if (all.isEmpty()) return ""
+        if (all.isEmpty()) {
+            if (cosmeticCssCache.size < 256) cosmeticCssCache[cacheKey] = ""
+            return ""
+        }
 
         val sb = StringBuilder(all.size * 32)
         val list = all.toList()
@@ -277,7 +310,10 @@ class AdBlockEngine private constructor(
             sb.append("{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;max-height:0!important;overflow:hidden!important;pointer-events:none!important;opacity:0!important;}\n")
             i = end
         }
-        return sb.toString()
+        val css = sb.toString()
+        if (cosmeticCssCache.size >= 256) cosmeticCssCache.clear()
+        cosmeticCssCache[cacheKey] = css
+        return css
     }
 
     /**
@@ -333,7 +369,7 @@ class AdBlockEngine private constructor(
             "track", "trk", "telemetry", "metrics", "analytics", "pixel", "pixels",
             "beacon", "beacons", "click", "clicks", "clk", "syndication", "vast", "vpaid",
             "vmap", "prebid", "bidder", "rtb", "hb", "ssp", "dsp", "dmp", "retarget",
-            "aff", "affiliate", "creative", "creatives", "deliver", "delivery", "go", "out",
+            "aff", "affiliate",
         )
 
         private val FIRST_PARTY_AD_SUBDOMAINS = setOf(
@@ -342,7 +378,7 @@ class AdBlockEngine private constructor(
         )
 
         private val AGGRESSIVE_3P_PATH_PATTERNS = listOf(
-            "/ads/", "/advert/", "/adverts/", "/adbanner/", "/banner/", "/banners/",
+            "/ads/", "/advert/", "/adverts/", "/adbanner/", "/banners/",
             "/popunder", "/popup.js", "/pop.js", "/pops.js", "/adsbygoogle",
             "/gpt.js", "/pubads", "/ima3.js", "/imasdk", "/prebid.js", "/hb.js",
             "/outbrain", "/taboola", "/mgid", "/exoclick", "/adsterra", "/propeller",
@@ -355,7 +391,7 @@ class AdBlockEngine private constructor(
         private val AGGRESSIVE_1P_AD_PATHS = listOf(
             "/pagead/", "/gampad/", "/adserver/", "/ads/vast", "/vast.xml", "/vmap.xml", "/vpaid/",
             "/adsbygoogle", "/popunder.js", "/inpagepush", "/api/stats/ads", "/preroll", "/midroll",
-            "/banners/", "/banner/", "/banner_", "/banner-", "advmaker", ".swf",
+            "/banners/", "/banner_", "/banner-", "advmaker", ".swf",
             "/ads.js", "/ad.js", "/ad_banner", "/ad-banner", "/advert/", "/adverts/",
             "/advertising/", "/advertisement/", "468x60", "728x90", "300x250", "160x600",
         )
@@ -408,7 +444,7 @@ class AdBlockEngine private constructor(
             "[id*='exo_']",
         )
 
-        private val OAUTH_ALLOW_HOSTS = setOf(
+        internal val OAUTH_ALLOW_HOSTS = setOf(
             "accounts.google.com",
             "accounts.youtube.com",
             "appleid.apple.com",
@@ -460,14 +496,33 @@ class AdBlockEngine private constructor(
             return if (kept.isEmpty()) "$base$fragment" else "$base?${kept.joinToString("&")}$fragment"
         }
 
-        /** Brave-style HTTPS upgrade for public web URLs (leaves localhost/LAN IPs untouched). */
+        private fun isPrivateOrLocalHost(rawHost: String): Boolean {
+            val host = rawHost.trim('[', ']').lowercase().trimEnd('.')
+            if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true
+            if (host == "::1" || host == "0.0.0.0" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) return true
+            if (host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) return true
+            val parts = host.split('.')
+            if (parts.size == 4 && parts[0] == "172") {
+                val second = parts[1].toIntOrNull()
+                if (second != null && second in 16..31) return true
+            }
+            return false
+        }
+
+        /** Brave-style HTTPS upgrade for public web URLs (leaves localhost/RFC 1918/link-local/.local untouched). */
         fun upgradeToHttps(rawUrl: String): String {
             if (!rawUrl.startsWith("http://", ignoreCase = true)) return rawUrl
             val host = runCatching { URI(rawUrl).host?.lowercase() }.getOrNull() ?: return rawUrl
-            if (host == "localhost" || host == "127.0.0.1" || host.startsWith("192.168.") || host.startsWith("10.")) {
+            if (isPrivateOrLocalHost(host)) {
                 return rawUrl
             }
             return "https://" + rawUrl.substring(7)
+        }
+
+        private fun matchesPathPrefix(pathOrQuery: String, prefix: String): Boolean {
+            if (!pathOrQuery.startsWith(prefix)) return false
+            if (pathOrQuery.length == prefix.length) return true
+            return !pathOrQuery[prefix.length].isLetterOrDigit()
         }
 
         @Volatile
@@ -480,6 +535,7 @@ class AdBlockEngine private constructor(
             val aggressiveOnly = HashSet<String>(64)
             val popups = HashSet<String>(192)
             val exceptions = HashSet<String>(64)
+            val hostPathMap = HashMap<String, MutableList<HostPathRule>>()
             val patterns = ArrayList<String>(64)
             val alwaysPatterns = LinkedHashSet<String>(DEFAULT_ALWAYS_AD_PATHS)
             val globalCosmetic = LinkedHashSet<String>(160)
@@ -548,15 +604,36 @@ class AdBlockEngine private constructor(
                         }
                     }
                     body.startsWith("||") -> {
-                        val dom = body.removePrefix("||").substringBefore('^').substringBefore('/').lowercase().trimEnd('.')
-                        if (dom.isNotEmpty()) {
-                            when {
-                                "popup" in opts || "popunder" in opts -> popups += dom
-                                "3p" in opts || "third-party" in opts -> thirdPartyOnly += dom
-                                "aggressive" in opts -> aggressiveOnly += dom
-                                else -> blocked += dom
+                        val raw = body.removePrefix("||")
+                        val slashIdx = raw.indexOf('/')
+                        val caretIdx = raw.indexOf('^')
+                        if (slashIdx > 0 && (caretIdx < 0 || slashIdx < caretIdx)) {
+                            // Host + path rule (e.g. ||cdn.jwplayer.com/libraries/ima^): scope to that path only!
+                            val dom = raw.substring(0, slashIdx).lowercase().trimEnd('.')
+                            val pathPrefix = raw.substring(slashIdx).substringBefore('^').lowercase()
+                            if (dom.isNotEmpty() && pathPrefix.length >= 2) {
+                                hostPathMap.getOrPut(dom) { ArrayList() }.add(
+                                    HostPathRule(
+                                        domain = dom,
+                                        pathPrefix = pathPrefix,
+                                        thirdPartyOnly = "3p" in opts || "third-party" in opts,
+                                        aggressiveOnly = "aggressive" in opts,
+                                        isPopup = "popup" in opts || "popunder" in opts,
+                                    )
+                                )
+                                netCount++
                             }
-                            netCount++
+                        } else {
+                            val dom = raw.substringBefore('^').substringBefore('/').lowercase().trimEnd('.')
+                            if (dom.isNotEmpty()) {
+                                when {
+                                    "popup" in opts || "popunder" in opts -> popups += dom
+                                    "3p" in opts || "third-party" in opts -> thirdPartyOnly += dom
+                                    "aggressive" in opts -> aggressiveOnly += dom
+                                    else -> blocked += dom
+                                }
+                                netCount++
+                            }
                         }
                     }
                     (body.startsWith("/") || body.startsWith(".")) && body.length >= 4 -> {
@@ -577,6 +654,7 @@ class AdBlockEngine private constructor(
                 aggressiveDomains = aggressiveOnly,
                 popupDomains = popups,
                 exceptionDomains = exceptions,
+                hostPathRules = hostPathMap,
                 thirdPartyPathPatterns = patterns,
                 alwaysPathPatterns = alwaysPatterns.toList(),
                 globalCosmeticSelectors = globalCosmetic.toList(),
