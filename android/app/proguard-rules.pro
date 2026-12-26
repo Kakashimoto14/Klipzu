@@ -22,9 +22,11 @@
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
 
-# Keep youtubedl-android / ffmpeg / aria2c native wrappers and JSON models
+# Keep youtubedl-android / ffmpeg / aria2c native wrappers, archive unzipper, and JSON models
 -keep class com.yausername.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
+-keep class org.apache.commons.compress.** { *; }
+-keep class org.apache.commons.io.** { *; }
 -dontwarn com.yausername.**
 -dontwarn org.apache.commons.**
 -dontwarn java.beans.**

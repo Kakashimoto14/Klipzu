@@ -311,7 +311,7 @@ fun SettingsScreen(settings: Settings) {
                         shields = withContext(Dispatchers.IO) { com.klipzu.app.ui.browser.AdBlockEngine.get(context) }
                     }
                     Info(
-                        stringResource(R.string.set_rules, shields?.rulesVersion ?: "…"),
+                        shields?.let { stringResource(R.string.set_rules, it.rulesVersion) } ?: stringResource(R.string.set_shields),
                         shields?.let { stringResource(R.string.set_rules_desc, it.networkRuleCount, it.cosmeticRuleCount) } ?: "…",
                     ) {
                         scope.launch {
