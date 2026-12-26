@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +61,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -163,8 +165,68 @@ internal fun TouchButton(
     ) { Box(Modifier.clearAndSetSemantics { }) { content(pressed) } }
 }
 
+/**
+ * A sound pad. It sounds while the finger is still down, but leaves a moment to see whether you only want to scroll.
+ * [onHold] is for holding it longer, named [hold].
+ */
 @Composable
-private fun ButtonFace(label: String?, icon: ImageVector?, tint: Color) {
+internal fun PadButton(
+    onTap: () -> Unit, modifier: Modifier, label: String, icon: String, accent: Color, on: Boolean = false,
+    hold: String? = null, onHold: (() -> Unit)? = null,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val tap by rememberUpdatedState(onTap)
+    val held by rememberUpdatedState(onHold)
+    val lit = pressed || on
+    Column(
+        modifier
+            .clip(ControlShape)
+            .background(if (lit) accent else accent.copy(alpha = 0.18f))
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = label
+                selected = on
+                onClick { tap(); true }
+                if (onHold != null) onLongClick(hold) { onHold(); true }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val first = awaitFirstDown()
+                    // True: let go already. False: scrolling. Null: the finger rests on the pad.
+                    val soon = withTimeoutOrNull(SCROLL_MS) {
+                        var tapped: Boolean? = null
+                        while (tapped == null) {
+                            val c = awaitPointerEvent().changes.firstOrNull { it.id == first.id }
+                            tapped = if (c == null || c.isConsumed || (c.position - first.position).getDistance() > viewConfiguration.touchSlop / 2) false else if (!c.pressed) true else null
+                        }
+                        tapped
+                    }
+                    if (soon == false) return@awaitEachGesture
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    tap()
+                    if (soon == true) return@awaitEachGesture
+                    pressed = true
+                    try {
+                        val over = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(); true }
+                        if (over == null) { held?.invoke(); waitForUpOrCancellation() }
+                    } finally { pressed = false }
+                }
+            },
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(icon, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        Text(
+            label, Modifier.padding(horizontal = 3.dp).clearAndSetSemantics { }, color = if (lit) DjColors.onAccent else DjColors.text,
+            style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private const val SCROLL_MS = 45L
+
+@Composable
+private fun ButtonFace(label: String?, icon: ImageVector?, tint: Color) = Row(verticalAlignment = Alignment.CenterVertically) {
     if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = tint)
     if (label != null) {
         Text(label, Modifier.padding(horizontal = 4.dp), color = tint, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

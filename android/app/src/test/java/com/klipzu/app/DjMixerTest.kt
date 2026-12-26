@@ -100,6 +100,71 @@ class DjMixerTest {
         assertTrue(mixer.queue.isEmpty())
     }
 
+    private fun song(name: String, fromSet: Boolean = true) = DjTrack(Uri.parse("content://x/$name"), name, null, false, fromSet = fromSet)
+
+    /** Song "on" plays, "ready" waits on the other deck and "1" to "3" come after it. */
+    private fun party() {
+        mixer.queue += listOf("on", "ready").map { song(it, fromSet = false) }
+        mixer.switchAutoDj(true)
+        mixer.a.isPlaying = true
+        mixer.tick()
+        mixer.queue += listOf("1", "2", "3").map { song(it) }
+        assertEquals(listOf("ready", "1", "2", "3"), names())
+    }
+
+    private fun names() = mixer.coming.map { it.title }
+    private fun find(name: String) = mixer.coming.first { it.title == name }
+
+    @Test fun youCanMoveSongsWhileAutoDjPlays() {
+        party()
+        mixer.arrange(find("3"), 1)
+        assertEquals(listOf("ready", "3", "1", "2"), names())
+        assertEquals("the ready song stays", "ready", mixer.b.track?.title)
+        mixer.arrange(find("2"), 0)
+        assertEquals("2", mixer.b.track?.title)
+        assertEquals(listOf("2", "ready", "3", "1"), names())
+        mixer.arrange(find("2"), 3)
+        assertEquals(listOf("ready", "3", "1", "2"), names())
+        assertEquals("ready", mixer.b.track?.title)
+        assertEquals("on", mixer.a.track?.title)
+    }
+
+    /** The DJ may choose among its own songs, but not against the order you made. */
+    @Test fun theOrderYouMadeIsKept() {
+        party()
+        mixer.arrange(find("3"), 1)
+        mixer.arrange(find("2"), 2)
+        for (name in listOf("3", "2")) {
+            mixer.drop(mixer.coming.first())
+            assertEquals(name, mixer.b.track?.title)
+        }
+    }
+
+    @Test fun yourSongsComeBeforeTheDjs() {
+        party()
+        mixer.enqueue(song("mine", fromSet = false))
+        mixer.enqueue(song("mine too", fromSet = false))
+        assertEquals(listOf("ready", "mine", "mine too", "1", "2", "3"), names())
+    }
+
+    @Test fun aSongCanBeThrownOutOrPlayedNext() {
+        party()
+        mixer.drop(find("2"))
+        assertEquals(listOf("ready", "1", "3"), names())
+        mixer.playNext(find("3"))
+        assertEquals("3", mixer.b.track?.title)
+        assertEquals(listOf("3", "ready", "1"), names())
+    }
+
+    @Test fun playNowMixesRightAway() {
+        party()
+        mixer.playNow(find("2"))
+        assertEquals("2", mixer.b.track?.title)
+        repeat(200) { if (!mixer.mixing) pass(50) }
+        assertTrue("it mixes", mixer.mixing || mixer.crossfader == 1f)
+        assertEquals(listOf("ready", "1", "3"), names())
+    }
+
     /** Android silences music on a headset whose mic is in use, unless it's part of the call. */
     @Test fun musicStaysWhereYouChoseIt() {
         fun usage() = mixer.a.player.audioAttributes.usage
@@ -112,15 +177,29 @@ class DjMixerTest {
         assertFalse("singing doesn't lower the music by itself", mixer.autoDuck)
     }
 
+    /** The next song started so late that it jumped, and the moment of the jump called the whole mix off. */
+    @Test fun aJumpToTheBeatDoesntCallOffTheMix() {
+        mixer.a.with("a", 128f); mixer.b.with("b", 120f)
+        mixer.b.isPlaying = false
+        mixer.a.durMs = 200_000
+        mixer.mixNow()
+        assertTrue(mixer.mixing)
+        // It's jumping for the whole time until it should be heard.
+        mixer.b.jumping = true
+        repeat(300) { if (mixer.crossfader == 0f) pass(50) }
+        assertTrue("the mix went on", mixer.mixing && mixer.crossfader > 0f)
+    }
+
     @Test
     fun aSongHurriesToTheBeatOnlyWhileNobodyHearsIt() {
-        val (fast, ms) = beatNudge(180f, 4_000)
-        assertEquals(0.12f, fast, 0.001f)
-        assertEquals(180f, fast * ms, 1f)
+        val (fast, ms) = beatNudge(415f, 3_000)
+        assertEquals(0.4f, fast, 0.001f)
+        assertEquals(415f, fast * ms, 1f)
+        assertTrue("with time to look again", ms < 1_100)
         val (slow, _) = beatNudge(-180f, 0)
-        assertEquals(-0.04f, slow, 0.001f)
+        assertEquals(-0.03f, slow, 0.001f)
         // It never goes on hurrying once the song is heard.
-        assertEquals(1_000L, beatNudge(300f, 1_000).second)
-        assertEquals(0.02f, beatNudge(20f, 4_000).first, 0.001f)
+        assertEquals(1_000L, beatNudge(600f, 1_000).second)
+        assertEquals(0.02f, beatNudge(16f, 4_000).first, 0.001f)
     }
 }

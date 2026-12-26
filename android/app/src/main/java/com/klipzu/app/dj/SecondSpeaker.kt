@@ -23,7 +23,6 @@ import kotlin.math.abs
  */
 class SecondSpeaker(context: Context) {
     private val app = context.applicationContext
-    private val pads = MixTimeline.Source()
 
     /** The speaker that plays along, by its id, or null. */
     var playing by mutableStateOf<Int?>(null)
@@ -34,10 +33,9 @@ class SecondSpeaker(context: Context) {
 
     fun run(): MixRecorder.Run? = run
 
-    internal fun write(pcm: FloatArray, volume: Float) {
+    internal fun write(source: MixTimeline.Source, pcm: FloatArray, frames: Int, channels: Int, rate: Int, volume: Float) {
         val r = run ?: return
-        r.timeline.restart(pads)
-        r.timeline.write(pads, pcm, pcm.size, 1, PartySfxBoard.SAMPLE_RATE, volume, r.now())
+        r.timeline.write(source, pcm, frames, channels, rate, volume, r.now())
     }
 
     /** False when the phone won't. */

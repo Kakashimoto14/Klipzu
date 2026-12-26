@@ -3,6 +3,7 @@ package com.klipzu.app.dj
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * What a hand does to a record: scratching, stopping it (brake) and pulling it back (spinback). It remembers the
@@ -12,7 +13,7 @@ import kotlin.math.min
  * [grab], [move], [brake], [spinBack] and [letGo] may be called from any thread; [process] runs on the audio thread.
  */
 class DjVinyl(private val sampleRate: Int, private val channels: Int) {
-    private enum class Mode { NONE, HAND, BRAKE, SPIN }
+    private enum class Mode { NONE, HAND, BRAKE, SPIN, PLAN }
 
     private val size = sampleRate * SECONDS
     private val ring = FloatArray(size * channels)
@@ -27,7 +28,16 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
     private var at = 0.0
     private var grabbedAt = 0.0
     private var since = 0
+    private var speed = 1.0
     private var loud = 1f
+    /** The fader, for a hand that has one. */
+    private var gate = 1f
+    @Volatile private var planned: DjHand? = null
+    private var playing: DjHand? = null
+    /** What played before a jump to another place, for as long as it's still fading. */
+    private var ghost = 0
+    private var ghostAt = 0.0
+    private var ghostSpeed = 0.0
     /** How much of the record is heard instead of the song, 0f..1f: a short fade, so nothing clicks. */
     private var mix = 0f
 
@@ -37,11 +47,16 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
     fun spinBack() { wanted = Mode.SPIN }
     fun letGo() { wanted = Mode.NONE }
 
+    /** Moves the record the way [hand] says, from the next frame on, and then lets go. Call it on the audio thread. */
+    internal fun play(hand: DjHand) { planned = hand; wanted = Mode.PLAN }
+    /** Ends [play], but nothing you do yourself. */
+    internal fun endPlay() { if (wanted == Mode.PLAN) wanted = Mode.NONE }
+
     /** True when [process] would change the sound. */
     fun busy() = wanted != Mode.NONE || mode != Mode.NONE
 
     /** Another song. Call it on the audio thread. */
-    fun clear() { written = 0; mode = Mode.NONE; wanted = Mode.NONE; mix = 0f }
+    fun clear() { written = 0; mode = Mode.NONE; wanted = Mode.NONE; mix = 0f; ghost = 0 }
 
     fun remember(buf: FloatArray, frames: Int) {
         for (f in 0 until frames) push(buf, f * channels)
@@ -57,37 +72,57 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
         for (f in 0 until frames) {
             val o = f * channels
             push(buf, o)
+            val newest = written - 1
+            if (wanted == Mode.PLAN && mode == Mode.PLAN && playing === planned && since > planned!!.ms * sampleRate / 1000) wanted = Mode.NONE
             val want = wanted
-            if (want != mode && (want != Mode.NONE || mix <= 0f)) {
-                if (mode == Mode.NONE) { at = (written - 1).toDouble(); loud = 1f }
+            if (want != mode && (want != Mode.NONE || mix <= 0f) || want == Mode.PLAN && playing !== planned) {
+                if (mode == Mode.NONE) { at = newest.toDouble(); speed = 1.0; loud = 1f; gate = 1f }
                 mode = want
-                grabbedAt = at
+                playing = planned
+                grabbedAt = if (mode == Mode.PLAN) newest.toDouble() else at
                 since = 0
-                if (mode == Mode.NONE) { remember(buf.copyOfRange((f + 1) * channels, frames * channels), frames - f - 1); return }
+                if (mode == Mode.NONE) { ghost = 0; remember(buf.copyOfRange((f + 1) * channels, frames * channels), frames - f - 1); return }
             }
             mix = (mix + if (want != Mode.NONE) FADE else -FADE).coerceIn(0f, 1f)
-            val speed = when (mode) {
-                Mode.HAND -> ((grabbedAt + moved - at) / (sampleRate * 0.012)).coerceIn(-8.0, 8.0)
-                Mode.BRAKE -> (1.0 - since / (sampleRate * BRAKE_MS / 1000.0)).coerceAtLeast(0.0)
-                Mode.SPIN -> -5.0 * (1.0 - since / (sampleRate * SPIN_MS / 1000.0)).coerceAtLeast(0.0)
-                Mode.NONE -> 0.0
+            val oldest = maxOf(0L, written - size + 64).toDouble()
+            val hand = playing
+            var shut = false
+            if (mode == Mode.PLAN && hand != null) {
+                val t = since * 1000.0 / sampleRate
+                val to = (grabbedAt + hand.placeAt(t) / 1000 * sampleRate).coerceIn(oldest, newest.toDouble())
+                shut = !hand.openAt(t)
+                if (abs(to - at) > JUMP) {
+                    // Another place on the record at once: what was playing fades while the new sound begins.
+                    ghostAt = at; ghostSpeed = speed; ghost = GHOST
+                    speed = 1.0
+                } else speed = to - at
+                at = to
+            } else {
+                when (mode) {
+                    // The hand has weight: it follows the finger smoothly, not in the little steps the screen reports.
+                    Mode.HAND -> { val w = 130.0 / sampleRate; speed = (speed + w * w * (grabbedAt + moved - at) - 2 * w * speed).coerceIn(-7.0, 7.0) }
+                    Mode.BRAKE -> speed = (1.0 - since / (sampleRate * BRAKE_MS / 1000.0)).coerceAtLeast(0.0)
+                    Mode.SPIN -> {
+                        val x = since / (sampleRate * SPIN_MS / 1000.0)
+                        // A quick pull, and then it runs out.
+                        speed = if (x < PULL) 1.0 - (1 + SPIN) * x / PULL else -SPIN * ((1 - x) / (1 - PULL)).coerceAtLeast(0.0).pow(1.4)
+                    }
+                    else -> speed = 0.0
+                }
+                at += speed
+                // Held for longer than it remembers: the record stands still at the oldest sound.
+                if (at < oldest) { if (mode == Mode.HAND) grabbedAt = max(grabbedAt, oldest - moved); at = oldest; speed = 0.0 }
+                at = min(at, newest.toDouble())
             }
             since++
-            at += speed
-            val oldest = maxOf(0L, written - size + 2).toDouble()
-            // Held for longer than it remembers: the record stands still at the oldest sound.
-            if (at < oldest) { if (mode == Mode.HAND) grabbedAt = max(grabbedAt, oldest - moved); at = oldest }
-            at = min(at, (written - 1).toDouble())
-            // A record that stands still makes no sound.
-            loud += ((abs(speed) * 4).coerceAtMost(1.0).toFloat() - loud) * 0.01f
-            val i = at.toLong()
-            val part = (at - i).toFloat()
-            val a = (i % size).toInt() * channels
-            val b = (min(i + 1, written - 1) % size).toInt() * channels
+            loud += (DjScratch.loudness(speed) - loud) * 0.01f
+            gate += ((if (shut) 0f else 1f) - gate) * 0.015f
             for (c in 0 until channels) {
-                val s = (ring[a + c] + (ring[b + c] - ring[a + c]) * part) * loud
-                buf[o + c] += (s - buf[o + c]) * mix
+                var s = if (loud * gate < 0.0005f) 0f else DjNeedle.read(ring, size, channels, c, at, speed, oldest.toLong(), newest) * loud
+                if (ghost > 0) s += (DjNeedle.read(ring, size, channels, c, ghostAt.coerceIn(oldest, newest.toDouble()), ghostSpeed, oldest.toLong(), newest) - s) * ghost / GHOST
+                buf[o + c] += (s * gate - buf[o + c]) * mix
             }
+            if (ghost > 0) { ghostAt += ghostSpeed; ghost-- }
         }
     }
 
@@ -96,5 +131,11 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
         const val SPIN_MS = 900
         private const val SECONDS = 8
         private const val FADE = 1f / 200
+        /** More frames than a hand can move in one. */
+        private const val JUMP = 60
+        private const val GHOST = 160
+        private const val SPIN = 5.6
+        /** The part of a spinback in which the hand pulls. */
+        private const val PULL = 0.07
     }
 }

@@ -102,8 +102,8 @@ dj_mix() {
   adb push /tmp/dj/smoke-a.wav /tmp/dj/smoke-b.wav /sdcard/Music/ >/dev/null
   adb shell pm grant $PKG android.permission.READ_MEDIA_AUDIO
   adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null; sleep 3
-  local id; id=$(adb shell content query --uri content://media/external/audio/media --projection _id:_display_name | sed -n 's/.*_id=\([0-9]*\), _display_name=smoke-a.*/\1/p' | tail -1)
-  adb shell am start -W -n $PKG/.dj.DjStudioActivity -d "content://media/external/audio/media/$id" --es mime audio/wav --es title "Smoke\ A"
+  smoke_a=$(adb shell content query --uri content://media/external/audio/media --projection _id:_display_name | sed -n 's/.*_id=\([0-9]*\), _display_name=smoke-a.*/\1/p' | tail -1)
+  adb shell am start -W -n $PKG/.dj.DjStudioActivity -d "content://media/external/audio/media/$smoke_a" --es mime audio/wav --es title "Smoke\ A"
   $UI wait "128.0" 60 || { $UI texts; return 1; }
   $UI tap "Tap to choose" && $UI wait "smoke-b" 20 && $UI tap "smoke-b" && $UI wait "120.0" 60 || { $UI texts; $UI shot dj-pick; return 1; }
   $UI tap "Auto DJ" && $UI tap "64" || return 1
@@ -126,11 +126,65 @@ if part mix; then
     $UI tap "What should I play" && adb shell input text "palayo%ssa%smundo" && adb shell input keyevent KEYCODE_ENTER || return
     for i in $(seq 1 20); do [ "$(adb logcat -d -s KlipzuDj | grep -c 'got a song')" -ge 3 ] && break; sleep 3; done
     adb shell input swipe 500 1900 500 1300 300; sleep 1
-    adb shell input swipe 500 1900 500 1300 300; sleep 1
     echo "--- after one song:"; $UI texts; $UI shot dj-one-song
     adb logcat -d -s KlipzuDj KlipzuEngine | sed 's/.*Klipzu[DE][a-z]*: //'
   }
+  # The pads: a short sound, music that goes on until the next tap, and a sound of your own.
+  dj_pads() {
+    adb logcat -c
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
+    $UI tap "Pads" && $UI wait "Airhorn" 20 && $UI shot dj-pads && $UI tap "Airhorn" || { $UI texts; return 1; }
+    $UI drag "Laughs" -500 0; sleep 1; $UI drag "Teasing" -500 0; sleep 1
+    $UI tap "Touching" && $UI tap "Sad piano" && $UI wait "Stop the sounds" 10 || { $UI texts; $UI shot dj-touching; return 1; }
+    $UI shot dj-touching; sleep 4; $UI tap "Sad piano"; sleep 3
+    adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
+    adb logcat -d -s KlipzuDj | grep -qE "sound SAD_PIANO played for [0-9]{4,} ms" || { echo "the music for speeches didn't play"; return 1; }
+    adb logcat -d -s KlipzuDj | grep -E "can't be (read|loaded)" && return 1
+    adb shell mkdir -p /sdcard/Download; adb push /tmp/dj/smoke-b.wav /sdcard/Download/my-meme.wav >/dev/null
+    $UI tap "My sounds" && $UI tap "Add sounds" || { $UI texts; return 1; }
+    sleep 4
+    # Android's own file picker looks different from phone to phone.
+    if ! $UI tap "my-meme"; then
+      echo "--- the picker:"; $UI texts; $UI shot dj-picker; adb shell input keyevent KEYCODE_BACK; adb shell am force-stop com.google.android.documentsui; return 0
+    fi
+    # One tap may already pick it.
+    sleep 2; if ! $UI wait "Hold a sound" 8; then $UI tap "Select" || $UI tap "Open"; fi
+    for i in 1 2 3 4 5 6 7 8; do sleep 2; $UI texts | grep -q "my-meme" && break; done
+    $UI shot dj-mine; $UI tap "my-meme" && sleep 4 && $UI tap "Stop the sounds"; sleep 2
+    adb logcat -d -s KlipzuDj | grep -E "sound s[a-z0-9]+ played for [0-9]{4,} ms" || { $UI texts; echo "the imported sound didn't play"; return 1; }
+  }
+  # Scratching over a song that plays, and an effect on it.
+  dj_tricks() {
+    adb logcat -c
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity -d "content://media/external/audio/media/$smoke_a" --es mime audio/wav --es title "Smoke\ A"
+    $UI wait "128.0" 60 && $UI tap "Play" && $UI tap "Tricks" && $UI wait "Scratch solo" 20 && sleep 3 && $UI tap "Scratch solo" || { $UI texts; return 1; }
+    $UI shot dj-tricks; sleep 8; $UI tap "Cue juggle"; sleep 6
+    $UI tap "Sound" && $UI tap "Phaser" || { $UI texts; return 1; }
+    sleep 2; $UI shot dj-effects
+    $UI tap "Auto DJ" && $UI tap "Aggressive" || { $UI texts; return 1; }
+    sleep 1; $UI shot dj-aggressive
+    adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
+    adb logcat -d -s KlipzuDj | grep -q "trick CUTS" && adb logcat -d -s KlipzuDj | grep -q "trick JUGGLE" && ! adb logcat -d -s KlipzuDj | grep "can't be read"
+  }
+  # Two songs in Up next change places when you drag the first one down.
+  dj_queue() {
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
+    $UI tap "Add songs" && $UI wait "smoke-a" 20 && $UI tap "smoke-a" && $UI tap "smoke-b" || { $UI texts; $UI shot dj-queue; return 1; }
+    adb shell input keyevent KEYCODE_BACK; sleep 2
+    adb shell input swipe 500 2100 500 1700 600; sleep 1
+    local before after
+    before=$($UI texts | grep -o "Move smoke-[ab]" | tr '\n' ' '); $UI drag "Move smoke-" 0 170; sleep 2
+    after=$($UI texts | grep -o "Move smoke-[ab]" | tr '\n' ' '); $UI shot dj-queue
+    echo "up next was: $before, and is: $after"
+    [ "$before" = "Move smoke-a Move smoke-b " ] && [ "$after" = "Move smoke-b Move smoke-a " ] || { $UI texts; return 1; }
+  }
   if dj_mix; then echo "DJ mix is fine"; else echo "DJ mix failed"; $UI shot dj-failed; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+  if dj_tricks; then echo "the tricks are fine"; else echo "the tricks failed"; $UI shot dj-tricks-failed; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+  if dj_queue; then echo "moving songs is fine"; else echo "moving songs failed"; fail=1; fi
+  adb shell am force-stop $PKG; sleep 2
+  if dj_pads; then echo "the pads are fine"; else echo "the pads failed"; $UI shot dj-pads-failed; fail=1; fi
   adb shell am force-stop $PKG; sleep 2
   one_song; adb shell am force-stop $PKG; sleep 2
 fi

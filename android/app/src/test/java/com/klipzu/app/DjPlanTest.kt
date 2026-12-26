@@ -6,7 +6,6 @@ import com.klipzu.app.dj.DjAudioProcessor
 import com.klipzu.app.dj.DjFxParams
 import com.klipzu.app.dj.DjPlan
 import com.klipzu.app.dj.DjRide
-import com.klipzu.app.dj.PadSounds
 import com.klipzu.app.dj.PartySfxBoard
 import com.klipzu.app.dj.SongParts
 import com.klipzu.app.dj.TrackInfo
@@ -134,13 +133,26 @@ class DjPlanTest {
         }
     }
 
-    @Test fun everyPadMakesASoundOfItsOwn() {
-        val all = PartySfxBoard.Pad.entries.map { PadSounds.make(it) }
-        for ((pad, x) in PartySfxBoard.Pad.entries.zip(all)) {
-            assertTrue("$pad is heard", x.maxOf { abs(it.toInt()) } > 6_000)
-            assertTrue("$pad ends quietly", x.takeLast(20).all { abs(it.toInt()) < 3_500 })
-            assertTrue("$pad doesn't clip", x.count { abs(it.toInt()) >= 32_100 } < x.size / 50)
+    @Test fun everyPadHasARecordingAndNamesItsMaker() {
+        val dir = java.io.File("src/main/assets/pads")
+        val sources = java.io.File(dir, "SOURCES.txt").readText()
+        for (pad in PartySfxBoard.Pad.entries) {
+            val file = java.io.File("src/main/assets", pad.asset)
+            assertTrue("$pad is there", file.length() > 1_000)
+            assertEquals("OggS", String(file.inputStream().use { x -> ByteArray(4).also { x.read(it) } }))
+            assertTrue("$pad names its maker", Regex("(?m)^${file.name}  by .+  https://freesound.org/").containsMatchIn(sources))
         }
+        assertEquals("nothing is left over", PartySfxBoard.Pad.entries.size, dir.list { _, n -> n.endsWith(".ogg") }!!.size)
+    }
+
+    @Test fun aRiserIsAtItsTopOnTheDrop() {
+        val riser = FloatArray(88_200) { it.toFloat() } // 2 s
+        val whole = com.klipzu.app.dj.riseTo(10_000f, 4_000f, riser)
+        assertEquals(8_000f, whole.at, 1f)
+        assertEquals(riser.size, whole.pcm.size)
+        val short = com.klipzu.app.dj.riseTo(10_000f, 9_000f, riser)
+        assertEquals(9_000f, short.at, 1f)
+        assertEquals("its end is kept", riser.last(), short.pcm.last(), 0f)
     }
 
     // ---- Where the parts of a song are ----

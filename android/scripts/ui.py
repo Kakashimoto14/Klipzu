@@ -2,6 +2,7 @@
 
   ui.py texts            print every text on screen
   ui.py tap TEXT         tap the first element whose text starts with TEXT (scrolls to find it)
+  ui.py drag TEXT DX DY  drag the first element whose text starts with TEXT slowly by DX, DY pixels
   ui.py wait TEXT SECS   wait until TEXT is on screen; exit 1 if it never shows
   ui.py shot NAME        print a small JPEG screenshot as base64 between markers
 """
@@ -62,6 +63,13 @@ def main():
             time.sleep(1)
         print(f"not found: {sys.argv[2]!r}")
         sys.exit(1)
+    elif cmd == "drag":
+        n = find(sys.argv[2])
+        if not n:
+            print(f"not found: {sys.argv[2]!r}")
+            sys.exit(1)
+        adb("shell", "input", "swipe", str(n[1]), str(n[2]), str(n[1] + int(sys.argv[3])), str(n[2] + int(sys.argv[4])), "900")
+        print(f"dragged {n[0]!r}")
     elif cmd == "wait":
         end = time.time() + float(sys.argv[3])
         while time.time() < end:

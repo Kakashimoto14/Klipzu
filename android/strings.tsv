@@ -915,9 +915,34 @@ dj_now_slam	Dropping the next song	Ibinabagsak ang susunod na kanta
 dj_now_replay	Replay	Replay
 dj_now_gate	Chop	Chop
 dj_now_drums	Drums	Drums
-dj_pads_hype	Hype	Pang-hype
-dj_pads_funny	Funny	Nakakatawa
-dj_pads_trend	Memes and trends	Memes at uso
+dj_pads_hype	DJ effects	DJ effects
+dj_pads_laugh	Laughs	Tawanan
+dj_pads_memes	Memes	Memes
+dj_pads_silly	Silly	Kalokohan
+dj_pads_tease	Teasing	Panunukso
+dj_pads_moment	Touching	Madamdamin
+dj_pads_mine	My sounds	Mga tunog ko
+dj_pads_stop	Stop the sounds	Ihinto ang mga tunog
+dj_pads_moment_desc	Music for speeches and messages. Tap to start, and tap again to let it fade out.	Musika para sa mga speech at mensahe. I-tap para magsimula, i-tap ulit para dahan-dahang mawala.
+dj_pads_lower	Turn the songs down	Hinaan ang mga kanta
+dj_pads_lower_desc	The songs nearly go silent while this music plays, then come back.	Halos mawawala ang mga kanta habang tumutugtog ito, tapos babalik.
+dj_mine_none	Add any sound or video from your phone, like a meme you downloaded. Klipzu takes the sound and evens out how loud it is.	Magdagdag ng kahit anong tunog o video mula sa phone mo, gaya ng na-download na meme. Kukunin ng Klipzu ang tunog at pagpapantayin ang lakas.
+dj_mine_desc	Tap to play. Hold a sound to rename, repeat or remove it.	I-tap para patugtugin. Pindutin nang matagal para palitan ang pangalan, ulitin o alisin.
+dj_mine_add	Add sounds	Magdagdag ng tunog
+dj_mine_adding	Adding…	Idinadagdag…
+dj_mine_added	Added to My sounds.	Naidagdag sa Mga tunog ko.
+dj_mine_failed	%1$d of the files have no sound this phone can read.	%1$d sa mga file ang walang tunog na nababasa ng phone na ito.
+dj_mine_change	Change this sound	Baguhin ang tunog na ito
+dj_mine_name	Name	Pangalan
+dj_mine_loop	Repeat	Ulitin
+dj_mine_loop_desc	Plays over and over until you tap it again, and turns the songs down.	Paulit-ulit hanggang i-tap mo ulit, at hihina ang mga kanta.
+dj_up_next_how	Drag a song by its handle to move it. Tap it to play it now or next.	I-drag ang kanta sa hawakan nito para ilipat. I-tap para patugtugin ngayon o isunod.
+dj_ready	Ready	Handa na
+dj_drag	Move %1$s	Ilipat ang %1$s
+dj_move_up	Move up	Itaas
+dj_move_down	Move down	Ibaba
+dj_play_now	Play now	Patugtugin ngayon
+dj_play_next	Play next	Isunod
 dj_vibes	Trending sounds	Usong tunog
 dj_vibe_off	Normal	Normal
 dj_vibe_slowed	Slowed + reverb	Slowed + reverb
@@ -940,6 +965,32 @@ dj_bar_recording	DJ Studio is recording	Nagre-record ang DJ Studio
 dj_bar_stop	Stop the DJ	Ihinto ang DJ
 dj_slow_internet	The internet is too slow right now.	Masyadong mabagal ang internet ngayon.
 dj_live_next	Finding the next song…	Hinahanap ang susunod na kanta…
+dj_now_scratch_in	Scratching in the next song	Kinakaskas papasok ang susunod na kanta
+dj_now_cuts	Scratch solo	Scratch solo
+dj_now_scratch	Scratch	Scratch
+dj_now_juggle	Cue juggle	Cue juggle
+dj_now_record_stop	Stopping the record	Hinihinto ang plaka
+dj_trick_stop	Stop and drop	Stop and drop
+dj_now_reverse	Reverse	Reverse
+dj_end_loop	Loop out	Loop out
+dj_energy	How the DJ remixes	Paano mag-remix ang DJ
+dj_energy_smooth	Smooth	Banayad
+dj_energy_smooth_desc	Long, soft mixes and few effects.	Mahahaba at malalambot na mix, kaunting effect.
+dj_energy_skilled	Skilled	Bihasa
+dj_energy_skilled_desc	Scratches, cue juggling and drops where the music has room for them.	Scratch, cue juggle at drop kung saan bagay sa kanta.
+dj_energy_aggressive	Aggressive	Agresibo
+dj_energy_aggressive_desc	Something in almost every phrase: scratch battles, hard cuts and big drops. Calm songs stay calm.	Halos laging may ginagawa: scratch, biglang cut at malalaking drop. Kalmado pa rin ang kalmadong kanta.
+dj_units	DJ effects (in time with the beat)	Mga DJ effect (sabay sa beat)
+dj_unit_amount	Amount	Dami
+dj_unit_grid	Beat grid	Beat grid
+dj_unit_cut	Cut	Cut
+dj_unit_phaser	Phaser	Phaser
+dj_unit_wah	Wah	Wah
+dj_unit_crush	Bit crush	Bit crush
+dj_unit_drive	Overdrive	Overdrive
+dj_unit_spiral	Spiral	Spiral
+dj_unit_noise	Noise rise	Noise rise
+dj_youtube_rests	YouTube is refusing songs right now, so Klipzu looks on SoundCloud first.	Tinatanggihan ng YouTube ang mga kanta ngayon, kaya sa SoundCloud muna naghahanap ang Klipzu.
 dj_live_retry	%1$s Trying again…	%1$s Sinusubukan ulit…
 dj_on_phone	On this phone	Nasa phone mo
 dj_voices	Your voice	Boses mo

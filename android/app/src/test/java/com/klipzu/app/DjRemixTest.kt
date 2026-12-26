@@ -181,13 +181,13 @@ class DjRemixTest {
 
     @Test fun songsThatFitAreMixedInTheWaysOfTheirMusic() {
         autoDj()
-        assertEquals(setOf(Mix.BUILD, Mix.CHOP, Mix.LOOP, Mix.BLEND), mixes(128f, 124f, "budots"))
+        assertEquals(setOf(Mix.BUILD, Mix.CHOP, Mix.LOOP, Mix.BLEND, Mix.SCRATCH, Mix.STOP), mixes(128f, 124f, "budots"))
         assertEquals("nothing wild in calm music", setOf(Mix.BLEND, Mix.FILTER), mixes(128f, 124f, "smooth jazz"))
     }
 
     @Test fun songsWithOtherTemposAreNotPlayedOverEachOther() {
         autoDj()
-        assertEquals(setOf(Mix.ECHO, Mix.SPIN, Mix.SLAM), mixes(128f, 100f, "budots"))
+        assertEquals(setOf(Mix.ECHO, Mix.SPIN, Mix.SLAM, Mix.STOP), mixes(128f, 100f, "budots"))
     }
 
     @Test fun aMixBeginsOnABarOfTheOldSong() {
@@ -719,6 +719,68 @@ class DjRemixTest {
         repeat(3) { settle() }
         assertEquals("party", online.playing)
         assertTrue("songs come back", mixer.queue.isNotEmpty())
+        online.stop()
+    }
+
+    @Test fun aSiteThatRefusesIsLeftAloneForAWhile() {
+        var now = 1_000_000L
+        val site = com.klipzu.app.dj.SiteRest { now }
+        site.failed()
+        assertFalse("once can happen", site.resting)
+        site.worked(); site.failed(); site.failed()
+        assertTrue(site.resting)
+        assertFalse(site.mayTry())
+        now += 61_000
+        assertTrue("a try now and then", site.mayTry())
+        assertFalse(site.mayTry())
+        site.worked()
+        assertFalse(site.resting)
+        assertTrue(site.mayTry())
+    }
+
+    /** YouTube refused song after song, and nothing came after the one that played. */
+    @Test fun whenYouTubeRefusesTheOtherSiteIsUsed() {
+        mayPlay = false
+        val tube = (1..12).map { song("Tube $it") }
+        val cloud = (1..12).map { song("Cloud $it", site = DjSong.Site.SOUNDCLOUD) }
+        val fake = FakeSongs(mapOf("fiesta" to tube + cloud), broken = tube.map { it.title }.toSet())
+        val source = object : SongSource by fake { override val youTubeRests get() = true }
+        val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { null })
+        online.start("fiesta", false)
+        settle()
+        assertTrue("${fake.fetched}", fake.fetched.none { it.startsWith("Tube") })
+        assertEquals(4, mixer.queue.size)
+        online.stop()
+    }
+
+    /** Every new song fails, so one that's still on the phone comes back before the music stops. */
+    @Test fun theMusicNeverRunsOut() {
+        mayPlay = false
+        var broken = false
+        // Listening to a whole song again would take too long.
+        var listened = 0
+        val fake = FakeSongs(mapOf("salu-salo" to (1..40).map { song("Piece $it") }))
+        val source = object : SongSource by fake {
+            override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
+                if (broken) error("refused")
+                val got = fake.fetch(song, video, dir, onProgress)
+                return SongSource.Got(File(dir, "${EngineSongs.name(song.url, video)}.wav").also { got.file.renameTo(it) }, song.title, song.artist)
+            }
+        }
+        val online = DjOnline(app, mixer, scope, source, { listened++; info(124f, 40) }, { null })
+        online.start("salu-salo", false)
+        settle()
+        broken = true
+        val before = listened
+        mixer.queue.clear()
+        mixer.a.isPlaying = true
+        mixer.b.fresh = false
+        mixer.a.durMs = 90_000
+        mixer.a.player.seekTo(60_000)
+        assertTrue(mixer.runningOut)
+        settle()
+        assertTrue("a song came back", mixer.queue.isNotEmpty() || mixer.b.fresh)
+        assertEquals(before, listened)
         online.stop()
     }
 

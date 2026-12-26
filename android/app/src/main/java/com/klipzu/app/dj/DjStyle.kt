@@ -16,15 +16,15 @@ internal enum class DjStyle(
     val tricks: List<Trick>,
     val shouts: List<Pad>,
 ) {
-    PARTY("Party Boost", 0.4f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD, Mix.CHOP), listOf(Trick.ECHO, Trick.REPLAY, Trick.BASS_DROP, Trick.SWEEP, Trick.STUTTER, Trick.RISE), listOf(Pad.AIRHORN, Pad.CHEER, Pad.IMPACT)),
-    BUDOTS("Budots", 0.6f, listOf(Mix.BUILD, Mix.CHOP, Mix.LOOP, Mix.BLEND), listOf(Trick.STUTTER, Trick.GATE, Trick.DRUMS, Trick.REPLAY, Trick.RISE, Trick.BASS_DROP), listOf(Pad.TRUCK_HORN, Pad.SIREN, Pad.AIRHORN, Pad.LASER)),
-    EDM("EDM", 0.5f, listOf(Mix.BUILD, Mix.BLEND, Mix.FILTER, Mix.CHOP), listOf(Trick.RISE, Trick.GATE, Trick.SWEEP, Trick.STUTTER, Trick.JET, Trick.BASS_DROP), listOf(Pad.IMPACT, Pad.SUB_DROP, Pad.LASER)),
-    HOUSE("House", 0.4f, listOf(Mix.BLEND, Mix.LOOP, Mix.FILTER, Mix.BUILD), listOf(Trick.SWEEP, Trick.BASS_DROP, Trick.JET, Trick.ECHO, Trick.DRUMS), listOf(Pad.IMPACT, Pad.CHEER)),
-    HIP_HOP("Hip-hop", 0.4f, listOf(Mix.SLAM, Mix.CHOP, Mix.LOOP, Mix.SPIN), listOf(Trick.REPLAY, Trick.ECHO, Trick.STUTTER, Trick.BASS_DROP), listOf(Pad.AIRHORN, Pad.SCRATCH, Pad.TRIPLE_HORN, Pad.SUB_DROP)),
-    POP("Pop", 0.3f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD), listOf(Trick.ECHO, Trick.SWEEP, Trick.REPLAY, Trick.BASS_DROP, Trick.RISE), listOf(Pad.CHEER, Pad.IMPACT)),
-    KPOP("K-pop", 0.4f, listOf(Mix.BUILD, Mix.BLEND, Mix.CHOP, Mix.FILTER), listOf(Trick.REPLAY, Trick.STUTTER, Trick.SWEEP, Trick.RISE, Trick.ECHO), listOf(Pad.CHEER, Pad.IMPACT)),
-    ROCK("Rock", 0.15f, listOf(Mix.SLAM, Mix.FILTER, Mix.BLEND), listOf(Trick.ECHO, Trick.JET, Trick.SWEEP), listOf(Pad.CHEER, Pad.DRUM_ROLL)),
-    REGGAE("Reggae", 0.4f, listOf(Mix.ECHO, Mix.BLEND, Mix.LOOP), listOf(Trick.ECHO, Trick.BASS_DROP, Trick.REPLAY), listOf(Pad.SIREN, Pad.AIRHORN)),
+    PARTY("Party Boost", 0.4f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD, Mix.CHOP, Mix.SCRATCH, Mix.STOP), listOf(Trick.ECHO, Trick.REPLAY, Trick.BASS_DROP, Trick.SWEEP, Trick.STUTTER, Trick.RISE, Trick.CUTS, Trick.SCRATCH, Trick.JUGGLE, Trick.STOP), listOf(Pad.AIRHORN, Pad.CHEER, Pad.IMPACT)),
+    BUDOTS("Budots", 0.6f, listOf(Mix.BUILD, Mix.CHOP, Mix.LOOP, Mix.BLEND, Mix.SCRATCH, Mix.STOP), listOf(Trick.STUTTER, Trick.GATE, Trick.DRUMS, Trick.REPLAY, Trick.RISE, Trick.BASS_DROP, Trick.JUGGLE, Trick.CUTS, Trick.STOP, Trick.REVERSE), listOf(Pad.TRUCK_HORN, Pad.SIREN, Pad.AIRHORN, Pad.LASER)),
+    EDM("EDM", 0.5f, listOf(Mix.BUILD, Mix.BLEND, Mix.FILTER, Mix.CHOP, Mix.STOP), listOf(Trick.RISE, Trick.GATE, Trick.SWEEP, Trick.STUTTER, Trick.JET, Trick.BASS_DROP, Trick.STOP, Trick.REVERSE, Trick.JUGGLE), listOf(Pad.IMPACT, Pad.SUB_DROP, Pad.LASER)),
+    HOUSE("House", 0.4f, listOf(Mix.BLEND, Mix.LOOP, Mix.FILTER, Mix.BUILD), listOf(Trick.SWEEP, Trick.BASS_DROP, Trick.JET, Trick.ECHO, Trick.DRUMS, Trick.REVERSE, Trick.JUGGLE), listOf(Pad.IMPACT, Pad.CHEER)),
+    HIP_HOP("Hip-hop", 0.4f, listOf(Mix.SCRATCH, Mix.SLAM, Mix.CHOP, Mix.LOOP, Mix.SPIN, Mix.STOP), listOf(Trick.CUTS, Trick.SCRATCH, Trick.JUGGLE, Trick.REPLAY, Trick.ECHO, Trick.STUTTER, Trick.BASS_DROP, Trick.STOP, Trick.REVERSE), listOf(Pad.AIRHORN, Pad.SCRATCH, Pad.TRIPLE_HORN, Pad.SUB_DROP)),
+    POP("Pop", 0.3f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD, Mix.STOP), listOf(Trick.ECHO, Trick.SWEEP, Trick.REPLAY, Trick.BASS_DROP, Trick.RISE, Trick.STOP, Trick.REVERSE), listOf(Pad.CHEER, Pad.IMPACT)),
+    KPOP("K-pop", 0.4f, listOf(Mix.BUILD, Mix.BLEND, Mix.CHOP, Mix.FILTER, Mix.STOP), listOf(Trick.REPLAY, Trick.STUTTER, Trick.SWEEP, Trick.RISE, Trick.ECHO, Trick.JUGGLE, Trick.STOP, Trick.REVERSE), listOf(Pad.CHEER, Pad.IMPACT)),
+    ROCK("Rock", 0.15f, listOf(Mix.SLAM, Mix.FILTER, Mix.BLEND, Mix.STOP), listOf(Trick.ECHO, Trick.JET, Trick.SWEEP, Trick.STOP), listOf(Pad.CHEER, Pad.IMPACT)),
+    REGGAE("Reggae", 0.4f, listOf(Mix.ECHO, Mix.BLEND, Mix.LOOP, Mix.STOP), listOf(Trick.ECHO, Trick.BASS_DROP, Trick.REPLAY, Trick.STOP, Trick.CUTS), listOf(Pad.SIREN, Pad.AIRHORN)),
     RNB("R&B", 0.2f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP), listOf(Trick.ECHO, Trick.SWEEP), emptyList()),
     JAZZ("Jazz", 0f, listOf(Mix.BLEND, Mix.FILTER), emptyList(), emptyList()),
     ACOUSTIC("Acoustic", 0f, listOf(Mix.BLEND, Mix.FILTER), emptyList(), emptyList()),
@@ -103,6 +103,9 @@ internal class DjBrain(var random: Random = Random.Default) {
     /** What to do: a trick, and a sound right on the beat after it. */
     class Idea(val trick: Trick, val shout: Pad?)
 
+    var energy = DjEnergy.SKILLED
+    private val wild get() = energy == DjEnergy.AGGRESSIVE
+
     private var lastTrick: Trick? = null
     private var lastMix: Mix? = null
     private var lastBusy = Int.MIN_VALUE
@@ -126,13 +129,18 @@ internal class DjBrain(var random: Random = Random.Default) {
         val leaving = here.energy > 0.7f && rise < -0.15f
         // The big ones take the beat away, so they need a real drop to give it back.
         val fits = when {
-            drop -> listOf(Trick.RISE, Trick.SWEEP, Trick.BASS_DROP, Trick.STUTTER, Trick.JET, Trick.DRUMS)
-            groove -> listOf(Trick.REPLAY, Trick.ECHO, Trick.GATE, Trick.STUTTER, Trick.JET, Trick.BASS_DROP)
+            drop -> listOf(Trick.RISE, Trick.SWEEP, Trick.BASS_DROP, Trick.STUTTER, Trick.JET, Trick.DRUMS, Trick.STOP, Trick.REVERSE, Trick.SCRATCH, Trick.CUTS)
+            groove -> listOf(Trick.REPLAY, Trick.ECHO, Trick.GATE, Trick.STUTTER, Trick.JET, Trick.BASS_DROP, Trick.SCRATCH, Trick.JUGGLE, Trick.CUTS, Trick.REVERSE)
             leaving -> listOf(Trick.ECHO)
-            here.bass < 0.5f && here.energy > 0.35f -> listOf(Trick.DRUMS)
+            here.bass < 0.5f && here.energy > 0.35f -> listOf(Trick.DRUMS, Trick.CUTS)
             else -> emptyList()
-        }.filter { it in style.tricks }
-        val chance = if (drop) (0.5f + style.busy) else if (lastBusy == n - 1) 0f else style.busy
+        }.filter { can(it, style) }
+        val chance = when {
+            wild && style.loud -> if (drop) 1f else 0.8f
+            drop -> 0.5f + style.busy
+            lastBusy == n - 1 -> 0f
+            else -> style.busy
+        } * if (energy == DjEnergy.SMOOTH) 0.6f else 1f
         if (fits.isEmpty() || random.nextFloat() >= chance) return null
         val t = fits.filter { it != lastTrick }.ifEmpty { fits }.random(random)
         lastTrick = t
@@ -140,14 +148,29 @@ internal class DjBrain(var random: Random = Random.Default) {
         return Idea(t, if (drop || groove && t != Trick.ECHO) shout(style, now, jokes, drop) else null)
     }
 
+    private fun can(t: Trick, style: DjStyle) = when (energy) {
+        DjEnergy.SMOOTH -> t in style.tricks && t in gentle
+        DjEnergy.SKILLED -> t in style.tricks
+        // Calm music stays calm.
+        DjEnergy.AGGRESSIVE -> style.loud || t in style.tricks
+    }
+
+    /** An aggressive DJ also does something short halfway through phrase [n], when the music is full enough to take it. */
+    fun fill(parts: SongParts, n: Int, style: DjStyle): Trick? {
+        val here = parts.phrase(n) ?: return null
+        if (!wild || !style.loud || !here.steady || here.energy < 0.6f || random.nextFloat() >= 0.6f) return null
+        return fills.filter { it != lastTrick }.random(random).also { lastTrick = it }
+    }
+
     /** A sound for the first beat of the drop, not too often. */
     fun shout(style: DjStyle, now: Long, jokes: Boolean, drop: Boolean): Pad? {
         if (!style.loud) return null
-        if (jokes && now - jokedAt > JOKE_EVERY_MS && now - shoutedAt > SHOUT_EVERY_MS && random.nextFloat() < 0.5f) {
+        val pause = when (energy) { DjEnergy.SMOOTH -> 2f; DjEnergy.SKILLED -> 1f; DjEnergy.AGGRESSIVE -> 0.6f }
+        if (jokes && now - jokedAt > JOKE_EVERY_MS * pause && now - shoutedAt > SHOUT_EVERY_MS * pause && random.nextFloat() < 0.5f) {
             jokedAt = now; shoutedAt = now
-            return listOf(Pad.MEME_BOOM, Pad.TRIPLE_HORN, Pad.BOING, Pad.COWBELL, Pad.LEVEL_UP, Pad.RIMSHOT).random(random)
+            return funny.random(random)
         }
-        if (!drop || now - shoutedAt < SHOUT_EVERY_MS || random.nextFloat() < 0.3f) return null
+        if (!drop || now - shoutedAt < SHOUT_EVERY_MS * pause || random.nextFloat() < 0.3f) return null
         shoutedAt = now
         return style.shouts.random(random)
     }
@@ -156,17 +179,23 @@ internal class DjBrain(var random: Random = Random.Default) {
     fun mix(from: DjStyle, to: DjStyle, together: Boolean, keysFit: Boolean): Mix {
         val calm = !from.loud || !to.loud
         val all = when {
-            !together -> if (calm) listOf(Mix.ECHO) else listOf(Mix.ECHO, Mix.SPIN, Mix.SLAM)
+            !together -> if (calm) listOf(Mix.ECHO) else listOf(Mix.ECHO, Mix.SPIN, Mix.SLAM, Mix.STOP)
             // Two melodies in keys that clash: the songs shouldn't be heard together for long.
-            !keysFit -> to.mixes.filter { it == Mix.CHOP || it == Mix.BUILD || it.apart }.ifEmpty { listOf(Mix.FILTER) }
+            !keysFit -> to.mixes.filter { it in listOf(Mix.CHOP, Mix.BUILD, Mix.SCRATCH) || it.apart }.ifEmpty { listOf(Mix.FILTER) }
+            wild && !calm -> listOf(Mix.SCRATCH, Mix.CHOP, Mix.BUILD, Mix.SLAM, Mix.SPIN, Mix.STOP, Mix.LOOP)
             else -> to.mixes
-        }.filter { !calm || it !in listOf(Mix.CHOP, Mix.BUILD, Mix.SPIN, Mix.SLAM) }.ifEmpty { listOf(Mix.FILTER) }
+        }.filter { !(calm || energy == DjEnergy.SMOOTH) || it !in listOf(Mix.CHOP, Mix.BUILD, Mix.SPIN, Mix.SLAM, Mix.SCRATCH, Mix.STOP) }.ifEmpty { listOf(if (together) Mix.FILTER else Mix.ECHO) }
         return (all.filter { it != lastMix }.ifEmpty { all }).random(random).also { lastMix = it }
     }
 
     companion object {
+        private val gentle = listOf(Trick.ECHO, Trick.SWEEP, Trick.BASS_DROP, Trick.JET, Trick.DRUMS)
+        private val fills = listOf(Trick.SCRATCH, Trick.JUGGLE, Trick.STUTTER, Trick.REVERSE, Trick.GATE)
         private const val SHOUT_EVERY_MS = 40_000L
         private const val JOKE_EVERY_MS = 100_000L
+        private val funny = listOf(Pad.MEME_BOOM, Pad.TRIPLE_HORN, Pad.BOING, Pad.COWBELL, Pad.LEVEL_UP, Pad.RIMSHOT)
+        /** Everything the DJ plays by itself. */
+        internal val sounds: Set<Pad> get() = DjStyle.entries.flatMap { it.shouts }.toSet() + funny + Pad.RISER
 
         /**
          * How well a song goes after the one that plays: 0f is best. [tempo] is the change of speed it needs,

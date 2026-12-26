@@ -6,6 +6,14 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.random.Random
+
+/** How much the DJ does to the songs. */
+enum class DjEnergy(val label: Int, val about: Int) {
+    SMOOTH(R.string.dj_energy_smooth, R.string.dj_energy_smooth_desc),
+    SKILLED(R.string.dj_energy_skilled, R.string.dj_energy_skilled_desc),
+    AGGRESSIVE(R.string.dj_energy_aggressive, R.string.dj_energy_aggressive_desc),
+}
 
 /** How much of each song the DJ plays. */
 enum class SongLength(val label: Int, val ms: Long) {
@@ -171,6 +179,10 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     LOOP(R.string.dj_now_loop),
     /** Quick cuts back and forth between both songs, faster and faster, until the new one drops. */
     CHOP(R.string.dj_now_chop),
+    /** The next record is scratched in over the old song, and dropped. */
+    SCRATCH(R.string.dj_now_scratch_in),
+    /** The old record is stopped by hand and the new song drops. */
+    STOP(R.string.dj_now_record_stop, true),
     /** The old song stops dead on the beat with an echo, and the new one drops. */
     SLAM(R.string.dj_now_slam, true),
     /** The old one drowns in its own echo. */
@@ -179,7 +191,7 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     SPIN(R.string.dj_now_spin, true);
 
     /** How long it takes at most, in beats. Half a minute of quick cuts would be tiring. */
-    val beats get() = when (this) { SLAM, ECHO, SPIN -> 8; BUILD, CHOP -> 16; else -> 64 }
+    val beats get() = when (this) { SLAM, ECHO, SPIN, STOP -> 8; BUILD, CHOP, SCRATCH -> 16; else -> 64 }
 
     /** The hands on the old song, [b] beats into a mix of [len]. */
     fun old(b: Float, len: Float): DjRide {
@@ -194,9 +206,18 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
             CHOP -> DjRide(cut = if (chopped(b, len)) 1f else 0f)
             SLAM -> DjRide(echo = if (len - b <= 1f) 0.6f else 0f)
             ECHO -> DjRide(echo = 0.6f * ((b - len + 4f) / 3f).coerceIn(0f, 1f), filter = 0.01f + 0.35f * late)
-            SPIN -> DjRide()
+            SPIN, STOP -> DjRide()
+            SCRATCH -> if (len - b <= SCRATCH_BEATS) DjRide(noVoice = true, cut = 0.25f) else DjRide()
         }
     }
+
+    /** What the hand does to the old record in a mix that begins at [begin] ms of it. */
+    fun oldMoves(begin: Float, beat: Float, len: Float): List<DjPlan.Move> =
+        if (this == STOP) min(2f, len).let { listOf(DjPlan.Move(begin + (len - it) * beat, DjHand.stop(it * beat))) } else emptyList()
+
+    /** And to the new one. */
+    fun newMoves(begin: Float, beat: Float, len: Float, random: Random): List<DjPlan.Move> =
+        if (this == SCRATCH && len >= SCRATCH_BEATS) listOf(DjPlan.Move(begin + (len - SCRATCH_BEATS) * beat, DjScratch.song(beat, random))) else emptyList()
 
     /** The hands on the new song. */
     fun new(b: Float, len: Float): DjRide {
@@ -208,7 +229,9 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
             LOOP -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f)
             FILTER -> DjRide(cut = open, filter = -0.8f * (1f - x / 0.5f).coerceAtLeast(0f), bassOut = if (x < 0.5f) 1f else 0f)
             CHOP -> DjRide(cut = if (chopped(b, len)) 0f else 1f)
-            BUILD, SLAM, ECHO, SPIN -> DjRide(cut = 1f)
+            // The bass stays with the old song until the drop.
+            SCRATCH -> if (len - b <= SCRATCH_BEATS) DjRide(bassOut = 0.6f) else DjRide(cut = 1f)
+            BUILD, SLAM, ECHO, SPIN, STOP -> DjRide(cut = 1f)
         }
     }
 
@@ -231,6 +254,9 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     }
 
     companion object {
+        /** How long the next record is scratched before it drops. */
+        const val SCRATCH_BEATS = 4f
+
         /** How much to cut for an even change from one song to the other: 0f..1f of the way out. */
         fun fade(x: Float) = 1f - cos(x.coerceIn(0f, 1f) * PI.toFloat() / 2)
     }
@@ -249,7 +275,25 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
     /** The song goes on and off in time, faster at the end. */
     GATE(R.string.dj_now_gate, R.string.dj_now_gate, 28f),
     /** The DJ's own drums on top. */
-    DRUMS(R.string.dj_now_drums, R.string.dj_now_drums, 16f);
+    DRUMS(R.string.dj_now_drums, R.string.dj_now_drums, 16f),
+    /** Scratches a voice over the beat, two bars long. */
+    CUTS(R.string.dj_now_cuts, R.string.dj_now_cuts, 24f),
+    /** Scratches the song itself for a bar. */
+    SCRATCH(R.string.dj_now_scratch, R.string.dj_now_scratch, 28f),
+    /** Plays the last bar again in pieces, in a new order. */
+    JUGGLE(R.string.dj_now_juggle, R.string.dj_now_juggle, 24f),
+    /** Stops the record by hand, and drops it again on the one. */
+    STOP(R.string.dj_now_record_stop, R.string.dj_trick_stop, 30f),
+    /** Two beats backwards. */
+    REVERSE(R.string.dj_now_reverse, R.string.dj_now_reverse, 30f);
+
+    companion object {
+        /** For the buttons: the ones only a skilled DJ can do come first. */
+        val shown = listOf(CUTS, SCRATCH, JUGGLE, STOP, REVERSE, REPLAY).let { it + (entries - it.toSet()) }
+    }
+
+    /** Whether it has to be played from its very beginning to make sense. */
+    val whole get() = roll(from) > 0f || this in listOf(CUTS, SCRATCH, JUGGLE, STOP, REVERSE)
 
     val beats get() = SongParts.PHRASE - from
 
@@ -268,7 +312,10 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
             ECHO -> if (left <= 0f) DjRide(echo = 0.55f, ringOut = true) else DjRide(echo = if (left <= 1f) 0.55f else 0f, reverb = 0.25f * x)
             STUTTER -> DjRide(echo = 0.2f)
             RISE -> DjRide(filter = 0.1f + 0.5f * x, bassOut = if (left <= 4f) 1f else 0f, echo = if (left < 1f) 0.4f else 0f)
-            REPLAY, DRUMS -> DjRide()
+            // The singer makes room for the scratching.
+            CUTS -> DjRide(noVoice = true, cut = 0.22f)
+            STOP -> DjRide(echo = if (left <= 1f) 0.35f else 0f)
+            REPLAY, DRUMS, SCRATCH, JUGGLE, REVERSE -> DjRide()
             GATE -> { val step = if (left > 2f) 0.5f else 0.25f; DjRide(cut = if ((beat % step) < step * 0.6f) 0f else 0.92f) }
         }
     }
@@ -286,9 +333,9 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
 
     /**
      * Written down for the audio thread: the trick ends at [to] ms of the song, with beats of [beat] ms.
-     * [riser] and [kit] are sounds it may use.
+     * [riser], [kit] and [voice] (to scratch) are sounds it may use.
      */
-    internal fun plan(to: Float, beat: Float, extra: List<DjPlan.Hit> = emptyList(), kit: DrumKit? = null, riser: FloatArray? = null): DjPlan {
+    internal fun plan(to: Float, beat: Float, extra: List<DjPlan.Hit> = emptyList(), kit: DrumKit? = null, riser: FloatArray? = null, voice: FloatArray? = null, random: Random = Random.Default): DjPlan {
         val start = to - beats * beat
         fun b(ms: Float) = SongParts.PHRASE + (ms - to) / beat
         // A roll goes on until its length changes.
@@ -303,16 +350,30 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         }
         val hits = extra.toMutableList()
         if (this == RISE && riser != null) {
-            val ms = riser.size * 1000f / PartySfxBoard.SAMPLE_RATE
-            hits += DjPlan.Hit((to - ms).coerceAtLeast(start), riser, 0.4f)
+            hits += riseTo(to, start, riser)
         }
         if (this == DRUMS && kit != null) hits += kit.pattern(start, beat, beats.toInt())
+        if (this == CUTS && voice != null) hits += DjPlan.Hit(start, voice, 0.62f, DjScratch.solo(beat, voice.size * 1000f / PartySfxBoard.SAMPLE_RATE, random))
+        val long = beats * beat
+        val hand = when (this) {
+            SCRATCH -> DjScratch.song(beat, random)
+            JUGGLE -> DjHand.juggle(beat, DjHand.JUGGLES.random(random))
+            STOP -> DjHand.stop(long)
+            REVERSE -> DjHand.reverse(long)
+            else -> null
+        }
         val edges = if (this == GATE) (0..steps).flatMap { val at = start + it * beat / 4; val step = if (beats - it / 4f > 2f) 0.5f else 0.25f; listOf(at, at + step * 0.6f * beat) } else (0..beats.toInt()).map { start + it * beat }
-        return DjPlan(start, to + tail * beat, rolls, hits, cuts = edges + to) { ms -> ride(b(ms)) }
+        return DjPlan(start, to + tail * beat, rolls, hits, moves = listOfNotNull(hand?.let { DjPlan.Move(start, it) }), cuts = edges + to) { ms -> ride(b(ms)) }
     }
 }
 
-/** Short drum sounds of the DJ's own, for [Trick.DRUMS]. */
+/** [riser] so that it's at its top at [to] and doesn't begin before [from], both in ms of the song. */
+internal fun riseTo(to: Float, from: Float, riser: FloatArray): DjPlan.Hit {
+    val room = ((to - from) * PartySfxBoard.SAMPLE_RATE / 1000f).toInt().coerceIn(0, riser.size)
+    return DjPlan.Hit(to - room * 1000f / PartySfxBoard.SAMPLE_RATE, if (room == riser.size) riser else riser.copyOfRange(riser.size - room, riser.size), 0.4f)
+}
+
+/** Recorded drums for the DJ's own beat, for [Trick.DRUMS]. */
 internal class DrumKit(private val kick: FloatArray, private val clap: FloatArray, private val hat: FloatArray) {
     /** [beats] beats from [start]: a kick on each, claps on 2 and 4, hats in between, and a fill at the end. */
     fun pattern(start: Float, beat: Float, beats: Int): List<DjPlan.Hit> = buildList {
@@ -321,12 +382,16 @@ internal class DrumKit(private val kick: FloatArray, private val clap: FloatArra
             val fill = b >= beats - 2
             // Comes in slowly, so it doesn't surprise the singer.
             val loud = (0.5f + b / 8f).coerceAtMost(1f)
-            if (!fill) add(DjPlan.Hit(at, kick, 0.45f * loud))
-            if (b % 2 == 1 && !fill) add(DjPlan.Hit(at, clap, 0.28f * loud))
-            add(DjPlan.Hit(at + beat / 2, hat, 0.22f * loud))
-            if (fill) for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4, clap, 0.16f + 0.05f * i + if (b == beats - 1) 0.08f else 0f))
+            // A slow song gets a hip-hop beat, a fast one a kick on every beat.
+            if (!fill && (beat < SLOW || b % 2 == 0)) add(DjPlan.Hit(at, kick, 0.5f * loud))
+            if (!fill && beat >= SLOW && b % 4 == 1) add(DjPlan.Hit(at + beat / 2, kick, 0.42f * loud))
+            if (b % 2 == 1 && !fill) add(DjPlan.Hit(at, clap, 0.42f * loud))
+            add(DjPlan.Hit(at + beat / 2, hat, 0.25f * loud))
+            if (fill) for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4, clap, 0.20f + 0.06f * i + if (b == beats - 1) 0.08f else 0f))
         }
     }
+
+    private companion object { const val SLOW = 560f }
 }
 
 /** Ways to stop a song that sound like you meant it. */
@@ -334,4 +399,6 @@ enum class Ending(val label: Int, val ms: Long) {
     BRAKE(R.string.dj_end_brake, DjVinyl.BRAKE_MS.toLong()),
     SPIN(R.string.dj_end_spin, DjVinyl.SPIN_MS.toLong()),
     ECHO(R.string.dj_end_echo, 3_000),
+    /** The last beat repeats, shorter and shorter. */
+    LOOP(R.string.dj_end_loop, 4_000),
 }

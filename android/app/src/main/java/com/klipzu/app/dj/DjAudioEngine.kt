@@ -10,7 +10,6 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.media.SoundPool
 import android.os.Build
 import android.os.Process
 import androidx.annotation.OptIn
@@ -33,11 +32,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
-import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -144,9 +140,15 @@ data class DjFxParams(
     val ringOut: Boolean = false,
     /** The sound slowly circles around you (best with earphones). */
     val orbit: Boolean = false,
+    /** One of the famous DJ effects, and how much of it, 0f..1f. */
+    val unit: DjUnit? = null,
+    val unitAmount: Float = 0.6f,
+    /** The song's beat, in ms, and the moment of one of its beats. Effects that move in time go by these. */
+    val beat: Float = 0f,
+    val beatAt: Float = 0f,
 ) {
     val isBypass: Boolean
-        get() = !noVoice && !orbit && !killLow && !killMid && !killHigh &&
+        get() = unit == null && !noVoice && !orbit && !killLow && !killMid && !killHigh &&
             abs(low) < 0.01f && abs(mid) < 0.01f && abs(high) < 0.01f &&
             bassBoost < 0.01f && spatialWidth < 0.01f && abs(filterSweep) < 0.02f &&
             echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f && cut < 0.01f && abs(trim) < 0.05f
@@ -174,11 +176,11 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private var curBass = 0f
     /** Slower than the knobs: how loud a song is becomes known while it already plays. */
     private val volumeAlpha = 1f / (0.4f * sampleRate)
-    private val sweepFilter = Biquad(channels)
+    private val sweep = DjSweep(sampleRate, channels)
+    private val units = DjUnits(sampleRate)
     private val noVoiceLow = Biquad(1).apply { coefs = lowPass(170.0, 0.707, sampleRate) }
     private val noVoiceHigh = Biquad(1).apply { coefs = highPass(7_500.0, 0.707, sampleRate) }
     private var curNoVoice = 0f
-    private var sweepActive = false
     private val limiter = PeakLimiter(sampleRate)
 
     // Tempo-synced stereo echo ring buffer (up to 1.2s)
@@ -212,6 +214,8 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private var curSend = 1f
     private var curOrbit = 0f
     private var orbitPhase = 0.0
+    /** Quicker than the knobs, so cuts have a clean edge. */
+    private val cutAlpha = (1.0 - exp(-1.0 / (0.0025 * sampleRate))).toFloat()
     private val smoothAlpha = (1.0 - exp(-1.0 / (0.012 * sampleRate))).toFloat()
 
     fun configure(p: DjFxParams) {
@@ -227,22 +231,6 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         // Room for what is turned up, so the limiter at the end hardly has to work.
         volume = 10f.pow((p.trim - 0.35f * max(0.0, lowDb).toFloat() - 0.5f * max(0.0, midDb).toFloat() - 0.4f * max(0.0, highDb).toFloat()) / 20f)
 
-        val sw = p.filterSweep.coerceIn(-1f, 1f)
-        if (sw < -0.02f) {
-            // Logarithmic Low-Pass sweep: 14 kHz -> 180 Hz
-            val norm = 1.0 + sw // 0..0.98
-            val cutoff = (180.0 * (14000.0 / 180.0).pow(norm)).coerceIn(180.0, sampleRate * 0.45)
-            sweepFilter.coefs = lowPass(cutoff, 1.35, sampleRate)
-            sweepActive = true
-        } else if (sw > 0.02f) {
-            // Logarithmic High-Pass sweep: 45 Hz -> 5.5 kHz
-            val norm = sw.toDouble()
-            val cutoff = (45.0 * (5500.0 / 45.0).pow(norm)).coerceIn(45.0, sampleRate * 0.42)
-            sweepFilter.coefs = highPass(cutoff, 1.35, sampleRate)
-            sweepActive = true
-        } else {
-            sweepActive = false
-        }
         applied = p
     }
 
@@ -254,15 +242,15 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     }
 
     fun reset() {
-        eqLow.reset(); eqMid.reset(); eqHigh.reset(); punch.reset(); sweepFilter.reset(); noVoiceLow.reset(); noVoiceHigh.reset()
+        eqLow.reset(); eqMid.reset(); eqHigh.reset(); punch.reset(); sweep.reset(); units.reset(); noVoiceLow.reset(); noVoiceHigh.reset()
         echoL.fill(0f); echoR.fill(0f); echoIdx = 0
         flangerL.fill(0f); flangerR.fill(0f); flangerIdx = 0
         hall.reset(); echoSoftL = 0f; echoSoftR = 0f; echoDeepL = 0f; echoDeepR = 0f; curBeat = 0f
         limiter.reset()
     }
 
-    /** [extra]: a mono sound on top, one sample for each frame. */
-    fun process(buf: FloatArray, frames: Int, p: DjFxParams, extra: FloatArray? = null) {
+    /** [extra]: a mono sound on top, one sample for each frame. [songMs]: where in the song [buf] begins, or below 0. */
+    fun process(buf: FloatArray, frames: Int, p: DjFxParams, extra: FloatArray? = null, songMs: Double = -1.0) {
         configure(p)
         val ch = channels
         val bpm = p.bpm.coerceIn(55, 210)
@@ -282,7 +270,8 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             curFlanger += (targetFlanger - curFlanger) * smoothAlpha
             curReverb += (targetReverb - curReverb) * smoothAlpha
             curWidth += (targetWidth - curWidth) * smoothAlpha
-            curCut += (targetCut - curCut) * smoothAlpha
+            curCut += (targetCut - curCut) * cutAlpha
+            if (f % DjSweep.STEP == 0) sweep.turn(p.filterSweep.coerceIn(-1f, 1f))
             curSend += ((if (p.ringOut) 0f else 1f) - curSend) * smoothAlpha
             curOrbit += ((if (p.orbit) 1f else 0f) - curOrbit) * smoothAlpha
             curNoVoice += ((if (p.noVoice) 1f else 0f) - curNoVoice) * smoothAlpha
@@ -295,8 +284,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
                 x = eqLow.step(x, c)
                 x = eqMid.step(x, c)
                 x = eqHigh.step(x, c)
-                if (sweepActive) x = sweepFilter.step(x, c)
-                buf[idx + c] = x.toFloat()
+                buf[idx + c] = if (sweep.on) sweep.step(x.toFloat(), c) else x.toFloat()
             }
 
             var l = buf[idx]
@@ -324,15 +312,25 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
 
             // 3. LFO Jet Flanger
             if (curFlanger > 0.005f) {
-                flangerL[flangerIdx] = l
-                flangerR[flangerIdx] = r
                 val lfo = (0.5 + 0.5 * sin(flangerPhase))
                 flangerPhase += flangerInc
                 if (flangerPhase > 2.0 * PI) flangerPhase -= 2.0 * PI
-                val from = flangerIdx - (sampleRate * (0.0008 + lfo * 0.0045)).toFloat()
-                l = l * (1f - curFlanger * 0.45f) + between(flangerL, from) * (curFlanger * 0.65f)
-                r = r * (1f - curFlanger * 0.45f) + between(flangerR, from) * (curFlanger * 0.65f)
+                // Most of the time near the deep end, where it sounds most like a jet.
+                val from = flangerIdx - (sampleRate * (0.0006 + lfo * lfo * 0.0065)).toFloat()
+                val jetL = between(flangerL, from)
+                val jetR = between(flangerR, from)
+                // What comes out goes in again, or it would only be a faint swish.
+                flangerL[flangerIdx] = (l + jetL * curFlanger * 0.7f).coerceIn(-1.5f, 1.5f)
+                flangerR[flangerIdx] = (r + jetR * curFlanger * 0.7f).coerceIn(-1.5f, 1.5f)
+                l = l * (1f - curFlanger * 0.45f) + jetL * (curFlanger * 0.55f)
+                r = r * (1f - curFlanger * 0.45f) + jetR * (curFlanger * 0.55f)
                 flangerIdx = (flangerIdx + 1) % flangerBufSize
+            }
+
+            if (units.wants(p.unit)) {
+                units.next(l, r, p, if (songMs >= 0) songMs + f * 1000.0 / sampleRate else -1.0)
+                l = units.l
+                r = units.r
             }
 
             // 4. Tempo-Synced Ping-Pong Echo / Delay. A new tempo glides in, like the motor of a tape echo.
@@ -443,7 +441,8 @@ class DjAudioProcessor : BaseAudioProcessor() {
     @Volatile private var takenOver = false
     private var spun = false
     private val fired = HashSet<DjPlan.Hit>()
-    private class Voice(val hit: DjPlan.Hit) { var at = 0.0 }
+    private var move: DjPlan.Move? = null
+    private class Voice(val hit: DjPlan.Hit) { var at = 0.0; var last = 0.0; var loud = 0f; var gate = 0f }
     private val voices = ArrayList<Voice>()
     private var piece = FloatArray(0)
     private var extra = FloatArray(0)
@@ -473,7 +472,7 @@ class DjAudioProcessor : BaseAudioProcessor() {
     /** Another song: no echo or loop of the old one may leak into it. */
     fun newSong() { plan = null; looper.clear(); newSong = true }
 
-    private fun shape(d: DjDsp, v: DjVinyl, buf: FloatArray, frames: Int, p: DjFxParams, extra: FloatArray?) {
+    private fun shape(d: DjDsp, v: DjVinyl, buf: FloatArray, frames: Int, p: DjFxParams, extra: FloatArray?, ms: Double) {
         if (looper.busy()) looper.process(buf, frames, channels)
         if (v.busy()) v.process(buf, frames) else v.remember(buf, frames)
         if (p.isBypass && extra == null) {
@@ -481,7 +480,7 @@ class DjAudioProcessor : BaseAudioProcessor() {
         } else {
             // Old echo and reverb tails must not come back when effects are switched on again.
             if (bypassed) { d.reset(); bypassed = false }
-            d.process(buf, frames, p, extra)
+            d.process(buf, frames, p, extra, ms)
         }
     }
 
@@ -494,6 +493,7 @@ class DjAudioProcessor : BaseAudioProcessor() {
             // Coming in after the moment itself, it's too late to pull the record back.
             spun = false
             fired.clear()
+            if (move != null && todo?.moves?.contains(move) != true) { v.endPlay(); move = null }
             following = todo
         }
         val ch = channels
@@ -512,6 +512,7 @@ class DjAudioProcessor : BaseAudioProcessor() {
                     rolling = roll
                 }
                 if (!spun && todo.spinAt >= 0f && ms >= todo.spinAt - 0.01f) { spun = true; if (ms < todo.spinAt + 100f) v.spinBack() }
+                for (m in todo.moves) if (m !== move && ms >= m.at - 0.01f && ms < m.at + 30f) { move = m; v.play(m.hand) }
                 for (h in todo.hits) if (h.at <= ms + 0.02f && h.at > ms - 30f && fired.add(h)) voices += Voice(h)
             }
             System.arraycopy(buf, f * ch, piece, 0, n * ch)
@@ -520,6 +521,20 @@ class DjAudioProcessor : BaseAudioProcessor() {
                 val step = PartySfxBoard.SAMPLE_RATE.toDouble() / sampleRate
                 voices.removeAll { s ->
                     val pcm = s.hit.pcm
+                    val hand = s.hit.hand
+                    if (hand != null) {
+                        for (i in 0 until n) {
+                            val t = s.at * 1000 / sampleRate
+                            val place = hand.placeAt(t) / 1000 * PartySfxBoard.SAMPLE_RATE
+                            val speed = place - s.last
+                            s.last = place
+                            s.loud += (DjScratch.loudness(speed / step) - s.loud) * 0.01f
+                            s.gate += ((if (hand.openAt(t) && t < hand.ms) 1f else 0f) - s.gate) * 0.015f
+                            if (s.gate * s.loud > 0.0005f) x[i] += DjNeedle.read(pcm, pcm.size, 1, 0, place, speed, 0, pcm.size - 1L) * s.loud * s.gate * s.hit.gain
+                            s.at += 1
+                        }
+                        return@removeAll s.at * 1000 / sampleRate > hand.ms + 20
+                    }
                     for (i in 0 until n) {
                         val k = s.at.toInt()
                         if (k >= pcm.size) break
@@ -529,7 +544,7 @@ class DjAudioProcessor : BaseAudioProcessor() {
                     s.at >= pcm.size
                 }
             }
-            shape(d, v, piece, n, todo?.at(ms)?.on(p) ?: p, more)
+            shape(d, v, piece, n, todo?.at(ms)?.on(p) ?: p, more, ms.toDouble())
             System.arraycopy(piece, 0, buf, f * ch, n * ch)
             f += n
         }
@@ -605,7 +620,7 @@ class DjAudioProcessor : BaseAudioProcessor() {
             return
         }
         if ((todo != null || following != null || voices.isNotEmpty()) && songUs >= 0) follow(todo, d, v, buf, frames, p)
-        else shape(d, v, buf, frames, p, null)
+        else shape(d, v, buf, frames, p, null, songUs / 1000.0)
         var top = 0f
         for (i in 0 until samples step 8) top = max(top, abs(buf[i]))
         level = top
@@ -687,172 +702,6 @@ class DeckSink(sink: AudioSink, private val deck: DjAudioProcessor, private vara
     override fun reset() { super.reset(); feeds.forEach { it.onJump() } }
 
     private companion object { const val PLAYER_ZERO_US = 1_000_000_000_000L }
-}
-
-/**
- * Ultra-low-latency hardware-mixed Party SFX soundboard using Android [SoundPool].
- * Pre-synthesizes all offline party SFX pads to local cache WAVs at startup so tapping ANY pad
- * triggers in <15ms with full polyphony (zero AudioTrack allocation lag!).
- */
-class PartySfxBoard(
-    context: Context,
-    /** Gets the sound of every pad you tap, for recording the mix. */
-    private val onPlayed: (pcm: FloatArray, volume: Float) -> Unit = { _, _ -> },
-) {
-    enum class Group(val label: Int) { HYPE(R.string.dj_pads_hype), FUNNY(R.string.dj_pads_funny), TREND(R.string.dj_pads_trend) }
-
-    /** The names are written the way DJs and memes write them, the same in every language. */
-    enum class Pad(val label: String, val tag: String, val group: Group) {
-        AIRHORN("Airhorn", "HYPE", Group.HYPE),
-        SUB_DROP("Sub Drop", "808", Group.HYPE),
-        RISER("Riser", "BUILD", Group.HYPE),
-        LASER("Laser", "ZAP", Group.HYPE),
-        SCRATCH("Scratch", "VINYL", Group.HYPE),
-        SIREN("Dub Siren", "PARTY", Group.HYPE),
-        KICK("Club Kick", "BOOM", Group.HYPE),
-        CLAP("Crowd Clap", "SNAP", Group.HYPE),
-        CHEER("Crowd Cheer", "WOOO", Group.HYPE),
-        DRUM_ROLL("Drum Roll", "TRRR", Group.HYPE),
-        TRUCK_HORN("Truck Horn", "POT POT", Group.HYPE),
-        IMPACT("Impact", "DROP", Group.HYPE),
-
-        TROMBONE("Sad Trombone", "WOMP", Group.FUNNY),
-        RIMSHOT("Rimshot", "BA DUM", Group.FUNNY),
-        BOING("Boing", "SPRING", Group.FUNNY),
-        CRICKETS("Crickets", "AWKWARD", Group.FUNNY),
-        BUZZER("Wrong", "EHHH", Group.FUNNY),
-        DING("Correct", "DING", Group.FUNNY),
-        QUACK("Quack", "DUCK", Group.FUNNY),
-        FART("Oops", "PFFT", Group.FUNNY),
-
-        MEME_BOOM("Meme Boom", "BRUH", Group.TREND),
-        SUSPENSE("Dun Dun Dun", "DRAMA", Group.TREND),
-        TRIPLE_HORN("Horn x3", "MLG", Group.TREND),
-        COWBELL("Cowbell", "PHONK", Group.TREND),
-        LEVEL_UP("Level Up", "GAME", Group.TREND),
-        SLIDE("Slide Down", "WHEEE", Group.TREND),
-        GLITCH("Glitch", "BZZT", Group.TREND),
-        HEARTBEAT("Heartbeat", "LUB DUB", Group.TREND),
-    }
-
-    private val appContext = context.applicationContext
-    private val soundPool: SoundPool = SoundPool.Builder()
-        .setMaxStreams(8)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-        )
-        .build()
-
-    private val soundIds = ConcurrentHashMap<Pad, Int>()
-    private val loadedIds = ConcurrentHashMap.newKeySet<Int>()
-    private val sounds = ConcurrentHashMap<Pad, FloatArray>()
-
-    init {
-        soundPool.setOnLoadCompleteListener { _, sampleId, status ->
-            if (status == 0) loadedIds.add(sampleId)
-        }
-    }
-
-    /** Pre-synthesizes & loads all pads into SoundPool on IO thread so every tap is instantaneous. */
-    fun warmup(scope: CoroutineScope) {
-        scope.launch(Dispatchers.IO) {
-            val dir = File(appContext.cacheDir, "dj_sfx_v3").apply { mkdirs() }
-            File(appContext.cacheDir, "dj_sfx_v2").deleteRecursively()
-            Pad.entries.forEach { pad ->
-                val wav = File(dir, "${pad.name.lowercase()}.wav")
-                if (!wav.exists() || wav.length() < 100L) {
-                    val pcm = PadSounds.make(pad)
-                    writeWav(wav, pcm, SAMPLE_RATE)
-                }
-                readWav(wav)?.let { sounds[pad] = it }
-                val sid = runCatching { soundPool.load(wav.absolutePath, 1) }.getOrDefault(0)
-                if (sid != 0) soundIds[pad] = sid
-            }
-            drums = DrumKit(sounds[Pad.KICK] ?: return@launch, sounds[Pad.CLAP] ?: return@launch, PadSounds.hat())
-        }
-    }
-
-    /** Triggers [pad] immediately (<15ms latency, supports overlapping rapid taps). */
-    fun trigger(pad: Pad, volume: Float = 0.92f) {
-        val sid = soundIds[pad] ?: return
-        val v = volume.coerceIn(0f, 1f)
-        val pcm = sounds[pad]
-        if ((device != null || inCall) && pcm != null) playOn(pcm, v) else soundPool.play(sid, v, v, 1, 0, 1.0f)
-        sounds[pad]?.let { onPlayed(it, v) }
-    }
-
-    /** The speaker you chose for the music, or null for the one Android picks. */
-    @Volatile internal var device: AudioDeviceInfo? = null
-    @Volatile internal var inCall = false
-
-    /** A SoundPool always plays where Android wants. */
-    private fun playOn(pcm: FloatArray, volume: Float) {
-        val track = runCatching {
-            AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder().setUsage(if (inCall) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-                )
-                .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
-        }.getOrNull() ?: return
-        track.write(ShortArray(pcm.size) { (pcm[it].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort() }, 0, pcm.size)
-        track.setVolume(volume)
-        device?.let { track.setPreferredDevice(it) }
-        runCatching { track.play() }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ track.release() }, pcm.size * 1000L / SAMPLE_RATE + 800)
-    }
-
-    /** The sound itself, for playing it inside a song. Null until it's ready. */
-    internal fun pcm(pad: Pad): FloatArray? = sounds[pad]
-
-    /** Drums for the DJ's own beat, or null until they're ready. */
-    internal val kit: DrumKit? get() = drums
-
-    @Volatile private var drums: DrumKit? = null
-
-    fun release() {
-        runCatching { soundPool.release() }
-        soundIds.clear()
-        loadedIds.clear()
-    }
-
-    companion object {
-        const val SAMPLE_RATE = 44_100
-
-        private fun readWav(file: File): FloatArray? = runCatching {
-            val b = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
-            FloatArray((b.capacity() - 44) / 2) { b.getShort(44 + it * 2) / 32768f }
-        }.getOrNull()
-
-        private fun writeWav(file: File, pcm: ShortArray, sampleRate: Int) {
-            val dataBytes = pcm.size * 2
-            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-                put("RIFF".toByteArray(Charsets.US_ASCII))
-                putInt(36 + dataBytes)
-                put("WAVE".toByteArray(Charsets.US_ASCII))
-                put("fmt ".toByteArray(Charsets.US_ASCII))
-                putInt(16) // PCM chunk size
-                putShort(1) // AudioFormat = PCM
-                putShort(1) // Mono
-                putInt(sampleRate)
-                putInt(sampleRate * 2) // ByteRate
-                putShort(2) // BlockAlign
-                putShort(16) // BitsPerSample
-                put("data".toByteArray(Charsets.US_ASCII))
-                putInt(dataBytes)
-            }.array()
-            val body = ByteBuffer.allocate(dataBytes).order(ByteOrder.LITTLE_ENDIAN)
-            for (s in pcm) body.putShort(s)
-            FileOutputStream(file).use { out ->
-                out.write(header)
-                out.write(body.array())
-            }
-        }
-    }
 }
 
 /** Represents a real Android audio input or output device (Phone Mic, Bluetooth/EarPods, Wired, USB). */
