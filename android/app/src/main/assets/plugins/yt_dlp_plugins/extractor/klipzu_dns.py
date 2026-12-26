@@ -14,24 +14,39 @@
 import ipaddress
 import json
 import os
+import re
 import socket
 import ssl
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 _CONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'klipzu_dns.json')
 _LOG = os.path.join(os.path.dirname(_CONFIG), 'klipzu_dns_used.txt')
+_HOST_RE = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$')
+
+
+_mode_cache = (None, None, 'fallback')
 
 
 def _mode():
+    global _mode_cache
+    cfg = _CONFIG
     try:
-        with open(_CONFIG) as f:
-            return json.load(f).get('mode', 'fallback')
+        st = os.stat(cfg)
+        key = (cfg, st.st_mtime_ns, st.st_size)
+        if _mode_cache[0] == key:
+            return _mode_cache[2]
+        with open(cfg) as f:
+            mode = json.load(f).get('mode', 'fallback')
+        _mode_cache = (key, st.st_mtime_ns, mode)
+        return mode
     except Exception:
         return 'fallback'
 
 
+_SSL_CTX = ssl.create_default_context()
 _orig = socket.getaddrinfo
 _cache = {}
 _lock = threading.Lock()
@@ -49,6 +64,10 @@ def _is_ip(host):
         return False
 
 
+def _is_valid_host(host):
+    return bool(host) and len(host) <= 253 and _HOST_RE.match(host) is not None
+
+
 def _sinkhole(results):
     # 0.0.0.0, 127.x, private ranges: a provider's "blocked" answer, never a real public site.
     for r in results:
@@ -62,22 +81,32 @@ def _sinkhole(results):
 
 
 def _doh(host, rtype):
-    key = (host, rtype)
+    if not _is_valid_host(host):
+        return None
+    norm = host.rstrip('.').lower()
+    key = (norm, rtype)
     with _lock:
         hit = _cache.get(key)
         if hit and hit[0] > time.time():
             return hit[1]
-    ctx = ssl.create_default_context()
+    encoded = urllib.parse.quote(norm, safe='')
     want = 1 if rtype == 'A' else 28
     for url, headers in _SERVERS:
         try:
-            req = urllib.request.Request(url.format(host, rtype), headers=headers)
-            with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
+            req = urllib.request.Request(url.format(encoded, rtype), headers=headers)
+            with urllib.request.urlopen(req, timeout=6, context=_SSL_CTX) as resp:
                 data = json.loads(resp.read().decode())
-            ips = [a['data'] for a in data.get('Answer', []) if a.get('type') == want]
-            if ips or data.get('Status') == 0:
-                ttl = min([a.get('TTL', 300) for a in data.get('Answer', [])] or [300])
+            answers = data.get('Answer')
+            if not answers:
+                if data.get('Status') == 0:
+                    continue
+                continue
+            ips = [a['data'] for a in answers if a.get('type') == want and a.get('data')]
+            if ips:
+                ttl = min([a.get('TTL', 300) for a in answers] or [300])
                 with _lock:
+                    if len(_cache) > 512:
+                        _cache.clear()
                     _cache[key] = (time.time() + max(ttl, 60), ips)
                 return ips
         except Exception:
@@ -102,7 +131,7 @@ def _resolve_doh(host, port, family, type, proto, flags):
     if out:
         try:
             with open(_LOG, 'a') as f:
-                f.write(host + '\n')
+                f.write(host.rstrip('.').lower() + '\n')
         except Exception:
             pass
     return out or None

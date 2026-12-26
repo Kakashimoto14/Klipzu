@@ -30,6 +30,8 @@ class SecondSpeaker(context: Context) {
     /** How much later (ms) this speaker should sound, for when the two are not quite together. */
     @Volatile var later = 0
     @Volatile private var run: MixRecorder.Run? = null
+    private var playThread: Thread? = null
+    @Volatile private var activeTrack: AudioTrack? = null
 
     fun run(): MixRecorder.Run? = run
 
@@ -54,10 +56,12 @@ class SecondSpeaker(context: Context) {
         val began = System.nanoTime()
         val r = MixRecorder.Run(timeline) { ((System.nanoTime() - began) * 1e-9 * rate).toLong() }
         run = r
+        activeTrack = track
         playing = device.id
-        thread(name = "second-speaker") {
+        playThread = thread(name = "second-speaker") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             try { play(track, r) { began + (it * 1e9 / rate).toLong() } } catch (e: Exception) { Log.w("KlipzuDj", "the second speaker stopped", e) } finally {
+                if (activeTrack === track) activeTrack = null
                 runCatching { track.stop() }
                 track.release()
             }
@@ -99,5 +103,14 @@ class SecondSpeaker(context: Context) {
     fun stop() {
         run = null
         playing = null
+        val tr = activeTrack
+        activeTrack = null
+        runCatching { tr?.stop() }
+        val t = playThread
+        playThread = null
+        if (t != null && t !== Thread.currentThread()) {
+            t.interrupt()
+            runCatching { t.join(150) }
+        }
     }
 }

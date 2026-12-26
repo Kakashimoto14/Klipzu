@@ -66,7 +66,7 @@ object MediaVerifier {
                         ErrorKind.INVALID_MEDIA,
                     )
                 }
-                if (container in setOf("jpeg", "png", "webp", "gif")) {
+                if (container in setOf("jpeg", "png", "webp", "gif", "heif")) {
                     return Result.Invalid(
                         "Downloaded an image ($container) instead of a video.",
                         ErrorKind.INVALID_MEDIA,
@@ -86,7 +86,7 @@ object MediaVerifier {
                         ErrorKind.INVALID_MEDIA,
                     )
                 }
-                if (container in setOf("jpeg", "png", "webp", "gif")) {
+                if (container in setOf("jpeg", "png", "webp", "gif", "heif")) {
                     return Result.Invalid(
                         "Downloaded an image ($container) instead of audio.",
                         ErrorKind.INVALID_MEDIA,
@@ -185,9 +185,12 @@ object MediaVerifier {
             }
         }.getOrElse { err ->
             // In local JVM unit tests MediaExtractor throws RuntimeException("Method ... not mocked").
-            // On real Android devices, IOException/IllegalStateException means corrupt container.
+            // On Android < 29, MediaExtractor lacks built-in demuxers for FLV/OGG/Opus even when valid.
             val msg = err.message.orEmpty()
-            if (msg.contains("not mocked", ignoreCase = true) || err is UnsatisfiedLinkError) {
+            val extLower = file.extension.lowercase()
+            val legacyContainer = android.os.Build.VERSION.SDK_INT < 29 &&
+                (extLower in setOf("flv", "ogg", "opus") || basic.detectedFormat in setOf("flv", "ogg"))
+            if (msg.contains("not mocked", ignoreCase = true) || err is UnsatisfiedLinkError || legacyContainer) {
                 basic
             } else {
                 Result.Invalid(
@@ -198,14 +201,23 @@ object MediaVerifier {
         }
     }
 
+    private val HEIF_IMAGE_BRANDS = setOf("heic", "heix", "heim", "heis", "mif1", "msf1", "avif", "avis")
+
     /** Detects common video, audio, and image container magic bytes. */
     fun detectContainer(header: ByteArray): String? {
         if (header.size < 4) return null
 
-        // ISO Base Media File Format (MP4, M4A, M4V, MOV, 3GP, HEIC): bytes 4..7 == "ftyp" / "moov" / "mdat" / "wide" / "free"
+        // ISO Base Media File Format (MP4, M4A, M4V, MOV, 3GP, HEIC/AVIF): bytes 4..7 == "ftyp" / "moov" / ...
         if (header.size >= 8) {
             val box = String(header, 4, 4, Charsets.ISO_8859_1)
-            if (box in setOf("ftyp", "moov", "mdat", "wide", "free", "skip", "pnot")) {
+            if (box == "ftyp") {
+                if (header.size >= 12) {
+                    val brand = String(header, 8, 4, Charsets.ISO_8859_1).lowercase()
+                    if (brand in HEIF_IMAGE_BRANDS) return "heif"
+                }
+                return "mp4"
+            }
+            if (box in setOf("moov", "mdat", "wide", "free", "skip", "pnot")) {
                 return "mp4"
             }
         }
@@ -279,13 +291,18 @@ object MediaVerifier {
             return "ts"
         }
 
+        // Reject UTF-16 LE BOM (FF FE) before checking raw MPEG/ADTS frame sync.
+        if (header[0] == 0xFF.toByte() && header[1] == 0xFE.toByte()) {
+            return null
+        }
+
         // Raw MP3 / AAC ADTS frame sync (FF Ex / FF Fx), allowing leading zero padding
         var i = 0
         while (i < header.size - 1 && header[i] == 0.toByte() && i < 1024) i++
         if (i < header.size - 1) {
             val b0 = header[i].toInt() and 0xFF
             val b1 = header[i + 1].toInt() and 0xFF
-            if (b0 == 0xFF && (b1 and 0xE0) == 0xE0 && b1 != 0xFF) {
+            if (b0 == 0xFF && (b1 and 0xE0) == 0xE0 && b1 != 0xFF && b1 != 0xFE) {
                 return "mp3/aac"
             }
         }
@@ -294,6 +311,10 @@ object MediaVerifier {
     }
 
     private fun extractLeadingText(header: ByteArray): String {
+        if (header.size >= 2 && header[0] == 0xFF.toByte() && header[1] == 0xFE.toByte()) {
+            val sliceLen = ((header.size - 2).coerceAtMost(512) and 1.inv())
+            return if (sliceLen > 0) String(header, 2, sliceLen, Charsets.UTF_16LE).trimStart() else ""
+        }
         var offset = 0
         if (header.size >= 3 &&
             header[0] == 0xEF.toByte() && header[1] == 0xBB.toByte() && header[2] == 0xBF.toByte()

@@ -9,6 +9,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -43,7 +44,14 @@ interface DownloadDao {
     suspend fun upsert(items: List<DownloadEntity>)
 
     @Query("DELETE FROM downloads WHERE id IN (:ids)")
-    suspend fun delete(ids: List<String>)
+    suspend fun deleteChunk(ids: List<String>)
+
+    /** Chunked in batches of 500 so >999-item deletes never hit Android 7–10 SQLite's bind limit. */
+    @Transaction
+    suspend fun delete(ids: List<String>) {
+        if (ids.isEmpty()) return
+        ids.chunked(500).forEach { deleteChunk(it) }
+    }
 
     @Query("SELECT * FROM downloads WHERE status IN (:statuses) ORDER BY createdAt ASC")
     suspend fun withStatus(statuses: List<String>): List<DownloadEntity>
@@ -99,6 +107,9 @@ interface PlaylistDao {
     @Upsert
     suspend fun savePlaylist(p: PlaylistEntity): Long
 
+    @Query("UPDATE playlists SET name = :name WHERE id = :id")
+    suspend fun renamePlaylist(id: Long, name: String)
+
     @Query("DELETE FROM playlists WHERE id = :id")
     suspend fun deletePlaylist(id: Long)
 
@@ -111,8 +122,15 @@ interface PlaylistDao {
     @Upsert
     suspend fun addItem(item: PlaylistItemEntity)
 
+    @Transaction
+    @Upsert
+    suspend fun addItems(items: List<PlaylistItemEntity>)
+
     @Query("DELETE FROM playlist_items WHERE playlistId = :id AND uri = :uri")
     suspend fun removeItem(id: Long, uri: String)
+
+    @Query("DELETE FROM playlist_items WHERE uri = :uri")
+    suspend fun removeUriFromAll(uri: String)
 }
 
 /** Files from elsewhere on the phone that you added to the Library yourself. */
@@ -128,7 +146,14 @@ interface ImportedDao {
     suspend fun add(items: List<ImportedEntity>)
 
     @Query("DELETE FROM imported WHERE uri IN (:uris)")
-    suspend fun remove(uris: List<String>)
+    suspend fun removeChunk(uris: List<String>)
+
+    /** Chunked in batches of 500 so large batches never hit Android 7–10 SQLite's bind limit. */
+    @Transaction
+    suspend fun remove(uris: List<String>) {
+        if (uris.isEmpty()) return
+        uris.chunked(500).forEach { removeChunk(it) }
+    }
 }
 
 @Database(

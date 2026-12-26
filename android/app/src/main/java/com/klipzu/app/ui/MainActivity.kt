@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -33,11 +34,11 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import com.klipzu.app.R
 import com.klipzu.app.download.Downloads
 import com.klipzu.app.library.LibraryScreen
 import com.klipzu.app.library.LibraryViewModel
-import com.klipzu.app.music.MusicScreen
 import com.klipzu.app.music.MiniPlayer
 import com.klipzu.app.music.MusicPlayer
 import androidx.compose.material3.Badge
@@ -57,10 +58,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.klipzu.app.data.AppSettings
 import com.klipzu.app.data.History
@@ -98,25 +103,47 @@ class MainActivity : ComponentActivity() {
     private val library: LibraryViewModel by viewModels()
     private val tab = mutableStateOf(Tab.HOME)
     private val nowPlaying = mutableStateOf(false)
+    private val appSettings = mutableStateOf<AppSettings?>(null)
+    @Volatile private var settingsReady = false
     private var pasteOnFocus = false
+    private var checkClipboardOnFocus = false
     private lateinit var settings: Settings
 
+    private val processObserver = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            checkClipboardOnFocus = true
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
+        splash.setKeepOnScreenCondition { !settingsReady }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         settings = Settings(applicationContext)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(processObserver)
+        lifecycleScope.launch {
+            settings.flow.collect { s ->
+                appSettings.value = s
+                settingsReady = true
+            }
+        }
         savedInstanceState?.getString(EXTRA_TAB)?.let { Tab.of(it) }?.let { tab.value = it }
         if (savedInstanceState != null) nowPlaying.value = savedInstanceState.getBoolean("now_playing", false)
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
-            val s by settings.flow.collectAsState(initial = AppSettings())
+            val s = appSettings.value ?: return@setContent
             KlipzuTheme(s.theme, s.dynamicColor, s.accent) {
                 Root(vm = vm, library = library, settings = settings, tab = tab.value, onTab = { tab.value = it }, nowPlaying = nowPlaying.value, onNowPlaying = { nowPlaying.value = it })
             }
         }
         backgroundChecks()
+    }
+
+    override fun onDestroy() {
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(processObserver)
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -133,18 +160,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
         // Android only lets an app read the clipboard while it has focus.
-        if (hasFocus && pasteOnFocus) {
+        if (pasteOnFocus) {
             pasteOnFocus = false
+            checkClipboardOnFocus = false
             val cm = getSystemService(ClipboardManager::class.java)
             val text = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
             if (!text.isNullOrBlank()) { vm.setInput(text); vm.analyze(text) }
             return
         }
-        if (hasFocus) {
-            val cm = getSystemService(ClipboardManager::class.java)
-            val text = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
-            vm.onClipboard(text)
+        if (checkClipboardOnFocus) {
+            checkClipboardOnFocus = false
+            val s = appSettings.value
+            if (s != null && !s.clipboardSuggest && !s.clipboardAutoAnalyze && !s.clipboardAutoDownload) return
+            lifecycleScope.launch {
+                val cur = s ?: settings.current()
+                if (!cur.clipboardSuggest && !cur.clipboardAutoAnalyze && !cur.clipboardAutoDownload) return@launch
+                if (!hasWindowFocus()) return@launch
+                val cm = getSystemService(ClipboardManager::class.java)
+                val text = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() }.getOrNull()
+                vm.onClipboard(text)
+            }
         }
     }
 
@@ -161,21 +198,36 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
-        Tab.of(intent.getStringExtra(EXTRA_TAB))?.let { tab.value = it; if (intent.getStringExtra(EXTRA_TAB) == "music") nowPlaying.value = true }
+        val extraTab = intent.getStringExtra(EXTRA_TAB)
+        Tab.of(extraTab)?.let {
+            tab.value = it
+            nowPlaying.value = extraTab == "music"
+        }
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
                 if (!text.isNullOrBlank()) {
                     tab.value = Tab.HOME
+                    nowPlaying.value = false
                     vm.onShared(text)
                 }
             }
-            Intent.ACTION_VIEW -> intent.dataString?.let { tab.value = Tab.HOME; vm.onShared(it) }
+            Intent.ACTION_VIEW -> intent.dataString?.let {
+                tab.value = Tab.HOME
+                nowPlaying.value = false
+                vm.onShared(it)
+            }
             Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.takeIf { it.isNotBlank() }?.let {
-                tab.value = Tab.HOME; vm.onShared(it)
+                tab.value = Tab.HOME
+                nowPlaying.value = false
+                vm.onShared(it)
             }
             // App shortcut: the clipboard can only be read once the window has focus.
-            ACTION_PASTE -> { tab.value = Tab.HOME; pasteOnFocus = true }
+            ACTION_PASTE -> {
+                tab.value = Tab.HOME
+                nowPlaying.value = false
+                pasteOnFocus = true
+            }
         }
         // Don't replay the share after rotation or process restore.
         intent.action = Intent.ACTION_MAIN
@@ -209,9 +261,12 @@ private fun Root(
     val context = androidx.compose.ui.platform.LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val stateHolder = rememberSaveableStateHolder()
     val items by History.items.collectAsState()
     val active = items.count { it.isActive }
     val view = stringResource(R.string.view)
+
+    BackHandler(enabled = tab != Tab.HOME) { onTab(Tab.HOME) }
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     fun askNotifications() {
@@ -250,14 +305,14 @@ private fun Root(
                 item(
                     selected = t == tab,
                     onClick = { onTab(t) },
-                    label = { Text(label, maxLines = 1) },
+                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         if (t == Tab.DOWNLOADS && active > 0) {
                             BadgedBox(badge = { Badge { Text("$active") } }) {
-                                Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = label)
+                                Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = null)
                             }
                         } else {
-                            Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = label)
+                            Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = null)
                         }
                     },
                 )
@@ -286,15 +341,17 @@ private fun Root(
                     },
                     label = "tab",
                 ) { current ->
-                    when (current) {
-                        Tab.HOME -> HomeScreen(
-                            vm = vm,
-                            onOpenUpdate = { onTab(Tab.SETTINGS) },
-                            onDownloadStarted = { askNotifications() },
-                        )
-                        Tab.DOWNLOADS -> DownloadsScreen()
-                        Tab.LIBRARY -> LibraryScreen(library, nowPlaying, onNowPlaying)
-                        Tab.SETTINGS -> SettingsScreen(settings)
+                    stateHolder.SaveableStateProvider(current.key) {
+                        when (current) {
+                            Tab.HOME -> HomeScreen(
+                                vm = vm,
+                                onOpenUpdate = { onTab(Tab.SETTINGS) },
+                                onDownloadStarted = { askNotifications() },
+                            )
+                            Tab.DOWNLOADS -> DownloadsScreen()
+                            Tab.LIBRARY -> LibraryScreen(library, nowPlaying, onNowPlaying)
+                            Tab.SETTINGS -> SettingsScreen(settings)
+                        }
                     }
                 }
             }

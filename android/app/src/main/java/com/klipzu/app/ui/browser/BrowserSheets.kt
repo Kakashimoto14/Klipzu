@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +65,8 @@ import com.klipzu.app.engine.Quality
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.components.Pill
 import com.klipzu.app.ui.theme.Space
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** How much Shields stopped on the page that is open. */
 internal class ShieldCounts(val ads: Int, val popups: Int, val hidden: Int)
@@ -103,11 +106,18 @@ internal fun InBrowserDownloadSheet(
                     modifier = Modifier.align(Alignment.Center).size(26.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 )
-                val thumbModel: Any? = remember(media.thumbnail) {
+                val thumbModel by produceState<Any?>(
+                    initialValue = media.thumbnail?.takeUnless { it.startsWith("data:image/", ignoreCase = true) },
+                    key1 = media.thumbnail,
+                ) {
                     val t = media.thumbnail
-                    if (t != null && t.startsWith("data:image/", ignoreCase = true) && t.contains("base64,")) {
-                        runCatching { android.util.Base64.decode(t.substringAfter("base64,"), android.util.Base64.DEFAULT) }.getOrNull()
-                    } else t
+                    value = if (t != null && t.startsWith("data:image/", ignoreCase = true) && t.contains("base64,")) {
+                        withContext(Dispatchers.Default) {
+                            runCatching { android.util.Base64.decode(t.substringAfter("base64,"), android.util.Base64.DEFAULT) }.getOrNull()
+                        }
+                    } else {
+                        t
+                    }
                 }
                 if (thumbModel != null) {
                     AsyncImage(
@@ -299,7 +309,11 @@ internal fun CandidatePickerSheet(
                         modifier = Modifier.fillMaxWidth().clickable { onPickCandidate(cand) },
                     ) {
                         Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(
+                                if (cand.kind == MediaCandidateEngine.Kind.AUDIO) Icons.Rounded.MusicNote else Icons.Rounded.Download,
+                                null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Column(Modifier.weight(1f)) {
                                 Text(cand.displayLabel(LocalContext.current), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(cand.mimeType ?: stringResource(R.string.br_stream), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -110,13 +111,13 @@ fun SearchPill(
     onSearch: () -> Unit = {},
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth().height(46.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = hairlineBorder(),
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = if (value.isNotEmpty()) 4.dp else 14.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -129,7 +130,7 @@ fun SearchPill(
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
                 decorationBox = { inner ->
                     if (value.isEmpty()) {
                         Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -138,8 +139,8 @@ fun SearchPill(
                 },
             )
             if (value.isNotEmpty()) {
-                IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.Close, stringResource(R.string.clear), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.clear), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

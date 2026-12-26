@@ -311,7 +311,7 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
             DjButton(
                 { if (d.track == null) actions.pick(d) else mixer.togglePlay(d) }, Modifier.weight(1.1f),
                 icon = if (d.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                description = stringResource(R.string.music_play), on = d.isPlaying, accent = d.accent,
+                description = stringResource(if (d.isPlaying) R.string.pause else R.string.music_play), on = d.isPlaying, accent = d.accent,
             )
             DjButton({ if (!mixer.sync(d)) actions.say(R.string.dj_sync_unknown) }, Modifier.weight(1f), stringResource(R.string.dj_sync), on = d.synced, accent = d.accent, enabled = d.track != null)
         }
@@ -394,6 +394,10 @@ private fun TricksPanel(mixer: DjMixer) {
     val playing = mixer.a.isPlaying || mixer.b.isPlaying
     val accent = MaterialTheme.colorScheme.primary
     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SwitchRow(stringResource(R.string.dj_beat_layer), stringResource(R.string.dj_beat_layer_desc), mixer.beatLayer) {
+            tick()
+            mixer.toggleBeatLayer(it)
+        }
         PanelLabel(stringResource(R.string.dj_tricks_hint))
         Trick.shown.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -483,7 +487,7 @@ private fun LoopsPanel(d: Deck, mixer: DjMixer, say: (Int) -> Unit, modifier: Mo
 }
 
 @Composable
-private fun TempoSlider(d: Deck, mixer: DjMixer, enabled: Boolean) = DjSlider(d.speed, { mixer.changeTempo(d, (it * 200).roundToInt() / 200f) }, d.accent, stringResource(R.string.dj_tempo), 0.5f..1.5f, enabled)
+private fun TempoSlider(d: Deck, mixer: DjMixer, enabled: Boolean) = DjSlider(d.speed, { mixer.changeTempo(d, (it * 200).roundToInt() / 200f) }, d.accent, stringResource(R.string.dj_tempo), 0.5f..2.0f, enabled)
 
 @Composable
 private fun DjSlider(value: Float, onChange: (Float) -> Unit, accent: Color, description: String, range: ClosedFloatingPointRange<Float> = 0f..1f, enabled: Boolean = true, modifier: Modifier = Modifier.fillMaxWidth()) {
@@ -588,7 +592,7 @@ private fun PadsPanel(mixer: DjMixer, actions: DjActions) {
     var group by rememberSaveable { mutableStateOf(PartySfxBoard.Group.HYPE) }
     var changing by remember { mutableStateOf<MySound?>(null) }
     val accent = MaterialTheme.colorScheme.primary
-    LaunchedEffect(group, pads.mine.all.size) { pads.prepare(group) }
+    LaunchedEffect(group, pads.mine.all.map { it.id to it.loops }) { pads.prepare(group) }
     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PartySfxBoard.Group.entries.forEach { g -> Chip(stringResource(g.label), group == g, accent) { group = g } }
@@ -625,19 +629,30 @@ private fun <T> PadGrid(all: List<T>, pad: @Composable (Int, T, Modifier) -> Uni
 /** Name, repeat or remove one of your own sounds. */
 @Composable
 private fun ChangeSound(pads: PartySfxBoard, sound: MySound, onDone: () -> Unit) {
-    var name by remember { mutableStateOf(sound.name) }
-    var loops by remember { mutableStateOf(sound.loops) }
+    var name by remember(sound.id) { mutableStateOf(sound.name) }
+    var loops by remember(sound.id) { mutableStateOf(sound.loops) }
+    var confirmRemove by remember(sound.id) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text(stringResource(R.string.dj_mine_change)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.dj_mine_name)) })
+                OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.dj_mine_name)) })
                 SwitchRow(stringResource(R.string.dj_mine_loop), stringResource(R.string.dj_mine_loop_desc), loops) { loops = it }
+                TextButton(
+                    onClick = {
+                        if (confirmRemove) { pads.remove(sound); onDone() } else confirmRemove = true
+                    },
+                ) {
+                    Text(
+                        stringResource(if (confirmRemove) R.string.delete else R.string.remove),
+                        color = Color(0xFFFF7B72),
+                    )
+                }
             }
         },
         confirmButton = { TextButton({ pads.mine.change(sound, name, loops); onDone() }) { Text(stringResource(R.string.save)) } },
-        dismissButton = { TextButton({ pads.remove(sound); onDone() }) { Text(stringResource(R.string.remove)) } },
+        dismissButton = { TextButton(onDone) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -778,16 +793,16 @@ private val SongRow = 56.dp
 private fun UpNext(mixer: DjMixer, songs: List<DjTrack>) {
     val row = with(LocalDensity.current) { SongRow.toPx() }
     val haptic = LocalHapticFeedback.current
-    var held by remember { mutableStateOf<android.net.Uri?>(null) }
+    var held by remember { mutableStateOf<Long?>(null) }
     var moved by remember { mutableFloatStateOf(0f) }
     val now by rememberUpdatedState(songs)
     fun target(from: Int) = (from + (moved / row).roundToInt()).coerceIn(now.indices)
     // The song may start while your finger is on it.
-    val from = songs.indexOfFirst { it.uri == held }
+    val from = songs.indexOfFirst { it.uid == held }
     val to = if (from >= 0) target(from) else -1
     Column {
         songs.forEachIndexed { i, t ->
-            key(t.uri) {
+            key(t.uid) {
                 val mine = i == from
                 // The others make room for it.
                 val aside by animateFloatAsState(if (from < 0 || mine) 0f else if (i in (from + 1)..to) -row else if (i in to until from) row else 0f, if (from < 0) snap() else spring(), label = "aside")
@@ -799,18 +814,19 @@ private fun UpNext(mixer: DjMixer, songs: List<DjTrack>) {
                         .graphicsLayer { translationY = if (mine) moved.coerceIn(-from * row, (now.lastIndex - from).coerceAtLeast(0) * row) else aside }
                         .clip(ControlShape).background(if (mine) DjColors.control else Color.Transparent)
                         .semantics {
-                            customActions = listOf(
-                                CustomAccessibilityAction(up) { mixer.arrange(t, i - 1); true }, CustomAccessibilityAction(down) { mixer.arrange(t, i + 1); true },
-                            )
+                            customActions = buildList {
+                                if (i > 0) add(CustomAccessibilityAction(up) { mixer.arrange(t, i - 1); true })
+                                if (i < songs.lastIndex) add(CustomAccessibilityAction(down) { mixer.arrange(t, i + 1); true })
+                            }
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
-                        Modifier.size(44.dp).pointerInput(t.uri) {
+                        Modifier.size(44.dp).pointerInput(t.uid) {
                             fun done() { held = null; moved = 0f }
                             detectVerticalDragGestures(
-                                onDragStart = { held = t.uri; moved = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
-                                onDragEnd = { val at = now.indexOfFirst { it.uri == held }; if (at >= 0) mixer.arrange(now[at], target(at)); done() },
+                                onDragStart = { held = t.uid; moved = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                onDragEnd = { val at = now.indexOfFirst { it.uid == held }; if (at >= 0) mixer.arrange(now[at], target(at)); done() },
                                 onDragCancel = ::done,
                             ) { change, by -> change.consume(); moved += by }
                         },
@@ -836,13 +852,18 @@ private fun UpNext(mixer: DjMixer, songs: List<DjTrack>) {
 // ---- Mic ----
 
 @Composable
+private fun MicLevelBar(mic: PartyMicRouter, accent: Color) {
+    val level by mic.micLevel.collectAsState()
+    LinearProgressIndicator({ level }, Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = if (level > 0.75f) DjColors.live else accent, trackColor = DjColors.line, drawStopIndicator = {})
+}
+
+@Composable
 private fun MicPanel(mixer: DjMixer, actions: DjActions) {
     val mic = mixer.mic
     val inputs by mic.inputs.collectAsState()
     val outputs by mic.outputs.collectAsState()
     val chosen by mic.selectedInputId.collectAsState()
     val on by mic.active.collectAsState()
-    val level by mic.micLevel.collectAsState()
     val speaking by mic.speaking.collectAsState()
     var gain by remember { mutableStateOf(mic.micGain) }
     var echo by remember { mutableStateOf(mic.micEcho) }
@@ -860,7 +881,7 @@ private fun MicPanel(mixer: DjMixer, actions: DjActions) {
                     stringResource(if (!on) R.string.dj_mic_off else if (speaking && mixer.autoDuck) R.string.dj_mic_voice else R.string.dj_mic_listening),
                     style = MaterialTheme.typography.labelSmall, color = DjColors.quiet,
                 )
-                LinearProgressIndicator({ level }, Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = if (level > 0.75f) DjColors.live else accent, trackColor = DjColors.line, drawStopIndicator = {})
+                MicLevelBar(mic, accent)
             }
         }
         SwitchRow(stringResource(R.string.dj_mic_hear), stringResource(R.string.dj_mic_hear_desc), hear) { hear = it; mic.hear = it }

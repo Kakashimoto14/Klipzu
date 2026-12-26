@@ -22,11 +22,45 @@ object DjKey {
 
     fun shifted(key: Int, halfSteps: Int): Int = if (key !in 0..23) key else (key % 12 + halfSteps).mod(12) + key / 12 * 12
 
-    fun fit(a: Int, b: Int): Boolean {
-        if (a !in 0..23 || b !in 0..23) return false
-        val x = name(a); val y = name(b)
-        val apart = (x.dropLast(1).toInt() - y.dropLast(1).toInt()).mod(12)
-        return apart == 0 || (x.last() == y.last() && (apart == 1 || apart == 11))
+    private fun camelotNumber(key: Int): Int {
+        val major = if (key < 12) key else (key - 12 + 3) % 12
+        return (major * 7 + 7) % 12 + 1
+    }
+
+    fun fit(a: Int, b: Int): Boolean = compatibility(a, b) <= 1
+
+    /**
+     * Harmonic Camelot distance between [a] and [b]:
+     * - 0: exact same key
+     * - 1: adjacent Camelot (±1 same mode) or relative major/minor (same number)
+     * - 2: +2 energy-boost modulation (same mode) or diagonal ±1 mode switch
+     * - 3: harmonic clash or unknown key
+     */
+    fun compatibility(a: Int, b: Int): Int {
+        if (a !in 0..23 || b !in 0..23) return 3
+        if (a == b) return 0
+        val na = camelotNumber(a)
+        val nb = camelotNumber(b)
+        val sameMode = (a < 12) == (b < 12)
+        val step = (nb - na).mod(12)
+        return when {
+            step == 0 -> 1 // relative major/minor
+            sameMode && (step == 1 || step == 11) -> 1 // ±1 Camelot step
+            sameMode && step == 2 -> 2 // +2 pro DJ energy boost modulation
+            !sameMode && (step == 1 || step == 11) -> 2 // diagonal mood lift
+            else -> 3
+        }
+    }
+
+    /** Smallest semitone shift within ±[maxShift] that brings [fromKey] into harmonic lock with [targetKey]. */
+    fun bestShift(fromKey: Int, targetKey: Int, maxShift: Int = 3): Int? {
+        if (fromKey !in 0..23 || targetKey !in 0..23) return null
+        if (fit(fromKey, targetKey)) return 0
+        for (d in 1..maxShift) {
+            if (fit(shifted(fromKey, d), targetKey)) return d
+            if (fit(shifted(fromKey, -d), targetKey)) return -d
+        }
+        return null
     }
 }
 

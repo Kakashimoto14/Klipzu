@@ -1,6 +1,7 @@
 package com.klipzu.app.media
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
@@ -14,10 +15,40 @@ object Ffmpeg {
 
     /** Lets a caller stop a running ffmpeg (for example the trim screen's Cancel button). */
     class Handle {
-        @Volatile internal var process: Process? = null
+        private val lock = Any()
+        private var process: Process? = null
         @Volatile var cancelled = false
             private set
-        fun cancel() { cancelled = true; process?.destroy() }
+
+        internal fun attach(p: Process): Boolean {
+            val shouldDestroy = synchronized(lock) {
+                if (cancelled) {
+                    true
+                } else {
+                    process = p
+                    false
+                }
+            }
+            if (shouldDestroy) {
+                runCatching { p.destroy() }
+                if (Build.VERSION.SDK_INT >= 26) runCatching { p.destroyForcibly() }
+                return false
+            }
+            return true
+        }
+
+        internal fun detach() = synchronized(lock) { process = null }
+
+        fun cancel() {
+            val p = synchronized(lock) {
+                cancelled = true
+                process
+            }
+            p?.let {
+                runCatching { it.destroy() }
+                if (Build.VERSION.SDK_INT >= 26) runCatching { it.destroyForcibly() }
+            }
+        }
     }
 
     /**
@@ -42,7 +73,7 @@ object Ffmpeg {
         pb.redirectErrorStream(true)
         if (handle?.cancelled == true) throw Failed("Cancelled")
         val p = pb.start()
-        handle?.process = p
+        if (handle != null && !handle.attach(p)) throw Failed("Cancelled")
         val out = StringBuilder()
         val reader = Thread {
             runCatching {
@@ -67,19 +98,33 @@ object Ffmpeg {
                 throw Failed(out.lines().lastOrNull { it.isNotBlank() } ?: "ffmpeg failed (${p.exitValue()})")
             }
         } finally {
-            handle?.process = null
+            handle?.detach()
+            terminateIfAlive(p)
+        }
+    }
+
+    private fun terminateIfAlive(p: Process) {
+        if (ended(p)) return
+        runCatching { p.destroy() }
+        if (Build.VERSION.SDK_INT >= 26) {
+            runCatching {
+                if (!p.waitFor(500, TimeUnit.MILLISECONDS)) p.destroyForcibly()
+            }
         }
     }
 
     /** True when the process has ended (Process.isAlive needs Android 8). */
     fun ended(p: Process): Boolean = try { p.exitValue(); true } catch (e: IllegalThreadStateException) { false }
 
-    /** Process.waitFor(timeout) needs Android 8, and Klipzu runs on 7 too. */
+    /** Uses native waitFor(timeout) on API 26+, falling back to short polling on Android 7. */
     private fun waitFor(p: Process, timeoutSec: Long): Boolean {
+        if (Build.VERSION.SDK_INT >= 26) {
+            return p.waitFor(timeoutSec, TimeUnit.SECONDS)
+        }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
         while (!ended(p)) {
             if (System.nanoTime() > deadline) return false
-            Thread.sleep(100)
+            Thread.sleep(50)
         }
         return true
     }
@@ -91,9 +136,18 @@ object Ffmpeg {
 
     private fun ((Double) -> Unit)?.isProgressLine(line: String) = this != null && line.substringBefore('=') in PROGRESS_KEYS
 
+    @Volatile private var h264Supported: Boolean? = null
+
+    internal fun isH264Unavailable(message: String?): Boolean {
+        val m = message?.lowercase() ?: return false
+        return ("unknown encoder" in m && "264" in m) ||
+            ("encoder" in m && "libx264" in m && ("not found" in m || "unavailable" in m || "unsupported" in m)) ||
+            ("libx264" in m && ("unknown" in m || "not found" in m || "no such" in m))
+    }
+
     /**
      * Video encoder settings: H.264 if this ffmpeg has it, otherwise MPEG-4 (plays everywhere too).
-     * [handle] cancels either attempt; a cancelled first attempt is not retried.
+     * [handle] cancels either attempt; only falls back to MPEG-4 when libx264 itself is unavailable.
      */
     fun encode(
         context: Context,
@@ -102,11 +156,17 @@ object Ffmpeg {
         onProgressSec: ((Double) -> Unit)? = null,
         build: (videoCodec: List<String>) -> List<String>,
     ) {
+        if (h264Supported == false) {
+            run(context, build(MPEG4), timeoutSec, handle, onProgressSec)
+            return
+        }
         try {
             run(context, build(H264), timeoutSec, handle, onProgressSec)
+            h264Supported = true
         } catch (e: Failed) {
-            if (handle?.cancelled == true) throw e
-            Log.i(TAG, "libx264 failed, trying mpeg4: ${e.message}")
+            if (handle?.cancelled == true || !isH264Unavailable(e.message)) throw e
+            h264Supported = false
+            Log.i(TAG, "libx264 unavailable, falling back to mpeg4: ${e.message}")
             run(context, build(MPEG4), timeoutSec, handle, onProgressSec)
         }
     }
@@ -124,10 +184,20 @@ object Ffmpeg {
         pb.environment()["LD_LIBRARY_PATH"] = listOf("ffmpeg", "python", "aria2c").joinToString(":") { File(base, "packages/$it/usr/lib").absolutePath }
         pb.redirectErrorStream(true)
         val p = pb.start()
-        // Reading to the end means ffmpeg has finished printing; it exits right after.
-        val text = p.inputStream.bufferedReader().readText()
-        p.waitFor()
-        parseFilters(text)
+        val out = StringBuilder()
+        val reader = Thread {
+            runCatching { p.inputStream.bufferedReader().forEachLine { out.appendLine(it) } }
+        }.apply { start() }
+        try {
+            if (!waitFor(p, 15)) {
+                terminateIfAlive(p)
+                return@runCatching emptySet()
+            }
+            reader.join(2000)
+            parseFilters(out.toString())
+        } finally {
+            terminateIfAlive(p)
+        }
     }.getOrDefault(emptySet()).also { if (it.isNotEmpty()) filterCache = it }
 
     /** Parses `ffmpeg -filters` output (" T.. boxblur  V->V  Blur ..."). Pure, for tests. */

@@ -4,18 +4,18 @@ import android.content.Context
 import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import java.io.BufferedWriter
 import java.io.File
 import java.io.RandomAccessFile
@@ -30,6 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object WarmEngine {
     private const val TAG = "KlipzuWarm"
+    private const val MAX_SERVER_LOG_BYTES = 256 * 1024L
+    private const val LOOKUP_TIMEOUT_MS = 90_000L
 
     class Result(val code: Int, val out: String, val err: String)
 
@@ -52,6 +54,53 @@ object WarmEngine {
     private val ffmpeg get() = File(binDir, "libffmpeg.so")
     private val certs get() = File(pythonDir, "usr/etc/tls/cert.pem")
     private val jobsDir get() = File(appContext.cacheDir, "engine-jobs")
+
+    /**
+     * Merges `--summary-interval=1` and `--ca-certificate=<certPath>` into any existing
+     * `--external-downloader-args aria2c:...` entry instead of appending duplicates (which would
+     * overwrite Turbo flags in yt-dlp).
+     */
+    internal fun mergeAria2Args(args: List<String>, certPath: String): List<String> {
+        if (args.none { it.contains("libaria2c.so") }) return args
+        val out = ArrayList<String>(args.size + 2)
+        val extraAria = mutableListOf<String>()
+        var insertAt = -1
+        var i = 0
+        while (i < args.size) {
+            if (args[i] == "--external-downloader-args" && i + 1 < args.size &&
+                args[i + 1].startsWith("aria2c:", ignoreCase = true)
+            ) {
+                if (insertAt < 0) insertAt = out.size
+                val body = args[i + 1].substringAfter(':').trim()
+                if (body.isNotEmpty()) extraAria += body
+                i += 2
+                continue
+            }
+            out += args[i]
+            i++
+        }
+        val merged = buildString {
+            append("aria2c:")
+            val existing = extraAria.joinToString(" ").trim()
+            if (existing.isNotEmpty()) append(existing)
+            if (!existing.contains("--summary-interval")) {
+                if (existing.isNotEmpty()) append(' ')
+                append("--summary-interval=1")
+            }
+            if (!existing.contains("--ca-certificate")) {
+                if (length > "aria2c:".length) append(' ')
+                append("--ca-certificate=").append(certPath)
+            }
+        }
+        if (insertAt >= 0) {
+            out.add(insertAt, merged)
+            out.add(insertAt, "--external-downloader-args")
+        } else {
+            out += "--external-downloader-args"
+            out += merged
+        }
+        return out
+    }
 
     /** Starts the warm process (call after YoutubeDL.init). Safe to call again. */
     fun start(context: Context) {
@@ -77,11 +126,32 @@ object WarmEngine {
                     this["PYTHONDONTWRITEBYTECODE"] = "1"
                 }
                 val log = File(appContext.cacheDir, "engine-server.log")
+                if (log.exists() && log.length() > MAX_SERVER_LOG_BYTES) {
+                    runCatching { log.writeText("") }
+                }
                 if (android.os.Build.VERSION.SDK_INT >= 26) pb.redirectError(log)
                 val p = pb.start()
                 if (android.os.Build.VERSION.SDK_INT < 26) {
-                    // Android 7 can't redirect to a file: drain stderr so the process never blocks on it.
-                    Thread { runCatching { p.errorStream.use { e -> log.outputStream().use { e.copyTo(it) } } } }.apply { isDaemon = true; start() }
+                    // Android 7 can't redirect to a file: drain stderr so the process never blocks on it, capped at 256 KB.
+                    Thread {
+                        runCatching {
+                            p.errorStream.use { e ->
+                                log.outputStream().use { o ->
+                                    val buf = ByteArray(8192)
+                                    var written = 0L
+                                    while (true) {
+                                        val n = e.read(buf)
+                                        if (n < 0) break
+                                        if (written < MAX_SERVER_LOG_BYTES) {
+                                            val keep = minOf(n.toLong(), MAX_SERVER_LOG_BYTES - written).toInt()
+                                            o.write(buf, 0, keep)
+                                            written += keep
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }.apply { isDaemon = true; start() }
                 }
                 process = p
                 stdin = p.outputStream.bufferedWriter()
@@ -156,11 +226,7 @@ object WarmEngine {
         jobs[id] = job
         processId?.let { byProcessId[it] = id }
         try {
-            val all = args + listOf("--ffmpeg-location", ffmpeg.absolutePath) +
-                if (args.any { it.contains("libaria2c.so") }) listOf(
-                    "--external-downloader-args", "aria2c:--summary-interval=1",
-                    "--external-downloader-args", "aria2c:--ca-certificate=${certs.absolutePath}",
-                ) else emptyList()
+            val all = mergeAria2Args(args + listOf("--ffmpeg-location", ffmpeg.absolutePath), certs.absolutePath)
             val msg = JsonObject(mapOf(
                 "id" to JsonPrimitive(id),
                 "args" to JsonArray(all.map { JsonPrimitive(it) }),
@@ -179,7 +245,14 @@ object WarmEngine {
             val code = coroutineScope {
                 val tail = onLine?.let { cb -> launch { tail(out, id, cb) } }
                 val c = try {
-                    job.done.await()
+                    if (onLine == null) {
+                        withTimeoutOrNull(LOOKUP_TIMEOUT_MS) { job.done.await() } ?: run {
+                            if (job.pid > 0) kill(job.pid)
+                            throw EngineException("The site took too long to respond.", "timed out waiting for yt-dlp lookup")
+                        }
+                    } else {
+                        job.done.await()
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     job.cancelled = true
                     if (job.pid > 0) kill(job.pid)
@@ -188,7 +261,8 @@ object WarmEngine {
                 tail?.cancel()
                 c
             }
-            if (code == Int.MIN_VALUE) return if (job.cancelled) Result(-9, "", "") else null // engine died: use the normal way
+            if (job.cancelled) throw CancelledException()
+            if (code == Int.MIN_VALUE) return null // engine died: use the normal way
             if (onLine != null) readNew(out, lastPos[id] ?: 0L, onLine)
             if (job.cancelled) throw CancelledException()
             return Result(code, out.takeIf { it.exists() }?.readText().orEmpty(), err.takeIf { it.exists() }?.readText().orEmpty())
@@ -211,19 +285,39 @@ object WarmEngine {
         }
     }
 
-    /** Reads complete lines added to [file] since [from]; returns the new position. */
-    private fun readNew(file: File, from: Long, onLine: (String) -> Unit): Long {
+    /** Reads complete lines added to [file] since [from]; returns the exact new byte position. */
+    internal fun readNew(file: File, from: Long, onLine: (String) -> Unit): Long {
         if (!file.exists() || file.length() <= from) return from
         return runCatching {
             RandomAccessFile(file, "r").use { raf ->
+                val available = raf.length() - from
+                if (available <= 0L) return from
                 raf.seek(from)
-                val bytes = ByteArray((raf.length() - from).toInt().coerceAtMost(1 shl 20))
+                val maxChunk = 1 shl 20
+                val bytes = ByteArray(available.coerceAtMost(maxChunk.toLong()).toInt())
                 raf.readFully(bytes)
-                val text = String(bytes, Charsets.UTF_8)
-                val end = maxOf(text.lastIndexOf('\n'), text.lastIndexOf('\r'))
-                if (end < 0) return from
-                text.substring(0, end).split('\n', '\r').filter { it.isNotBlank() }.forEach(onLine)
-                from + text.substring(0, end + 1).toByteArray(Charsets.UTF_8).size
+                var lastDelim = -1
+                val nl = '\n'.code.toByte()
+                val cr = '\r'.code.toByte()
+                for (i in bytes.size - 1 downTo 0) {
+                    val b = bytes[i]
+                    if (b == nl || b == cr) {
+                        lastDelim = i
+                        break
+                    }
+                }
+                if (lastDelim < 0) {
+                    // Prevent 1 MB line stall: if we hit the chunk cap without any delimiter, advance past it.
+                    if (bytes.size >= maxChunk) {
+                        val text = String(bytes, Charsets.UTF_8)
+                        if (text.isNotBlank()) onLine(text)
+                        return from + bytes.size
+                    }
+                    return from
+                }
+                val text = String(bytes, 0, lastDelim, Charsets.UTF_8)
+                text.split('\n', '\r').filter { it.isNotBlank() }.forEach(onLine)
+                from + lastDelim + 1L
             }
         }.getOrDefault(from)
     }
@@ -237,9 +331,13 @@ object WarmEngine {
         return true
     }
 
-    /** Each job is its own process group (see klipzu_server.py), so this also stops aria2c and ffmpeg. */
+    /** Each job is its own process group (see klipzu_server.py), so this also stops aria2c and ffmpeg without blocking callers. */
     private fun kill(pid: Int) {
-        runCatching { ProcessBuilder("kill", "-9", "--", "-$pid").start().waitFor() }
+        if (pid <= 0) return
+        runCatching { android.os.Process.sendSignal(-pid, android.os.Process.SIGNAL_KILL) }
         runCatching { android.os.Process.sendSignal(pid, android.os.Process.SIGNAL_KILL) }
+        Thread({
+            runCatching { ProcessBuilder("kill", "-9", "--", "-$pid").start().waitFor() }
+        }, "klipzu-kill-$pid").apply { isDaemon = true }.start()
     }
 }

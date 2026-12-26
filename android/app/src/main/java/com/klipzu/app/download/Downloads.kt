@@ -285,6 +285,11 @@ object Downloads {
 
     @Volatile private var serviceRunning = false
     fun onServiceState(running: Boolean) { serviceRunning = running }
+    /** True when nothing is running and every active item is only waiting for Wi-Fi. */
+    fun isWaitingOnlyOnWifi(): Boolean =
+        jobs.isEmpty() && Queue.mustHold(settings.wifiOnly, _unmetered.value) &&
+            History.items.value.any { it.isActive }
+
     /** The network or a setting changed: stop what may not run any more, start what may. */
     private fun onRulesChanged() {
         if (Queue.mustHold(settings.wifiOnly, _unmetered.value)) {
@@ -293,6 +298,8 @@ object Downloads {
                 Engine.cancel(item.id)
                 jobs[item.id]?.cancel()
             }
+        } else if (!serviceRunning && ::app.isInitialized && History.items.value.any { it.status == Status.QUEUED }) {
+            scope.launch(Dispatchers.Main) { start(app) }
         }
         pumpIfRunning()
     }

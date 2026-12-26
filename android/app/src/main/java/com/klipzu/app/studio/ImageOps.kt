@@ -134,17 +134,17 @@ object ImageOps {
     fun displaySize(context: Context, file: File): Pair<Int, Int>? {
         if (!file.exists() || file.length() == 0L) return null
         // 1. Fast BitmapFactory bounds + EXIF check
-        runCatching {
+        try {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, o)
             if (o.outWidth > 0 && o.outHeight > 0) {
-                val rot = rotation(file)
-                return if (rot == 90 || rot == 270) o.outHeight to o.outWidth else o.outWidth to o.outHeight
+                val orient = exifOrientation(file)
+                return if (swapsDimensions(orient)) o.outHeight to o.outWidth else o.outWidth to o.outHeight
             }
-        }
+        } catch (_: Exception) {}
         // 2. API 28+ ImageDecoder (handles HEIC/HEIF/AVIF/WebP/HDR cleanly)
         if (Build.VERSION.SDK_INT >= 28) {
-            runCatching {
+            try {
                 var size: Pair<Int, Int>? = null
                 val src = ImageDecoder.createSource(file)
                 val bmp = ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
@@ -158,25 +158,45 @@ object ImageOps {
                 }
                 bmp.recycle()
                 size?.takeIf { it.first > 0 && it.second > 0 }?.let { return it }
-            }
+            } catch (_: Exception) {}
         }
         // 3. Universal FFmpeg fallback for exotic formats (AVIF on older Android, JXL, TIFF, CMYK, etc.)
         val converted = transcodeFallback(context, file) ?: return null
-        return runCatching {
+        return try {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(converted.absolutePath, o)
             if (o.outWidth > 0 && o.outHeight > 0) o.outWidth to o.outHeight else null
-        }.getOrNull()
+        } catch (_: Exception) {
+            null
+        } finally {
+            converted.delete()
+        }
     }
 
-    private fun rotation(file: File): Int = runCatching {
-        when (ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270
-            else -> 0
-        }
-    }.getOrDefault(0)
+    internal fun exifOrientation(file: File): Int = try {
+        ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (_: Exception) {
+        ExifInterface.ORIENTATION_NORMAL
+    }
+
+    internal fun swapsDimensions(orientation: Int): Boolean = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90,
+        ExifInterface.ORIENTATION_ROTATE_270,
+        ExifInterface.ORIENTATION_TRANSPOSE,
+        ExifInterface.ORIENTATION_TRANSVERSE -> true
+        else -> false
+    }
+
+    private fun exifMatrix(orientation: Int): Matrix? = when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Matrix().apply { postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_180 -> Matrix().apply { postRotate(180f) }
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> Matrix().apply { postScale(1f, -1f) }
+        ExifInterface.ORIENTATION_TRANSPOSE -> Matrix().apply { postRotate(90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_90 -> Matrix().apply { postRotate(90f) }
+        ExifInterface.ORIENTATION_TRANSVERSE -> Matrix().apply { postRotate(270f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> Matrix().apply { postRotate(270f) }
+        else -> null
+    }
 
     /**
      * Decodes [uri] upright, scaled down so its longer side is at most [maxSide].
@@ -192,15 +212,17 @@ object ImageOps {
     }
 
     /**
-     * Decodes local image [file] upright (ARGB_8888 software bitmap), scaled so its longer side is at most [maxSide].
-     * Uses Android 9+ [ImageDecoder] (HEIC/HEIF/AVIF/WebP/EXIF-aware), then [BitmapFactory], then bundled FFmpeg fallback.
+     * Decodes local image [file] upright (mutable ARGB_8888 software bitmap), scaled so its longer
+     * side is at most [maxSide]. Uses Android 9+ [ImageDecoder] (HEIC/HEIF/AVIF/WebP/EXIF-aware),
+     * then [BitmapFactory], then bundled FFmpeg fallback. Lets [OutOfMemoryError] propagate so
+     * callers can retry at a smaller target size.
      */
     fun decode(context: Context, file: File, maxSide: Int): Bitmap? {
         if (!file.exists() || file.length() == 0L) return null
 
         // 1. API 28+ ImageDecoder: natively handles HEIC, HEIF, AVIF, WebP, GIF, JPEG, PNG + EXIF rotation!
         if (Build.VERSION.SDK_INT >= 28) {
-            runCatching {
+            try {
                 val src = ImageDecoder.createSource(file)
                 val decoded = ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -217,95 +239,207 @@ object ImageOps {
                     }
                 }
                 if (decoded.width > 0 && decoded.height > 0) {
-                    return ensureArgb8888(decoded)
+                    return ensureArgb8888(decoded, mutable = true)
                 }
-            }
+            } catch (_: Exception) {}
         }
 
-        // 2. Classic BitmapFactory + EXIF rotation
+        // 2. Classic BitmapFactory + full 8-tag EXIF orientation
         decodeWithBitmapFactory(file, maxSide)?.let { return it }
 
         // 3. Universal FFmpeg transcode fallback (handles AVIF on API 24-30, JXL, TIFF, CMYK, Motion Photos, etc.)
         val converted = transcodeFallback(context, file) ?: return null
-        return decodeWithBitmapFactory(converted, maxSide)
+        return try {
+            decodeWithBitmapFactory(converted, maxSide)
+        } finally {
+            converted.delete()
+        }
     }
 
-    private fun decodeWithBitmapFactory(file: File, maxSide: Int): Bitmap? = runCatching {
+    private fun decodeWithBitmapFactory(file: File, maxSide: Int): Bitmap? = try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            null
+        } else {
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inMutable = true
+            }
+            val raw = BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (raw == null) {
+                null
+            } else {
+                val matrix = exifMatrix(exifOrientation(file))
+                val upright = if (matrix == null) raw else {
+                    Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true).also {
+                        if (it !== raw) raw.recycle()
+                    }
+                }
+                ensureArgb8888(upright, mutable = true)
+            }
         }
-        val raw = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
-        val rot = rotation(file)
-        val upright = if (rot == 0) raw else {
-            val m = Matrix().apply { postRotate(rot.toFloat()) }
-            Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true).also { if (it !== raw) raw.recycle() }
-        }
-        ensureArgb8888(upright)
-    }.getOrNull()
+    } catch (_: Exception) {
+        null
+    }
 
-    private fun ensureArgb8888(bmp: Bitmap): Bitmap {
-        if (bmp.config == Bitmap.Config.ARGB_8888) return bmp
+    private fun ensureArgb8888(bmp: Bitmap, mutable: Boolean = false): Bitmap {
+        if (bmp.config == Bitmap.Config.ARGB_8888 && (!mutable || bmp.isMutable)) return bmp
         val copy = bmp.copy(Bitmap.Config.ARGB_8888, true) ?: return bmp
         bmp.recycle()
         return copy
     }
 
-    private fun transcodeFallback(context: Context, file: File): File? = runCatching {
-        val out = File(file.parentFile ?: context.cacheDir, "${file.nameWithoutExtension}_decoded.png")
-        if (out.exists() && out.length() > 0L) return out
+    private fun transcodeFallback(context: Context, file: File): File? = try {
+        val out = File(file.parentFile ?: context.cacheDir, "${file.nameWithoutExtension}_${System.nanoTime()}_decoded.png")
         Ffmpeg.run(context, listOf("-y", "-i", file.absolutePath, "-frames:v", "1", out.absolutePath), 30)
-        out.takeIf { it.exists() && it.length() > 0L }
-    }.getOrNull()
+        out.takeIf { it.exists() && it.length() > 0L } ?: run { out.delete(); null }
+    } catch (_: Exception) {
+        null
+    }
 
     /**
-     * Returns a NEW bitmap with [op] applied; [src] is left as it is. For [StudioOp.SMOOTH],
-     * [wholeArea] refills all of it instead of the mark's shape, and [onNoShape] is called when no
-     * shape could be made out and the whole area was refilled for that reason.
+     * Applies [op] to [src]. When [inPlace] is true and [src] is a mutable ARGB_8888 bitmap (and
+     * [op] is not [StudioOp.CROP]), edits [src] directly without allocating a duplicate bitmap.
+     * For [StudioOp.SMOOTH], [wholeArea] refills all of it instead of the mark's shape, and
+     * [onNoShape] is called when no shape could be made out and the whole area was refilled.
      */
     fun apply(
         src: Bitmap, op: StudioOp, region: Region, coverRgb: Int, overlay: Bitmap?, blurStrength: Int = 20,
         wholeArea: Boolean = false, onNoShape: () -> Unit = {},
+        inPlace: Boolean = false, cancelled: () -> Boolean = { false },
     ): Bitmap {
         val r = StudioOps.pixels(region, src.width, src.height, op)
         val rect = Rect(r.x, r.y, r.x + r.w, r.y + r.h)
         if (op == StudioOp.CROP) return Bitmap.createBitmap(src, r.x, r.y, r.w, r.h)
-        val out = src.copy(Bitmap.Config.ARGB_8888, true)
+        val out = if (inPlace && src.isMutable && src.config == Bitmap.Config.ARGB_8888) src
+        else src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)
         when (op) {
             StudioOp.COVER -> canvas.drawRect(rect, Paint().apply { color = 0xFF000000.toInt() or (coverRgb and 0xFFFFFF) })
-            StudioOp.REPLACE -> overlay?.let { canvas.drawBitmap(it, null, rect, Paint(Paint.FILTER_BITMAP_FLAG)) }
-            StudioOp.SMOOTH -> refill(out, r, wholeArea, onNoShape)
-            StudioOp.BLUR -> {
-                // Shrink the area a lot, then stretch it back with smoothing: a strong, even blur.
-                val piece = Bitmap.createBitmap(src, r.x, r.y, r.w, r.h)
-                val factor = blurStrength.coerceIn(4, 64)
-                val small = Bitmap.createScaledBitmap(piece, maxOf(1, r.w / factor), maxOf(1, r.h / factor), true)
-                val soft = Bitmap.createScaledBitmap(small, maxOf(1, r.w / 2), maxOf(1, r.h / 2), true)
-                canvas.drawBitmap(soft, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
-                piece.recycle(); small.recycle(); soft.recycle()
+            StudioOp.REPLACE -> overlay?.let { mark ->
+                val dst = fitCenterRect(mark.width, mark.height, rect)
+                canvas.drawBitmap(mark, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
             }
+            StudioOp.SMOOTH -> refill(out, r, wholeArea, onNoShape, cancelled)
+            StudioOp.BLUR -> smoothBlur(out, r, blurStrength)
             StudioOp.CROP -> Unit
         }
         return out
     }
 
-    private fun refill(bmp: Bitmap, box: PixelRect, wholeArea: Boolean, onNoShape: () -> Unit) {
+    private fun fitCenterRect(srcW: Int, srcH: Int, bounds: Rect): Rect {
+        val sw = srcW.coerceAtLeast(1).toFloat()
+        val sh = srcH.coerceAtLeast(1).toFloat()
+        val scale = minOf(bounds.width() / sw, bounds.height() / sh)
+        val dw = (sw * scale).roundToInt().coerceAtLeast(1)
+        val dh = (sh * scale).roundToInt().coerceAtLeast(1)
+        val left = bounds.left + (bounds.width() - dw) / 2
+        val top = bounds.top + (bounds.height() - dh) / 2
+        return Rect(left, top, left + dw, top + dh)
+    }
+
+    /** Multi-pass separable box blur scaled to image width, blended with soft feathered edges. */
+    private fun smoothBlur(bmp: Bitmap, box: PixelRect, blurStrength: Int) {
+        val scaledRadius = ((blurStrength.coerceIn(4, 60) * (bmp.width / 1080f)).roundToInt())
+            .coerceIn(2, minOf(64, maxOf(2, minOf(box.w, box.h) / 2)))
+        val pad = scaledRadius.coerceAtMost(64)
+        val wx = (box.x - pad).coerceAtLeast(0)
+        val wy = (box.y - pad).coerceAtLeast(0)
+        val wx2 = (box.x + box.w + pad).coerceAtMost(bmp.width)
+        val wy2 = (box.y + box.h + pad).coerceAtMost(bmp.height)
+        val ww = wx2 - wx
+        val wh = wy2 - wy
+        if (ww <= 0 || wh <= 0) return
+
+        val orig = IntArray(ww * wh)
+        bmp.getPixels(orig, 0, ww, wx, wy, ww, wh)
+        val cur = orig.copyOf()
+        val tmp = IntArray(ww * wh)
+        val r = scaledRadius
+        val div = 2 * r + 1
+
+        repeat(3) {
+            // Horizontal pass
+            for (y in 0 until wh) {
+                val row = y * ww
+                var sr = 0; var sg = 0; var sb = 0; var sa = 0
+                for (k in -r..r) {
+                    val p = cur[row + k.coerceIn(0, ww - 1)]
+                    sa += p ushr 24; sr += p shr 16 and 0xFF; sg += p shr 8 and 0xFF; sb += p and 0xFF
+                }
+                for (x in 0 until ww) {
+                    tmp[row + x] = ((sa / div) shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                    val add = cur[row + minOf(ww - 1, x + r + 1)]
+                    val rem = cur[row + maxOf(0, x - r)]
+                    sa += (add ushr 24) - (rem ushr 24)
+                    sr += (add shr 16 and 0xFF) - (rem shr 16 and 0xFF)
+                    sg += (add shr 8 and 0xFF) - (rem shr 8 and 0xFF)
+                    sb += (add and 0xFF) - (rem and 0xFF)
+                }
+            }
+            // Vertical pass
+            for (x in 0 until ww) {
+                var sr = 0; var sg = 0; var sb = 0; var sa = 0
+                for (k in -r..r) {
+                    val p = tmp[k.coerceIn(0, wh - 1) * ww + x]
+                    sa += p ushr 24; sr += p shr 16 and 0xFF; sg += p shr 8 and 0xFF; sb += p and 0xFF
+                }
+                for (y in 0 until wh) {
+                    cur[y * ww + x] = ((sa / div) shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                    val add = tmp[minOf(wh - 1, y + r + 1) * ww + x]
+                    val rem = tmp[maxOf(0, y - r) * ww + x]
+                    sa += (add ushr 24) - (rem ushr 24)
+                    sr += (add shr 16 and 0xFF) - (rem shr 16 and 0xFF)
+                    sg += (add shr 8 and 0xFF) - (rem shr 8 and 0xFF)
+                    sb += (add and 0xFF) - (rem and 0xFF)
+                }
+            }
+        }
+
+        // Write back inside box with soft feathered edges so there is no hard rectangular seam.
+        val bx0 = box.x - wx
+        val by0 = box.y - wy
+        val feather = minOf(6, minOf(box.w, box.h) / 6).coerceAtLeast(1)
+        val outBox = IntArray(box.w * box.h)
+        for (y in 0 until box.h) {
+            val dy = minOf(y + 1, box.h - y)
+            for (x in 0 until box.w) {
+                val dx = minOf(x + 1, box.w - x)
+                val edge = minOf(dx, dy)
+                val idx = (by0 + y) * ww + (bx0 + x)
+                val blurred = cur[idx]
+                outBox[y * box.w + x] = if (edge >= feather) {
+                    (orig[idx] and 0xFF000000.toInt()) or (blurred and 0x00FFFFFF)
+                } else {
+                    val t = edge.toFloat() / feather
+                    val o = orig[idx]
+                    val rr = ((o shr 16 and 0xFF) * (1f - t) + (blurred shr 16 and 0xFF) * t + 0.5f).toInt().coerceIn(0, 255)
+                    val gg = ((o shr 8 and 0xFF) * (1f - t) + (blurred shr 8 and 0xFF) * t + 0.5f).toInt().coerceIn(0, 255)
+                    val bb = ((o and 0xFF) * (1f - t) + (blurred and 0xFF) * t + 0.5f).toInt().coerceIn(0, 255)
+                    (o and 0xFF000000.toInt()) or (rr shl 16) or (gg shl 8) or bb
+                }
+            }
+        }
+        bmp.setPixels(outBox, 0, box.w, box.x, box.y, box.w, box.h)
+    }
+
+    private fun refill(bmp: Bitmap, box: PixelRect, wholeArea: Boolean, onNoShape: () -> Unit, cancelled: () -> Boolean) {
+        if (cancelled()) return
         val area = PhotoFill.window(box, bmp.width, bmp.height)
         val px = IntArray(area.w * area.h)
         bmp.getPixels(px, 0, area.w, area.x, area.y, area.w, area.h)
         val inner = PixelRect(box.x - area.x, box.y - area.y, box.w, box.h)
         val mark = if (wholeArea) null else MarkFinder.find(listOf(px), area.w, area.h, inner).also { if (it == null) onNoShape() }
+        if (cancelled()) return
         val hole = mark ?: BooleanArray(px.size) {
             val x = it % area.w - inner.x; val y = it / area.w - inner.y
             x in 0 until inner.w && y in 0 until inner.h
         }
-        PhotoFill.fill(px, area.w, area.h, hole)
-        bmp.setPixels(px, 0, area.w, area.x, area.y, area.w, area.h)
+        PhotoFill.fill(px, area.w, area.h, hole, cancelled = cancelled)
+        if (!cancelled()) bmp.setPixels(px, 0, area.w, area.x, area.y, area.w, area.h)
     }
 }

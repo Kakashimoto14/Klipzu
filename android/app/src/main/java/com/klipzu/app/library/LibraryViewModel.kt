@@ -106,9 +106,31 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun rename(item: LocalMedia, name: String) = MediaRepo.rename(getApplication(), item, name).also { refresh(300) }
-    suspend fun delete(items: List<LocalMedia>) = MediaRepo.delete(getApplication(), items).also {
-        items.forEach { db.favorites().remove(it.uri.toString()) }
+
+    suspend fun delete(items: List<LocalMedia>): MediaRepo.Change {
+        val result = MediaRepo.delete(getApplication(), items)
+        if (result is MediaRepo.Change.Done) {
+            cleanupDeletedMetadata(items)
+            refresh(300)
+        }
+        return result
+    }
+
+    /** Cleans up favorites, playlists, and saved playback positions after system delete approval succeeds. */
+    fun onDeleteApproved(items: List<LocalMedia>) = viewModelScope.launch {
+        cleanupDeletedMetadata(items)
         refresh(300)
+    }
+
+    private suspend fun cleanupDeletedMetadata(items: List<LocalMedia>) {
+        if (items.isEmpty()) return
+        val uris = items.map { it.uri.toString() }
+        db.imported().remove(uris)
+        uris.forEach { uri ->
+            db.favorites().remove(uri)
+            db.playlists().removeUriFromAll(uri)
+            db.playback().clear(uri)
+        }
     }
 
     fun import(uris: List<Uri>) = viewModelScope.launch { MediaRepo.import(getApplication(), uris) }
@@ -120,7 +142,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun renamePlaylist(id: Long, name: String) = viewModelScope.launch {
-        db.playlists().savePlaylist(PlaylistEntity(id = id, name = name.trim().take(80), createdAt = System.currentTimeMillis()))
+        db.playlists().renamePlaylist(id, name.trim().take(80))
     }
 
     fun deletePlaylist(id: Long) = viewModelScope.launch {
@@ -131,8 +153,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun addToPlaylist(id: Long, items: List<LocalMedia>) = viewModelScope.launch { addTo(id, items) }
 
     private suspend fun addTo(id: Long, items: List<LocalMedia>) {
+        if (items.isEmpty()) return
         var pos = db.playlists().lastPosition(id)
-        items.forEach { db.playlists().addItem(PlaylistItemEntity(id, it.uri.toString(), ++pos, System.currentTimeMillis())) }
+        val now = System.currentTimeMillis()
+        val rows = items.map { PlaylistItemEntity(id, it.uri.toString(), ++pos, now) }
+        db.playlists().addItems(rows)
     }
 
     fun removeFromPlaylist(id: Long, item: LocalMedia) = viewModelScope.launch { db.playlists().removeItem(id, item.uri.toString()) }

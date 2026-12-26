@@ -52,9 +52,10 @@ object StudioOps {
         var y = even((c.y * height).roundToInt()).coerceIn(0, even(height - h))
         if (op == StudioOp.SMOOTH) {
             // delogo needs a border of real pixels on every side of the area.
-            x = x.coerceAtLeast(2); y = y.coerceAtLeast(2)
-            w = minOf(w, even(width - x - 2)).coerceAtLeast(4)
-            h = minOf(h, even(height - y - 2)).coerceAtLeast(4)
+            w = w.coerceIn(4, even(width - 4).coerceAtLeast(4))
+            h = h.coerceIn(4, even(height - 4).coerceAtLeast(4))
+            x = x.coerceIn(2, even(width - w - 2).coerceAtLeast(2))
+            y = y.coerceIn(2, even(height - h - 2).coerceAtLeast(2))
         }
         return PixelRect(x, y, w, h)
     }
@@ -77,7 +78,7 @@ object StudioOps {
                 "[0:v]split[base][src];[src]crop=$w:$h:$x:$y,boxblur=$luma:2:$chroma:2[blur];[base][blur]overlay=$x:$y[v]"
             }
             StudioOp.COVER -> "[0:v]drawbox=x=$x:y=$y:w=$w:h=$h:color=${hex(coverRgb)}@1:t=fill[v]"
-            StudioOp.REPLACE -> "[1:v]scale=$w:$h[mark];[0:v][mark]overlay=$x:$y[v]"
+            StudioOp.REPLACE -> "[1:v]scale=$w:$h:force_original_aspect_ratio=decrease[mark];[0:v][mark]overlay=$x+($w-w)/2:$y+($h-h)/2[v]"
             StudioOp.SMOOTH ->
                 if (markFile != null) "[0:v]removelogo=filename='${markFile.also { require(':' !in it && '\'' !in it && '\\' !in it) { "Unexpected file name" } }}'[v]"
                 else "[0:v]delogo=x=$x:y=$y:w=$w:h=$h[v]"
@@ -132,6 +133,21 @@ object StudioOps {
             "-vf", "crop=${area.w}:${area.h}:${area.x}:${area.y},scale=${area.w / scale}:${area.h / scale}:flags=area,format=rgb24",
             "-f", "rawvideo", output,
         )
+
+    /** Extracts up to [count] cropped, scaled rgb24 sample frames in a single ffmpeg invocation. */
+    fun batchSampleArgs(input: String, output: String, durationSec: Double, area: PixelRect, scale: Int, count: Int = 9): List<String> {
+        val window = durationSec.coerceIn(0.5, 45.0)
+        val start = if (durationSec > 50.0) minOf(3.0, (durationSec - window) * 0.5) else 0.0
+        val rate = String.format(Locale.US, "%.6f", count / window)
+        val seek = if (start > 0.0) listOf("-ss", String.format(Locale.US, "%.3f", start)) else emptyList()
+        return seek + listOf(
+            "-i", input,
+            "-t", String.format(Locale.US, "%.3f", window + 1.0),
+            "-vf", "fps=$rate,crop=${area.w}:${area.h}:${area.x}:${area.y},scale=${area.w / scale}:${area.h / scale}:flags=area,format=rgb24",
+            "-frames:v", "$count",
+            "-f", "rawvideo", output,
+        )
+    }
 
     /**
      * Space needed to edit a [inputBytes] file: a working copy, the new file (about the same size

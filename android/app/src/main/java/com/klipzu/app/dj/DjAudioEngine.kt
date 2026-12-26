@@ -218,20 +218,44 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private val cutAlpha = (1.0 - exp(-1.0 / (0.0025 * sampleRate))).toFloat()
     private val smoothAlpha = (1.0 - exp(-1.0 / (0.012 * sampleRate))).toFloat()
 
+    private var curLowDb = 0.0
+    private var curMidDb = 0.0
+    private var curHighDb = 0.0
+    private var targetLowDb = 0.0
+    private var targetMidDb = 0.0
+    private var targetHighDb = 0.0
+    private var eqInit = false
+    private val eqStepAlpha = (1.0 - exp(-32.0 / (0.014 * sampleRate)))
+    private val echoGlide = (1.0 - exp(-1.0 / (0.10 * sampleRate))).toFloat()
+
+    /** True once every FX smoother, filter, delay tail, and unit has settled to silence. */
+    fun isIdle(p: DjFxParams): Boolean =
+        p.isBypass && !sweep.on && !units.wants(p.unit) &&
+            curEcho < 0.004f && curFlanger < 0.004f && curReverb < 0.004f &&
+            curWidth < 0.004f && curCut < 0.002f && curBass < 0.004f &&
+            curNoVoice < 0.004f && curOrbit < 0.004f &&
+            abs(curLowDb) < 0.05 && abs(curMidDb) < 0.05 && abs(curHighDb) < 0.05
+
     fun configure(p: DjFxParams) {
         if (p == applied) return
         val lowSet = if (p.killLow) -28.0 else (p.low.coerceIn(-1f, 1f) * 12.0)
-        val lowDb = lowSet + (-28.0 - lowSet) * p.bassOut.coerceIn(0f, 1f)
-        val midDb = if (p.killMid) -28.0 else (p.mid.coerceIn(-1f, 1f) * 12.0)
-        val highDb = if (p.killHigh) -28.0 else (p.high.coerceIn(-1f, 1f) * 12.0)
-
-        eqLow.coefs = Biquad.lowShelf(220.0, lowDb, sampleRate)
-        eqMid.coefs = Biquad.peaking(1100.0, 1.0, midDb, sampleRate)
-        eqHigh.coefs = Biquad.highShelf(5500.0, highDb, sampleRate)
+        targetLowDb = lowSet + (-28.0 - lowSet) * p.bassOut.coerceIn(0f, 1f)
+        targetMidDb = if (p.killMid) -28.0 else (p.mid.coerceIn(-1f, 1f) * 12.0)
+        targetHighDb = if (p.killHigh) -28.0 else (p.high.coerceIn(-1f, 1f) * 12.0)
+        if (!eqInit) {
+            curLowDb = targetLowDb; curMidDb = targetMidDb; curHighDb = targetHighDb
+            applyEqCoefs()
+            eqInit = true
+        }
         // Room for what is turned up, so the limiter at the end hardly has to work.
-        volume = 10f.pow((p.trim - 0.35f * max(0.0, lowDb).toFloat() - 0.5f * max(0.0, midDb).toFloat() - 0.4f * max(0.0, highDb).toFloat()) / 20f)
-
+        volume = 10f.pow((p.trim - 0.35f * max(0.0, targetLowDb).toFloat() - 0.5f * max(0.0, targetMidDb).toFloat() - 0.4f * max(0.0, targetHighDb).toFloat()) / 20f)
         applied = p
+    }
+
+    private fun applyEqCoefs() {
+        eqLow.coefs = Biquad.lowShelf(220.0, curLowDb, sampleRate)
+        eqMid.coefs = Biquad.peaking(1100.0, 1.0, curMidDb, sampleRate)
+        eqHigh.coefs = Biquad.highShelf(5500.0, curHighDb, sampleRate)
     }
 
     /** The sound at a place between two samples; stepping from one to the next would crackle. */
@@ -246,6 +270,8 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         echoL.fill(0f); echoR.fill(0f); echoIdx = 0
         flangerL.fill(0f); flangerR.fill(0f); flangerIdx = 0
         hall.reset(); echoSoftL = 0f; echoSoftR = 0f; echoDeepL = 0f; echoDeepR = 0f; curBeat = 0f
+        curLowDb = 0.0; curMidDb = 0.0; curHighDb = 0.0; eqInit = false
+        curEcho = 0f; curFlanger = 0f; curReverb = 0f; curWidth = 0f; curCut = 0f; curBass = 0f; curNoVoice = 0f; curOrbit = 0f
         limiter.reset()
     }
 
@@ -254,9 +280,10 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         configure(p)
         val ch = channels
         val bpm = p.bpm.coerceIn(55, 210)
-        // Tempo-synced 1/2-beat (eighth note) club echo delay
-        val beatSamples = ((60.0 / bpm) * 0.5 * sampleRate).toInt().coerceIn(256, maxEchoSamples - 1)
-        val flangerInc = (2.0 * PI * 0.45) / sampleRate
+        // Tempo-synced 3/4 dotted-eighth/club echo (classic Pioneer DJM groove) clamped to ring buffer
+        val beatSamples = ((60.0 / bpm) * 0.75 * sampleRate).toInt().coerceIn(256, maxEchoSamples - 1)
+        // Beat-synced stereo quadrature jet flanger (1 full sweep cycle per 8 beats)
+        val flangerInc = (2.0 * PI * (bpm / 60.0 / 8.0)) / sampleRate
         val targetEcho = p.echoWet.coerceIn(0f, 0.85f)
         val targetFlanger = p.flangerWet.coerceIn(0f, 0.85f)
         val targetReverb = p.reverbWet.coerceIn(0f, 0.85f)
@@ -271,14 +298,22 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             curReverb += (targetReverb - curReverb) * smoothAlpha
             curWidth += (targetWidth - curWidth) * smoothAlpha
             curCut += (targetCut - curCut) * cutAlpha
-            if (f % DjSweep.STEP == 0) sweep.turn(p.filterSweep.coerceIn(-1f, 1f))
+            if ((f and 31) == 0) {
+                sweep.turn(p.filterSweep.coerceIn(-1f, 1f))
+                if (abs(targetLowDb - curLowDb) > 0.02 || abs(targetMidDb - curMidDb) > 0.02 || abs(targetHighDb - curHighDb) > 0.02) {
+                    curLowDb += (targetLowDb - curLowDb) * eqStepAlpha
+                    curMidDb += (targetMidDb - curMidDb) * eqStepAlpha
+                    curHighDb += (targetHighDb - curHighDb) * eqStepAlpha
+                    applyEqCoefs()
+                }
+            }
             curSend += ((if (p.ringOut) 0f else 1f) - curSend) * smoothAlpha
             curOrbit += ((if (p.orbit) 1f else 0f) - curOrbit) * smoothAlpha
             curNoVoice += ((if (p.noVoice) 1f else 0f) - curNoVoice) * smoothAlpha
             curBass += (targetBass - curBass) * smoothAlpha
             curVolume = if (curVolume < 0f) volume else curVolume + (volume - curVolume) * volumeAlpha
 
-            // 1. Per-channel 3-band EQ, Sub-Bass, and DJ Filter Sweep
+            // 1. Per-channel 3-band Isolator EQ, Sub-Bass, and Club Filter Sweep
             for (c in 0 until ch) {
                 var x = buf[idx + c].toDouble() * (1f - curCut) * curVolume
                 x = eqLow.step(x, c)
@@ -289,7 +324,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
 
             var l = buf[idx]
             var r = if (ch >= 2) buf[idx + 1] else l
-            // Voices are nearly always in the middle, between the kick drum and the cymbals.
+            // Voices sit mostly in the center between sub-bass (<170Hz) and air (>7.5kHz).
             if (ch >= 2 && curNoVoice > 0.005f) {
                 val m = 0.5f * (l + r)
                 val less = curNoVoice * (noVoiceLow.step(m.toDouble(), 0) + noVoiceHigh.step(m.toDouble(), 0) - m).toFloat()
@@ -310,40 +345,41 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
                 r = midSig - sideSig
             }
 
-            // 3. LFO Jet Flanger
+            // 3. Beat-Synced Stereo Quadrature Jet Flanger (90° L/R phase offset for wide club jet)
             if (curFlanger > 0.005f) {
-                val lfo = (0.5 + 0.5 * sin(flangerPhase))
+                val lfoL = 0.5 + 0.5 * sin(flangerPhase)
+                val lfoR = 0.5 + 0.5 * cos(flangerPhase)
                 flangerPhase += flangerInc
                 if (flangerPhase > 2.0 * PI) flangerPhase -= 2.0 * PI
-                // Most of the time near the deep end, where it sounds most like a jet.
-                val from = flangerIdx - (sampleRate * (0.0006 + lfo * lfo * 0.0065)).toFloat()
-                val jetL = between(flangerL, from)
-                val jetR = between(flangerR, from)
-                // What comes out goes in again, or it would only be a faint swish.
-                flangerL[flangerIdx] = (l + jetL * curFlanger * 0.7f).coerceIn(-1.5f, 1.5f)
-                flangerR[flangerIdx] = (r + jetR * curFlanger * 0.7f).coerceIn(-1.5f, 1.5f)
-                l = l * (1f - curFlanger * 0.45f) + jetL * (curFlanger * 0.55f)
-                r = r * (1f - curFlanger * 0.45f) + jetR * (curFlanger * 0.55f)
+                val fromL = flangerIdx - (sampleRate * (0.0005 + lfoL * lfoL * 0.0068)).toFloat()
+                val fromR = flangerIdx - (sampleRate * (0.0005 + lfoR * lfoR * 0.0068)).toFloat()
+                val jetL = between(flangerL, fromL)
+                val jetR = between(flangerR, fromR)
+                val fb = curFlanger * 0.72f
+                flangerL[flangerIdx] = kotlin.math.tanh((l + jetL * fb).toDouble()).toFloat()
+                flangerR[flangerIdx] = kotlin.math.tanh((r + jetR * fb).toDouble()).toFloat()
+                l = l * (1f - curFlanger * 0.42f) + jetL * (curFlanger * 0.58f)
+                r = r * (1f - curFlanger * 0.42f) + jetR * (curFlanger * 0.58f)
                 flangerIdx = (flangerIdx + 1) % flangerBufSize
             }
 
+            // 4. Pro Club Beat FX Units (VirtualDJ / Pioneer DJM suite)
             if (units.wants(p.unit)) {
                 units.next(l, r, p, if (songMs >= 0) songMs + f * 1000.0 / sampleRate else -1.0)
                 l = units.l
                 r = units.r
             }
 
-            // 4. Tempo-Synced Ping-Pong Echo / Delay. A new tempo glides in, like the motor of a tape echo.
-            curBeat = if (curBeat == 0f) beatSamples.toFloat() else curBeat + (beatSamples - curBeat) * 0.0002f
+            // 5. Tempo-Synced 3/4 Dotted Ping-Pong Tape Echo
+            curBeat = if (curBeat == 0f) beatSamples.toFloat() else curBeat + (beatSamples - curBeat) * echoGlide
             if (curEcho > 0.005f) {
                 val delL = between(echoL, echoIdx - curBeat)
                 val delR = between(echoR, echoIdx - curBeat)
-                // Each time around it gets softer and thinner, so it never covers the song.
                 echoSoftL += (delL - echoSoftL) * echoSoft; echoSoftR += (delR - echoSoftR) * echoSoft
                 echoDeepL += (echoSoftL - echoDeepL) * echoDeep; echoDeepR += (echoSoftR - echoDeepR) * echoDeep
-                val fb = (0.36f + curEcho * 0.36f).coerceAtMost(0.7f)
-                echoL[echoIdx] = (l * curSend + (echoSoftR - echoDeepR) * fb).coerceIn(-1.2f, 1.2f)
-                echoR[echoIdx] = (r * curSend + (echoSoftL - echoDeepL) * fb).coerceIn(-1.2f, 1.2f)
+                val fb = (0.36f + curEcho * 0.38f).coerceAtMost(0.74f)
+                echoL[echoIdx] = kotlin.math.tanh((l * curSend + (echoSoftR - echoDeepR) * fb).toDouble()).toFloat()
+                echoR[echoIdx] = kotlin.math.tanh((r * curSend + (echoSoftL - echoDeepL) * fb).toDouble()).toFloat()
                 l += delL * curEcho * 0.72f
                 r += delR * curEcho * 0.72f
             } else {
@@ -352,9 +388,9 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             }
             echoIdx = (echoIdx + 1) % maxEchoSamples
 
-            // 5. The room
+            // 6. True Stereo Club Reverb
             if (curReverb > 0.005f) {
-                hall.next(0.5f * (l + r) * curSend, curReverb)
+                hall.next(l * curSend, r * curSend, curReverb)
                 l += hall.l * curReverb * 1.5f
                 r += hall.r * curReverb * 1.5f
             }
@@ -362,7 +398,6 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             if (ch >= 2 && curOrbit > 0.005f) {
                 orbitPhase += 2.0 * PI * 0.1 / sampleRate
                 if (orbitPhase > 2.0 * PI) orbitPhase -= 2.0 * PI
-                // From ear to ear, never quite leaving either.
                 val side = (sin(orbitPhase) * 0.8 * curOrbit).toFloat()
                 val m = 0.5f * (l + r)
                 val toMid = 0.5f * curOrbit
@@ -371,7 +406,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             }
             if (extra != null) { l += extra[f]; r += extra[f] }
 
-            // 6. Peak limiter: both channels get the same gain, so the stereo image stays put
+            // 7. Linked Stereo Peak Limiter
             val gain = limiter.next(if (ch >= 2) max(abs(l), abs(r)) else abs(l))
             buf[idx] = l * gain
             if (ch >= 2) buf[idx + 1] = r * gain
@@ -442,10 +477,23 @@ class DjAudioProcessor : BaseAudioProcessor() {
     private var spun = false
     private val fired = HashSet<DjPlan.Hit>()
     private var move: DjPlan.Move? = null
-    private class Voice(val hit: DjPlan.Hit) { var at = 0.0; var last = 0.0; var loud = 0f; var gate = 0f }
+    private class Voice(val hit: DjPlan.Hit) { var at = 0.0; var last = 0.0; var loud = 0f; var gate = 0f; var hpIn = 0f; var hpOut = 0f }
     private val voices = ArrayList<Voice>()
     private var piece = FloatArray(0)
     private var extra = FloatArray(0)
+
+    internal class BeatGroove(
+        val beatMs: Float,
+        val phaseMs: Float,
+        val style: DjStyle,
+        val kit: DrumKit,
+        val gain: Float = 0.85f,
+    )
+
+    @Volatile internal var beatGroove: BeatGroove? = null
+    private var lastGrooveBar = Long.MIN_VALUE
+    private var grooveHits: List<DjPlan.Hit> = emptyList()
+    private val grooveFired = HashSet<DjPlan.Hit>()
 
     /** Repeats what plays during the next [seconds]. False when nothing has played yet. */
     fun startLoop(seconds: Double): Boolean {
@@ -470,12 +518,12 @@ class DjAudioProcessor : BaseAudioProcessor() {
     fun spinBack(): Boolean = vinyl?.also { it.spinBack() } != null
 
     /** Another song: no echo or loop of the old one may leak into it. */
-    fun newSong() { plan = null; looper.clear(); newSong = true }
+    fun newSong() { plan = null; beatGroove = null; looper.clear(); newSong = true }
 
     private fun shape(d: DjDsp, v: DjVinyl, buf: FloatArray, frames: Int, p: DjFxParams, extra: FloatArray?, ms: Double) {
         if (looper.busy()) looper.process(buf, frames, channels)
         if (v.busy()) v.process(buf, frames) else v.remember(buf, frames)
-        if (p.isBypass && extra == null) {
+        if (extra == null && d.isIdle(p)) {
             bypassed = true
         } else {
             // Old echo and reverb tails must not come back when effects are switched on again.
@@ -485,7 +533,7 @@ class DjAudioProcessor : BaseAudioProcessor() {
     }
 
     /** Carries out [todo] piece by piece, each piece ending where something changes. */
-    private fun follow(todo: DjPlan?, d: DjDsp, v: DjVinyl, buf: FloatArray, frames: Int, p: DjFxParams) {
+    private fun follow(todo: DjPlan?, groove: BeatGroove?, d: DjDsp, v: DjVinyl, buf: FloatArray, frames: Int, p: DjFxParams) {
         if (todo !== following) {
             // The new one picks up a roll the old one was in, or ends it.
             if (rolling != null && todo?.rollAt(songUs / 1000f) == null) { if (!takenOver) looper.stop(); rolling = null }
@@ -496,9 +544,13 @@ class DjAudioProcessor : BaseAudioProcessor() {
             if (move != null && todo?.moves?.contains(move) != true) { v.endPlay(); move = null }
             following = todo
         }
+        if (groove == null) { lastGrooveBar = Long.MIN_VALUE; grooveHits = emptyList(); grooveFired.clear() }
         val ch = channels
         val most = (sampleRate / 100).coerceAtLeast(1)
         if (piece.size < most * ch) { piece = FloatArray(most * ch); extra = FloatArray(most) }
+        val loudAlpha = (1.0 - exp(-1.0 / (0.0022 * sampleRate))).toFloat()
+        val gateAlpha = (1.0 - exp(-1.0 / (0.0015 * sampleRate))).toFloat()
+        val hpCoef = exp(-2.0 * PI * 140.0 / sampleRate).toFloat()
         var f = 0
         while (f < frames) {
             val ms = (songUs / 1000.0 + f * 1000.0 / sampleRate).toFloat()
@@ -515,33 +567,59 @@ class DjAudioProcessor : BaseAudioProcessor() {
                 for (m in todo.moves) if (m !== move && ms >= m.at - 0.01f && ms < m.at + 30f) { move = m; v.play(m.hand) }
                 for (h in todo.hits) if (h.at <= ms + 0.02f && h.at > ms - 30f && fired.add(h)) voices += Voice(h)
             }
+            if (groove != null && groove.beatMs > 100f) {
+                val barLen = 4f * groove.beatMs
+                val barIdx = kotlin.math.floor((ms - groove.phaseMs) / barLen).toLong()
+                if (barIdx != lastGrooveBar) {
+                    lastGrooveBar = barIdx
+                    grooveFired.clear()
+                    val barStart = groove.phaseMs + barIdx * barLen
+                    grooveHits = groove.kit.pattern(barStart, groove.beatMs, 4, groove.style, includeFill = false)
+                }
+                for (h in grooveHits) if (h.at <= ms + 0.02f && h.at > ms - 25f && grooveFired.add(h)) {
+                    voices += Voice(DjPlan.Hit(h.at, h.pcm, h.gain * groove.gain))
+                }
+            }
             System.arraycopy(buf, f * ch, piece, 0, n * ch)
             val more = if (voices.isEmpty()) null else extra.also { x ->
                 x.fill(0f)
                 val step = PartySfxBoard.SAMPLE_RATE.toDouble() / sampleRate
-                voices.removeAll { s ->
+                var vi = voices.size - 1
+                while (vi >= 0) {
+                    val s = voices[vi]
                     val pcm = s.hit.pcm
                     val hand = s.hit.hand
-                    if (hand != null) {
+                    val done = if (hand != null) {
                         for (i in 0 until n) {
                             val t = s.at * 1000 / sampleRate
                             val place = hand.placeAt(t) / 1000 * PartySfxBoard.SAMPLE_RATE
                             val speed = place - s.last
                             s.last = place
-                            s.loud += (DjScratch.loudness(speed / step) - s.loud) * 0.01f
-                            s.gate += ((if (hand.openAt(t) && t < hand.ms) 1f else 0f) - s.gate) * 0.015f
-                            if (s.gate * s.loud > 0.0005f) x[i] += DjNeedle.read(pcm, pcm.size, 1, 0, place, speed, 0, pcm.size - 1L) * s.loud * s.gate * s.hit.gain
+                            s.loud += (DjScratch.loudness(speed / step) - s.loud) * loudAlpha
+                            s.gate += ((if (hand.openAt(t) && t < hand.ms) 1f else 0f) - s.gate) * gateAlpha
+                            if (s.gate * s.loud > 0.0005f) {
+                                val raw = DjNeedle.read(pcm, pcm.size, 1, 0, place, speed, 0, pcm.size - 1L) * s.loud * s.gate
+                                // Gentle 140Hz HPF keeps scratched voices crisp and out of the song's kick drum.
+                                val hp = hpCoef * (s.hpOut + raw - s.hpIn)
+                                s.hpIn = raw; s.hpOut = hp
+                                x[i] += hp * s.hit.gain
+                            }
                             s.at += 1
                         }
-                        return@removeAll s.at * 1000 / sampleRate > hand.ms + 20
+                        s.at * 1000 / sampleRate > hand.ms + 20
+                    } else {
+                        for (i in 0 until n) {
+                            val k = s.at.toInt()
+                            if (k >= pcm.size) break
+                            val frac = (s.at - k).toFloat()
+                            val sample = if (k + 1 < pcm.size) pcm[k] + (pcm[k + 1] - pcm[k]) * frac else pcm[k]
+                            x[i] += sample * s.hit.gain
+                            s.at += step
+                        }
+                        s.at >= pcm.size
                     }
-                    for (i in 0 until n) {
-                        val k = s.at.toInt()
-                        if (k >= pcm.size) break
-                        x[i] += pcm[k] * s.hit.gain
-                        s.at += step
-                    }
-                    s.at >= pcm.size
+                    if (done) voices.removeAt(vi)
+                    vi--
                 }
             }
             shape(d, v, piece, n, todo?.at(ms)?.on(p) ?: p, more, ms.toDouble())
@@ -593,8 +671,9 @@ class DjAudioProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(size)
         val p = params
         val d = dsp
-        if (newSong) { newSong = false; d?.reset(); vinyl?.clear(); voices.clear() }
+        if (newSong) { newSong = false; d?.reset(); vinyl?.clear(); voices.clear(); lastGrooveBar = Long.MIN_VALUE; grooveFired.clear() }
         val todo = plan
+        val groove = beatGroove
         val float = encoding == C.ENCODING_PCM_FLOAT
         val samples = size / if (float) 4 else 2
         val frames = samples / channels.coerceAtLeast(1)
@@ -608,22 +687,18 @@ class DjAudioProcessor : BaseAudioProcessor() {
         } else {
             for (i in 0 until samples) buf[i] = input.getShort() / 32768f
         }
-        if (d == null || v == null || (p.isBypass && !looper.busy() && !v.busy() && todo == null && following == null && voices.isEmpty())) {
+        if (d == null || v == null || (d.isIdle(p) && !looper.busy() && !v.busy() && todo == null && groove == null && following == null && voices.isEmpty())) {
             bypassed = true
             v?.remember(buf, frames)
-            var top = 0f
-            for (i in 0 until samples step 8) top = max(top, abs(buf[i]))
-            level = top
+            level = peakStereo(buf, samples)
             input.position(start)
             out.put(input)
             out.flip()
             return
         }
-        if ((todo != null || following != null || voices.isNotEmpty()) && songUs >= 0) follow(todo, d, v, buf, frames, p)
+        if ((todo != null || groove != null || following != null || voices.isNotEmpty()) && songUs >= 0) follow(todo, groove, d, v, buf, frames, p)
         else shape(d, v, buf, frames, p, null, songUs / 1000.0)
-        var top = 0f
-        for (i in 0 until samples step 8) top = max(top, abs(buf[i]))
-        level = top
+        level = peakStereo(buf, samples)
         if (float) {
             for (i in 0 until samples) out.putFloat(buf[i])
         } else {
@@ -631,6 +706,17 @@ class DjAudioProcessor : BaseAudioProcessor() {
         }
         while (input.hasRemaining()) out.put(input.get())
         out.flip()
+    }
+
+    private fun peakStereo(buf: FloatArray, samples: Int): Float {
+        var top = 0f
+        var i = 0
+        while (i < samples) {
+            top = max(top, abs(buf[i]))
+            if (i + 1 < samples) top = max(top, abs(buf[i + 1]))
+            i += 8
+        }
+        return top
     }
 }
 
@@ -771,7 +857,9 @@ class PartyMicRouter(
 
     fun choose(to: MicStyle) { style = to; micEcho = to.echo; micHall = to.hall }
 
-    private var loopJob: Job? = null
+    private var micThread: Thread? = null
+    @Volatile private var activeRecorder: AudioRecord? = null
+    @Volatile private var running = false
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refreshDevices()
@@ -924,8 +1012,11 @@ class PartyMicRouter(
             return false
         }
 
+        activeRecorder = recorder
+        running = true
         _active.value = true
-        loopJob = scope.launch(Dispatchers.IO) {
+        val levelStride = (sampleRate / 256 / 24).coerceIn(1, 8)
+        micThread = Thread({
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val chunk = ShortArray(256)
             val heard = FloatArray(chunk.size)
@@ -933,10 +1024,12 @@ class PartyMicRouter(
             var playsOn: AudioDeviceInfo? = null
             var heardNow = true
             var quietHold = 0
+            var levelTick = 0
+            var peakLevel = 0f
             try {
                 recorder.startRecording()
                 player.play()
-                while (isActive && _active.value) {
+                while (running && _active.value) {
                     val n = recorder.read(chunk, 0, chunk.size)
                     if (n < 0) break // the mic is gone (unplugged, or taken by a call)
                     if (n == 0) continue
@@ -957,10 +1050,15 @@ class PartyMicRouter(
                     }
                     val rms = sqrt(sumSq / n).toFloat().coerceIn(0f, 1f)
                     val level = (rms * 3.2f).coerceIn(0f, 1f)
-                    _micLevel.value = level
+                    if (level > peakLevel) peakLevel = level
+                    if (++levelTick >= levelStride) {
+                        _micLevel.value = peakLevel
+                        peakLevel = 0f
+                        levelTick = 0
+                    }
                     if (level > 0.12f) {
                         quietHold = 24
-                        _speaking.value = true
+                        if (!_speaking.value) _speaking.value = true
                     } else if (quietHold > 0) {
                         quietHold--
                         if (quietHold == 0) _speaking.value = false
@@ -978,21 +1076,33 @@ class PartyMicRouter(
             } finally {
                 _micLevel.value = 0f
                 _speaking.value = false
+                if (activeRecorder === recorder) activeRecorder = null
                 runCatching { recorder.stop() }
                 runCatching { recorder.release() }
                 runCatching { player.stop() }
                 runCatching { player.release() }
-                // Ended by itself, not by stopMic(): show that it's off.
-                if (isActive) stopMic()
+                // Ended by itself (unplugged or taken by a call), not by stopMic(): update state on Main thread.
+                if (running) {
+                    running = false
+                    scope.launch(Dispatchers.Main.immediate) { stopMic() }
+                }
             }
-        }
+        }, "dj-mic").apply { isDaemon = true; start() }
         return true
     }
 
     fun stopMic() {
+        running = false
         _active.value = false
-        loopJob?.cancel()
-        loopJob = null
+        val rec = activeRecorder
+        activeRecorder = null
+        runCatching { rec?.stop() }
+        val t = micThread
+        micThread = null
+        if (t != null && t !== Thread.currentThread()) {
+            t.interrupt()
+            runCatching { t.join(200) }
+        }
         _micLevel.value = 0f
         _speaking.value = false
         hangUp()

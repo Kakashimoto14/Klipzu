@@ -1,15 +1,9 @@
-Klipzu 1.8.0 gives DJ Studio real sounds and puts you in charge of Auto DJ:
+Klipzu 1.9.0 brings a pro-grade DJ Studio overhaul, a smarter trained Auto DJ, faster downloads, and app-wide speed and polish:
 
-- 90 real recordings replace the computer-made pads: airhorns, sirens, scratches, rewinds, drops, risers, cheers and more. The DJ uses them in its own mixes too.
-- New groups of sounds: Laughs, Memes, Silly, Teasing and Touching.
-- Touching has eight pieces of music for speeches and messages, like piano, violin and guitar. The songs turn down by themselves while one plays, and come back when you tap it again.
-- My sounds: add any sound or video from your phone to the pads, such as a meme you downloaded. Klipzu takes the sound out, cuts the silence and makes it as loud as the others. Hold a sound to rename, repeat or remove it.
-- Change what comes next while Auto DJ plays: drag songs into the order you want, tap one to play it now or next, or take it out. The song that is ready on the other deck is in the list too.
-- Songs you add play before the ones the DJ picked, in your order.
-- One button stops all sounds.
-- When YouTube refuses songs, Live DJ looks on SoundCloud first, tells you why songs are skipped, and brings back a song that is still on your phone instead of going silent.
-- Scratching sounds like a real record now: when you turn it by hand, and when the DJ does it.
-- New DJ tricks: scratch solo, scratching the song, cue juggle, stop and drop, reverse and loop out. The DJ also scratches the next song in.
-- DJ effects many DJs know: beat grid, cut, phaser, wah, bit crush, overdrive, spiral and noise rise, all in time with the beat.
-- Choose how the DJ remixes: Smooth, Skilled or Aggressive.
-- The filter and jet effects are stronger, cuts are cleaner, and the DJ's drums are recordings.
+- Pro DJ effects upgraded to club quality: zero-allocation VirtualDJ / Pioneer DJM-style Filter, Jet Flanger (beat-synced stereo), Echo (dotted 3/4 ping-pong tape echo), Reverb (pre-delayed club hall), Roll, Brake, Crush, Drive, Phaser, Wah, Spiral, and Noise Rise.
+- Live DJ Beat layer & genre-aware drum machine: Auto DJ now drops real, genre-matched beats and fills across all 13 genres (Party, Budots, OPM, K-pop, 80s, Rock, Reggae, Sexy, and more), plus a Live DJ Beat toggle you can trigger anytime.
+- Pro scratching that fits every song: genre-matched turntablist combos, BPM-adaptive scratch reach, and a 140 Hz scratch-clarity high-pass filter so scratches cut cleanly over any track without muddying the bass.
+- Smarter trained Auto DJ: Camelot key-compatibility matching, new pro transitions (Drop Swap, Wash Out, Filter Roll, Dub Echo), smoother crossfade curves, and persistent preference learning that adapts to your style.
+- Faster, more reliable downloads: improved multi-connection speeds, smarter Wi-Fi return auto-resume, cleaner YouTube & SoundCloud fallback handling, and tighter DNS/proxy reliability.
+- Watermark Studio & media upgrades: cleaner mask detection, faster FFmpeg rendering, and smoother video/photo playback and browser shielding.
+- Smaller, faster app: R8 code optimization and resource shrinking for quicker startup, lower memory usage, and smoother scrolling across Home, Library, and Settings.

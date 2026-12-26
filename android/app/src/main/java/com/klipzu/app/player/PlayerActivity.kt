@@ -106,6 +106,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.klipzu.app.R
@@ -119,7 +120,9 @@ import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.Open
 import com.klipzu.app.ui.theme.Brand
 import com.klipzu.app.ui.theme.KlipzuTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,6 +140,7 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_LIST = "list"
 
         private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+        private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun start(context: Context, uri: Uri, title: String?, playlist: List<Uri> = emptyList()) {
             context.startActivity(
@@ -161,8 +165,9 @@ class PlayerActivity : ComponentActivity() {
     )
 
     private lateinit var player: ExoPlayer
+    private var mediaSession: MediaSession? = null
     private var playerView: PlayerView? = null
-    private var settings = AppSettings()
+    private var settings by mutableStateOf(AppSettings())
 
     private var title by mutableStateOf<String?>(null)
     private var controlsVisible by mutableStateOf(true)
@@ -188,6 +193,9 @@ class PlayerActivity : ComponentActivity() {
     private var rotatedOnce = false
     private var uris: List<Uri> = emptyList()
     private var externalSubs: Uri? = null
+    private var lastMediaId: String? = null
+    private var lastPositionMs: Long = 0L
+    private var lastDurationMs: Long = 0L
 
     private val pickSubtitles = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::loadSubtitles) }
 
@@ -203,13 +211,32 @@ class PlayerActivity : ComponentActivity() {
             .setSeekForwardIncrementMs(10_000)
             .build()
 
+        mediaSession = MediaSession.Builder(this, player)
+            .setId("klipzu-player-${System.identityHashCode(this)}")
+            .build()
+
         player.addListener(object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) { error = describe(e) }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { onItemChanged() }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val prevId = lastMediaId
+                val newId = mediaItem?.mediaId
+                if (prevId != null && prevId != newId) {
+                    savePosition(prevId, lastPositionMs, lastDurationMs)
+                }
+                onItemChanged()
+                if (newId != null && newId != prevId && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                    lifecycleScope.launch { resumePosition(Uri.parse(newId)) }
+                }
+            }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (!rotatedOnce && videoSize.width > videoSize.height && videoSize.height > 0) {
                     rotatedOnce = true
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    val autoRotate = runCatching {
+                        android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+                    }.getOrDefault(true)
+                    if (autoRotate) {
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
                 }
                 updatePip()
             }
@@ -222,6 +249,7 @@ class PlayerActivity : ComponentActivity() {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     durationMs = player.duration.coerceAtLeast(0L)
+                    lastDurationMs = durationMs
                 }
             }
         })
@@ -248,6 +276,11 @@ class PlayerActivity : ComponentActivity() {
         playlistSize = uris.size
         externalSubs = null
         error = null
+        rotatedOnce = false
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        lastMediaId = null
+        lastPositionMs = 0L
+        lastDurationMs = 0L
         lifecycleScope.launch {
             settings = Settings(applicationContext).current()
             val startIdx = uris.indexOf(uri).coerceAtLeast(0)
@@ -263,14 +296,19 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun titleOf(uri: Uri): String? = runCatching {
+    private fun rawDisplayName(uri: Uri): String? = runCatching {
         contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-    }.getOrNull()?.substringBeforeLast('.')
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
+    private fun titleOf(uri: Uri): String? = rawDisplayName(uri)?.substringBeforeLast('.')
 
     private fun onItemChanged() {
         currentIndex = player.currentMediaItemIndex
         playlistSize = player.mediaItemCount.coerceAtLeast(1)
         val id = player.currentMediaItem?.mediaId ?: return
+        lastMediaId = id
+        lastPositionMs = player.currentPosition.coerceAtLeast(0L)
+        lastDurationMs = player.duration.takeIf { it > 0 } ?: 0L
         val item = History.items.value.firstOrNull { d -> d.files.any { it.uri == id } }
         chapters = item?.chapters.orEmpty()
         title = item?.title ?: titleOf(Uri.parse(id)) ?: title
@@ -282,18 +320,29 @@ class PlayerActivity : ComponentActivity() {
         if (saved.positionMs > 5_000 && (saved.durationMs <= 0 || saved.positionMs < saved.durationMs - 5_000)) {
             player.seekTo(saved.positionMs)
             positionMs = saved.positionMs
+            lastPositionMs = saved.positionMs
         }
     }
 
-    private fun savePosition() {
-        val id = player.currentMediaItem?.mediaId ?: return
-        val pos = player.currentPosition
-        val dur = player.duration.takeIf { it > 0 } ?: 0
+    private fun savePosition(
+        mediaIdOverride: String? = null,
+        posOverride: Long? = null,
+        durOverride: Long? = null,
+    ) {
+        if (!::player.isInitialized) return
+        val id = mediaIdOverride ?: player.currentMediaItem?.mediaId ?: return
+        val pos = posOverride ?: player.currentPosition
+        val dur = durOverride ?: (player.duration.takeIf { it > 0 } ?: 0L)
         val savedSpeed = speed
-        lifecycleScope.launch(Dispatchers.IO) {
-            val dao = KlipzuDb.get(applicationContext).playback()
-            if (dur > 0 && pos >= dur - 5_000) dao.clear(id) else dao.save(PlaybackEntity(id, pos, dur, System.currentTimeMillis()))
-            if (savedSpeed != settings.playbackSpeed) Settings(applicationContext).update { it.copy(playbackSpeed = savedSpeed) }
+        val speedChanged = savedSpeed != settings.playbackSpeed
+        if (speedChanged) settings = settings.copy(playbackSpeed = savedSpeed)
+        val appCtx = applicationContext
+        saveScope.launch {
+            runCatching {
+                val dao = KlipzuDb.get(appCtx).playback()
+                if (dur > 0 && pos >= dur - 5_000) dao.clear(id) else dao.save(PlaybackEntity(id, pos, dur, System.currentTimeMillis()))
+                if (speedChanged) Settings(appCtx).update { it.copy(playbackSpeed = savedSpeed) }
+            }
         }
     }
 
@@ -307,11 +356,18 @@ class PlayerActivity : ComponentActivity() {
 
     private fun loadSubtitles(sub: Uri) {
         val item = player.currentMediaItem ?: return
-        val name = titleOf(sub).orEmpty() + (contentResolver.getType(sub) ?: "")
-        val mime = when {
-            name.contains("vtt", true) -> MimeTypes.TEXT_VTT
-            name.contains("ass", true) || name.contains("ssa", true) -> MimeTypes.TEXT_SSA
-            else -> MimeTypes.APPLICATION_SUBRIP
+        val rawName = rawDisplayName(sub).orEmpty()
+        val ext = rawName.substringAfterLast('.', "").lowercase()
+        val resolvedMime = contentResolver.getType(sub)?.lowercase().orEmpty()
+        val mime = when (ext) {
+            "vtt" -> MimeTypes.TEXT_VTT
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            "srt" -> MimeTypes.APPLICATION_SUBRIP
+            else -> when {
+                resolvedMime.contains("vtt") -> MimeTypes.TEXT_VTT
+                resolvedMime.contains("ssa") || resolvedMime.contains("ass") -> MimeTypes.TEXT_SSA
+                else -> MimeTypes.APPLICATION_SUBRIP
+            }
         }
         runCatching { contentResolver.takePersistableUriPermission(sub, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         externalSubs = sub
@@ -367,14 +423,18 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         savePosition()
-        if (!inPip) player.pause()
+        // Always pause in onStop: while PiP is visible the activity is STARTED (not stopped),
+        // so onStop fires only when hidden or when the user dismisses the PiP window.
+        if (::player.isInitialized) player.pause()
     }
 
     override fun onDestroy() {
         savePosition()
         playerView?.player = null
         playerView = null
-        player.release()
+        mediaSession?.release()
+        mediaSession = null
+        if (::player.isInitialized) player.release()
         super.onDestroy()
     }
 
@@ -385,7 +445,11 @@ class PlayerActivity : ComponentActivity() {
 
     private fun adjustBrightness(delta: Float) {
         val lp = window.attributes
-        val now = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
+        val now = if (lp.screenBrightness < 0f) {
+            runCatching {
+                android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f
+            }.getOrDefault(0.5f).coerceIn(0.02f, 1f)
+        } else lp.screenBrightness
         lp.screenBrightness = (now + delta).coerceIn(0.02f, 1f)
         window.attributes = lp
         showHud(Icons.Rounded.Brightness6, "${(lp.screenBrightness * 100).toInt()}%", lp.screenBrightness)
@@ -420,20 +484,31 @@ class PlayerActivity : ComponentActivity() {
     private fun PlayerScreen() {
         var draggingSeek by remember { mutableStateOf<Float?>(null) }
 
-        // Smooth 250ms playback position ticker
-        LaunchedEffect(isPlaying) {
-            while (true) {
-                positionMs = player.currentPosition.coerceAtLeast(0L)
-                val d = player.duration
-                if (d > 0) durationMs = d
+        // Smooth 250ms playback position ticker (runs only while playing)
+        LaunchedEffect(isPlaying, currentIndex) {
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            lastPositionMs = positionMs
+            val d0 = player.duration
+            if (d0 > 0) {
+                durationMs = d0
+                lastDurationMs = d0
+            }
+            while (isPlaying) {
                 delay(250)
+                positionMs = player.currentPosition.coerceAtLeast(0L)
+                lastPositionMs = positionMs
+                val d = player.duration
+                if (d > 0) {
+                    durationMs = d
+                    lastDurationMs = d
+                }
             }
         }
 
-        // Auto-hide controls after 3.5s while playing
-        LaunchedEffect(controlsVisible, isPlaying, interactionTick, locked) {
+        // Auto-hide controls after 3.5s while playing; keep system bars synced with PiP state
+        LaunchedEffect(controlsVisible, isPlaying, interactionTick, locked, inPip) {
             systemBars(show = controlsVisible && !inPip && !locked)
-            if (controlsVisible && isPlaying && !locked) {
+            if (controlsVisible && isPlaying && !locked && !inPip) {
                 delay(3500)
                 controlsVisible = false
             }
@@ -456,12 +531,19 @@ class PlayerActivity : ComponentActivity() {
                         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                         player = this@PlayerActivity.player
                         useController = false
-                        keepScreenOn = true
+                        keepScreenOn = isPlaying
                         resizeMode = resizeOption.mode
                         playerView = this
                     }
                 },
-                update = { pv -> pv.resizeMode = resizeOption.mode },
+                update = { pv ->
+                    pv.resizeMode = resizeOption.mode
+                    pv.keepScreenOn = isPlaying
+                },
+                onRelease = { pv ->
+                    pv.player = null
+                    if (playerView === pv) playerView = null
+                },
             )
 
             // 2. Full-screen Gesture Surface (Tap, Double-Tap ±10s, Long-Press 2×, Vertical Brightness/Volume, Horizontal Seek)
@@ -493,10 +575,13 @@ class PlayerActivity : ComponentActivity() {
                                     player.setPlaybackSpeed(2f)
                                 },
                                 onPress = {
-                                    tryAwaitRelease()
-                                    if (boost2x) {
-                                        boost2x = false
-                                        player.setPlaybackSpeed(speed)
+                                    try {
+                                        tryAwaitRelease()
+                                    } finally {
+                                        if (boost2x) {
+                                            boost2x = false
+                                            player.setPlaybackSpeed(speed)
+                                        }
                                     }
                                 },
                             )
@@ -514,6 +599,7 @@ class PlayerActivity : ComponentActivity() {
                                     axis = 0
                                     accX = 0f
                                     accY = 0f
+                                    volumeAcc = 0f
                                     left = startOffset.x < size.width / 2f
                                     baseMs = player.currentPosition
                                     targetMs = baseMs
@@ -715,7 +801,7 @@ class PlayerActivity : ComponentActivity() {
                         if (playlistSize > 1) {
                             IconButton(
                                 onClick = { player.seekToPrevious(); bumpControls() },
-                                enabled = player.hasPreviousMediaItem(),
+                                enabled = currentIndex > 0,
                                 modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                             ) {
                                 Icon(Icons.Rounded.SkipPrevious, getString(R.string.music_previous), tint = Color.White, modifier = Modifier.size(26.dp))
@@ -761,7 +847,7 @@ class PlayerActivity : ComponentActivity() {
                         if (playlistSize > 1) {
                             IconButton(
                                 onClick = { player.seekToNext(); bumpControls() },
-                                enabled = player.hasNextMediaItem(),
+                                enabled = currentIndex < playlistSize - 1,
                                 modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                             ) {
                                 Icon(Icons.Rounded.SkipNext, getString(R.string.music_next), tint = Color.White, modifier = Modifier.size(26.dp))

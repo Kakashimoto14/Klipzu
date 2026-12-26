@@ -79,6 +79,7 @@ class MediaCandidateEngine(
         estimatedSizeBytes: Long? = null,
         titleHint: String? = null,
         nowMs: Long = System.currentTimeMillis(),
+        skipAdCheck: Boolean = false,
     ): Candidate? {
         if (pageUrl.isNotBlank()) currentPageUrl = pageUrl
         val rawTrimmed = url.trim()
@@ -96,7 +97,7 @@ class MediaCandidateEngine(
         if (scheme != "http" && scheme != "https") return null
 
         // Never mistake an ad or tracker request for the user's intended video.
-        if (adBlocker.shouldBlock(trimmed, currentPageUrl, isMainFrame = false, enabled = true)) {
+        if (!skipAdCheck && adBlocker.shouldBlock(trimmed, currentPageUrl, isMainFrame = false, enabled = true)) {
             return null
         }
 

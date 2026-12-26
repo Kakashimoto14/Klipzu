@@ -18,10 +18,17 @@ class OwnSiteCookies(private val lookup: (HttpUrl) -> String? = ::savedFor) : In
     /** A cookie header that may only go to the addresses [accepts] says yes to. */
     class OwnCookie(val header: String, val accepts: (HttpUrl) -> Boolean)
 
+    /** Records the initial host for an Authorization header so cross-host redirects never leak it. */
+    private class OwnAuth(val host: String)
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val req = chain.request()
         val own = req.tag(OwnCookie::class.java)?.takeIf { it.accepts(req.url) }?.header ?: lookup(req.url)
+        val authOrigin = req.tag(OwnAuth::class.java)
         val safe = req.newBuilder().removeHeader("Cookie").apply {
+            if (authOrigin != null && !req.url.host.equals(authOrigin.host, ignoreCase = true)) {
+                removeHeader("Authorization")
+            }
             // HTTP headers can't hold other characters; OkHttp would throw on them.
             if (!own.isNullOrBlank() && own.all { it in ' '..'~' }) header("Cookie", own)
         }.build()
@@ -38,11 +45,28 @@ class OwnSiteCookies(private val lookup: (HttpUrl) -> String? = ::savedFor) : In
         fun OkHttpClient.Builder.ownSiteCookies(saved: Boolean = true): OkHttpClient.Builder =
             addNetworkInterceptor(if (saved) OwnSiteCookies() else OwnSiteCookies { null })
 
-        /** Adds [headers], tying a Cookie among them to the exact host of the request's address. */
+        private fun isSafeHeaderName(name: String): Boolean =
+            name.isNotEmpty() && name.all { it in '!'..'~' }
+
+        internal fun sanitizeHeaderValue(value: String): String =
+            value.replace('\r', ' ').replace('\n', ' ').filter { it == '\t' || it in ' '..'~' }.trim()
+
+        /** Adds [headers], tying Cookie and Authorization among them to the exact host of the request's address. */
         fun Request.Builder.mediaHeaders(url: String, headers: Map<String, String>): Request.Builder = apply {
-            headers.withoutCookies().forEach { (k, v) -> if (v.isNotBlank()) header(k, v) }
-            val cookie = headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.value
             val host = runCatching { java.net.URI(url).host }.getOrNull()
+            var hasAuth = false
+            headers.withoutCookies().forEach { (k, v) ->
+                if (!isSafeHeaderName(k)) return@forEach
+                val clean = sanitizeHeaderValue(v)
+                if (clean.isNotBlank()) {
+                    header(k, clean)
+                    if (k.equals("Authorization", ignoreCase = true)) hasAuth = true
+                }
+            }
+            if (hasAuth && host != null) {
+                tag(OwnAuth::class.java, OwnAuth(host))
+            }
+            val cookie = headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.let(::sanitizeHeaderValue)
             if (!cookie.isNullOrBlank() && host != null) {
                 tag(OwnCookie::class.java, OwnCookie(cookie) { it.isHttps && it.host.equals(host, true) })
             }

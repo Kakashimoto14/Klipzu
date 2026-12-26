@@ -1020,3 +1020,13 @@ dj_mic_hear_desc	Off: your voice is still recorded but not played, so there's no
 dj_mic_plays_on	My voice plays on	Dito tutunog ang boses ko
 dj_with_music	With the music	Kasama ng musika
 dj_mic_bluetooth	While a Bluetooth mic is on, Android plays everything on that headset in phone call quality. The phone's own mic keeps the music in full quality.	Habang naka-on ang Bluetooth mic, tunog-tawag ang lahat sa headset na iyon. Mas maganda ang tunog ng musika kapag mic ng phone ang gamit.
+dj_unit_dub_echo	Dub echo	Dub echo
+dj_unit_filter_roll	Filter roll	Filter roll
+dj_unit_mobius	Mobius	Mobius
+dj_unit_space	Space	Space
+dj_now_drop_swap	Drop swap	Palit-drop
+dj_now_wash_out	Wash out	Wash out
+dj_now_filter_roll	Filter roll	Filter roll
+dj_now_dub_echo	Dub echo	Dub echo
+dj_beat_layer	Live DJ Beat	Live DJ Beat
+dj_beat_layer_desc	Layer a tempo-locked, genre-matched drum groove over the playing song.	Magdagdag ng tugmang drum beat na sabay sa tempo at genre ng tugtog.

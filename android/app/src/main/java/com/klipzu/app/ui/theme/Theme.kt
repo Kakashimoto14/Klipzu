@@ -1,5 +1,8 @@
 package com.klipzu.app.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,13 +16,16 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsControllerCompat
 import com.klipzu.app.data.ThemeMode
 
 object Brand {
@@ -49,7 +55,7 @@ private val Dark = darkColorScheme(
     surfaceContainer = Color(0xFF151920),
     surfaceContainerHigh = Color(0xFF1C212A),
     surfaceContainerHighest = Color(0xFF242A35),
-    outline = Color(0xFF373F4D),
+    outline = Color(0xFF5E6A7D),
     outlineVariant = Color(0xFF232833),
     error = Color(0xFFFF7B72),
     onError = Brand.Ink,
@@ -77,7 +83,7 @@ private val Light = lightColorScheme(
     surfaceContainer = Color(0xFFFAFBFC),
     surfaceContainerHigh = Color(0xFFEEF1F6),
     surfaceContainerHighest = Color(0xFFE4E8EF),
-    outline = Color(0xFF8C96A6),
+    outline = Color(0xFF6B7484),
     outlineVariant = Color(0xFFE1E6EE),
     error = Color(0xFFC62828),
     onError = Color.White,
@@ -134,6 +140,12 @@ private fun ColorScheme.withMint(dark: Boolean): ColorScheme = if (dark) copy(
     secondary = Color(0xFF3A6600), onSecondary = Color.White, secondaryContainer = Color(0xFFE6F8BD), onSecondaryContainer = Color(0xFF172B00),
 )
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun KlipzuTheme(mode: ThemeMode, dynamic: Boolean, accent: com.klipzu.app.data.Accent = com.klipzu.app.data.Accent.LIME, content: @Composable () -> Unit) {
     val dark = when (mode) {
@@ -142,6 +154,15 @@ fun KlipzuTheme(mode: ThemeMode, dynamic: Boolean, accent: com.klipzu.app.data.A
         ThemeMode.LIGHT -> false
     }
     val context = LocalContext.current
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val controller = WindowInsetsControllerCompat(window, view)
+            controller.isAppearanceLightStatusBars = !dark
+            controller.isAppearanceLightNavigationBars = !dark
+        }
+    }
     val scheme: ColorScheme = when {
         dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> if (accent == com.klipzu.app.data.Accent.MINT) Dark.withMint(true) else Dark

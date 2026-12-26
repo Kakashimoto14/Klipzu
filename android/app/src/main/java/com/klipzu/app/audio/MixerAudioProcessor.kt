@@ -24,6 +24,7 @@ class MixerAudioProcessor(
     private var scratch = FloatArray(0)
     private var encoding = C.ENCODING_INVALID
     private var channels = 0
+    private var sampleRate = 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val supported = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT || inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
@@ -39,10 +40,11 @@ class MixerAudioProcessor(
     override fun onFlush() {
         val f = inputAudioFormat
         if (f == AudioProcessor.AudioFormat.NOT_SET) { dsp = null; return }
-        if (dsp == null || channels != f.channelCount || encoding != f.encoding) {
+        if (dsp == null || channels != f.channelCount || encoding != f.encoding || sampleRate != f.sampleRate) {
             dsp = MixerDsp(f.sampleRate, f.channelCount)
             channels = f.channelCount
             encoding = f.encoding
+            sampleRate = f.sampleRate
         } else {
             dsp?.reset()
         }
@@ -53,6 +55,7 @@ class MixerAudioProcessor(
         scratch = FloatArray(0)
         encoding = C.ENCODING_INVALID
         channels = 0
+        sampleRate = 0
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {

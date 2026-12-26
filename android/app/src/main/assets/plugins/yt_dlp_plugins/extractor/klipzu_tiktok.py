@@ -68,7 +68,7 @@ class KlipzuTikTokIE(TikTokIE):
     IE_NAME = "klipzu:tiktok"
     _VALID_URL = (
         r"https?://(?:www\.|m\.)?tiktokv?\.com/"
-        r"(?:@(?P<user_id>[\w.-]+)?/(?:video|photo)|share/video|embed(?:/v2)?)/(?P<id>\d+)"
+        r"@(?P<user_id>[\w.-]+)?/photo/(?P<id>\d+)"
     )
     _TESTS = []
 
@@ -86,34 +86,41 @@ class KlipzuTikTokIE(TikTokIE):
         return headers
 
     def _real_extract(self, url):
-        video_id, user_id = self._match_valid_url(url).group("id", "user_id")
-        page_url = self._create_url(user_id, video_id)
-        data, status = self._extract_web_data_and_status(page_url, video_id)
-        if data and status == 0:
-            info = self._parse_aweme_video_web(data, page_url, video_id)
-            images = []
-            raw_images = traverse_obj(data, ("imagePost", "images", ..., {dict})) or []
-            for image in raw_images:
-                u = _pick(traverse_obj(image, ("imageURL", "urlList", ..., {str})) or [])
-                if not u:
-                    u = _pick(traverse_obj(image, (("displayImage", "ownerWatermarkImage", "thumbnail"), "urlList", ..., {str})) or [])
-                if u:
-                    entry = {"url": u, "width": image.get("imageWidth"), "height": image.get("imageHeight"),
-                             "headers": self._klipzu_headers(u)}
-                    rest = {k: v for k, v in image.items() if k not in ("imageURL", "displayImage", "ownerWatermarkImage", "thumbnail")}
-                    motion = _find_motion(rest)
-                    if motion:
-                        entry["motion"] = motion
-                        entry["motion_headers"] = self._klipzu_headers(motion)
-                    images.append(entry)
-            if images:
-                info["klipzu_images"] = images
-                info.setdefault("thumbnail", images[0]["url"])
-                # Shown in the app's error details if a live photo comes out as a still.
-                info["klipzu_image_keys"] = sorted(set(_keys(raw_images[0])))[:60] if raw_images else []
-            return info
-        if status in (10216, 10222):
-            self.raise_login_required("This post is private.")
-        if status == 10204:
-            raise ExtractorError("TikTok is blocking this connection right now.", expected=True)
-        raise ExtractorError(f"Post not available (status {status}).", expected=True)
+        if "/photo/" not in urlsplit(url).path.lower():
+            return super()._real_extract(url)
+        try:
+            video_id, user_id = self._match_valid_url(url).group("id", "user_id")
+            page_url = self._create_url(user_id, video_id)
+            data, status = self._extract_web_data_and_status(page_url, video_id)
+            if data and status == 0:
+                info = self._parse_aweme_video_web(data, page_url, video_id)
+                images = []
+                raw_images = traverse_obj(data, ("imagePost", "images", ..., {dict})) or []
+                for image in raw_images:
+                    u = _pick(traverse_obj(image, ("imageURL", "urlList", ..., {str})) or [])
+                    if not u:
+                        u = _pick(traverse_obj(image, (("displayImage", "ownerWatermarkImage", "thumbnail"), "urlList", ..., {str})) or [])
+                    if u:
+                        entry = {"url": u, "width": image.get("imageWidth"), "height": image.get("imageHeight"),
+                                 "headers": self._klipzu_headers(u)}
+                        rest = {k: v for k, v in image.items() if k not in ("imageURL", "displayImage", "ownerWatermarkImage", "thumbnail")}
+                        motion = _find_motion(rest)
+                        if motion:
+                            entry["motion"] = motion
+                            entry["motion_headers"] = self._klipzu_headers(motion)
+                        images.append(entry)
+                if images:
+                    info["klipzu_images"] = images
+                    info.setdefault("thumbnail", images[0]["url"])
+                    # Shown in the app's error details if a live photo comes out as a still.
+                    info["klipzu_image_keys"] = sorted(set(_keys(raw_images[0])))[:60] if raw_images else []
+                return info
+            if status in (10216, 10222):
+                self.raise_login_required("This post is private.")
+            if status == 10204:
+                raise ExtractorError("TikTok is blocking this connection right now.", expected=True)
+        except ExtractorError:
+            raise
+        except Exception:
+            pass
+        return super()._real_extract(url)

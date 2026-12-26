@@ -17,7 +17,13 @@ class SharedWork<K : Any, V>(private val scope: CoroutineScope) {
     /** The answer for [key]. With [keep] off, the work stops when you stop waiting and nobody else needs it. */
     suspend fun get(key: K, keep: Boolean = true, work: suspend () -> V): V {
         val r = synchronized(running) {
-            running.getOrPut(key) { Running(scope.async(start = CoroutineStart.LAZY) { work() }) }.also { it.waiting++; it.keep = it.keep || keep }
+            val existing = running[key]
+            val chosen = if (existing == null || existing.work.isCompleted) {
+                Running(scope.async(start = CoroutineStart.LAZY) { work() }).also { running[key] = it }
+            } else {
+                existing
+            }
+            chosen.also { it.waiting++; it.keep = it.keep || keep }
         }
         r.work.invokeOnCompletion { synchronized(running) { if (running[key] === r) running.remove(key) } }
         try {

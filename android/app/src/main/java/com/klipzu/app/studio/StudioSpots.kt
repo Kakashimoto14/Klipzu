@@ -24,13 +24,23 @@ data class StudioSpot(
     enum class Shape { TALL, WIDE, SQUARE }
 
     val region get() = Region(x, y, w, h)
+
+    fun sanitized(): StudioSpot {
+        val r = Region(
+            if (x.isFinite()) x else 0f,
+            if (y.isFinite()) y else 0f,
+            if (w.isFinite()) w else Region.MIN,
+            if (h.isFinite()) h else Region.MIN,
+        ).clamped()
+        return copy(x = r.x, y = r.y, w = r.w, h = r.h, uses = uses.coerceAtLeast(1))
+    }
 }
 
 /** Where on the picture a spot is, for its label. */
 enum class SpotPlace { TOP_LEFT, TOP, TOP_RIGHT, LEFT, CENTER, RIGHT, BOTTOM_LEFT, BOTTOM, BOTTOM_RIGHT }
 
 object StudioSpots {
-    private const val MAX = 12
+    private const val MAX_PER_SHAPE = 6
     private val json = Json { ignoreUnknownKeys = true }
 
     fun shapeOf(width: Int, height: Int): StudioSpot.Shape = when {
@@ -40,15 +50,25 @@ object StudioSpots {
     }
 
     fun parse(text: String?): List<StudioSpot> =
-        text?.let { runCatching { json.decodeFromString<List<StudioSpot>>(it) }.getOrNull() }.orEmpty()
+        text?.let { runCatching { json.decodeFromString<List<StudioSpot>>(it) }.getOrNull() }
+            .orEmpty()
+            .mapNotNull { s ->
+                if (!s.x.isFinite() || !s.y.isFinite() || !s.w.isFinite() || !s.h.isFinite()) null
+                else s.sanitized()
+            }
 
     fun format(spots: List<StudioSpot>): String = json.encodeToString(spots)
 
-    /** Adds [spot], or counts it as one more use of a spot in nearly the same place. */
+    /** Adds [spot], or counts it as one more use of a spot with the same action in nearly the same place. */
     fun remember(spots: List<StudioSpot>, spot: StudioSpot): List<StudioSpot> {
-        val same = spots.filter { it.shape == spot.shape && overlap(it.region, spot.region) > 0.6f }.maxByOrNull { overlap(it.region, spot.region) }
-        val kept = spots.filter { it !== same }.sortedByDescending { it.lastUsed }.take(MAX - 1)
-        return kept + spot.copy(uses = (same?.uses ?: 0) + 1)
+        val clean = spot.sanitized()
+        val same = spots.filter { it.shape == clean.shape && it.op == clean.op && overlap(it.region, clean.region) > 0.6f }
+            .maxByOrNull { overlap(it.region, clean.region) }
+        val others = spots.filter { it.shape != clean.shape }
+        val sameShapeKept = spots.filter { it.shape == clean.shape && it !== same }
+            .sortedByDescending { it.lastUsed }
+            .take(MAX_PER_SHAPE - 1)
+        return others + sameShapeKept + clean.copy(uses = (same?.uses ?: 0) + 1)
     }
 
     fun forget(spots: List<StudioSpot>, spot: StudioSpot): List<StudioSpot> = spots.filter { it != spot }

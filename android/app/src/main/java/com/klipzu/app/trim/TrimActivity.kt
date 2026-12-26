@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.StatFs
 import android.provider.OpenableColumns
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -43,7 +45,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.klipzu.app.R
@@ -64,12 +67,16 @@ import com.klipzu.app.data.SavedFile
 import com.klipzu.app.data.Settings
 import com.klipzu.app.download.MediaSaver
 import com.klipzu.app.media.Ffmpeg
+import com.klipzu.app.studio.ImageOps
+import com.klipzu.app.studio.StudioOps
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.Open
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.ui.theme.Space
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -95,18 +102,35 @@ class TrimActivity : ComponentActivity() {
             )
         }
 
+        /** Output container extension matched to the encoder so muxing never fails in precise mode. */
+        fun outputExtension(srcExt: String, precise: Boolean, audioOnly: Boolean): String {
+            val e = srcExt.lowercase()
+            if (!precise) return e
+            if (!audioOnly) {
+                return if (e in setOf("webm", "mkv", "3gp", "avi", "flv", "ts")) "mp4" else e
+            }
+            return when (e) {
+                "mp3", "opus", "ogg", "webm", "flac", "wav" -> e
+                else -> "m4a"
+            }
+        }
+
         /** ffmpeg arguments for one cut. Pure, so it can be unit tested. */
         fun args(input: String, output: String, startSec: Double, endSec: Double, precise: Boolean, audioOnly: Boolean, ext: String): List<String> {
             val dur = (endSec - startSec).coerceAtLeast(0.1)
             val seek = listOf("-ss", "%.3f".format(java.util.Locale.US, startSec), "-i", input, "-t", "%.3f".format(java.util.Locale.US, dur))
             val maps = if (audioOnly) listOf("-map", "0:a:0") else listOf("-map", "0:v:0?", "-map", "0:a?")
-            if (!precise) return seek + maps + listOf("-c", "copy", "-avoid_negative_ts", "make_zero", output)
-            val audio = when (ext) {
+            val faststart = if (ext.lowercase() in setOf("mp4", "m4a", "mov", "m4v")) listOf("-movflags", "+faststart") else emptyList()
+            val meta = listOf("-map_metadata", "0")
+            if (!precise) return seek + maps + listOf("-c", "copy", "-avoid_negative_ts", "make_zero") + meta + faststart + listOf(output)
+            val audio = when (ext.lowercase()) {
                 "mp3" -> listOf("-c:a", "libmp3lame", "-q:a", "2")
                 "opus", "ogg", "webm" -> listOf("-c:a", "libopus", "-b:a", "160k")
+                "flac" -> listOf("-c:a", "flac")
+                "wav" -> listOf("-c:a", "pcm_s16le")
                 else -> listOf("-c:a", "aac", "-b:a", "192k")
             }
-            return seek + maps + audio + output.let { listOf(it) }
+            return seek + maps + audio + meta + faststart + listOf(output)
         }
     }
 
@@ -135,11 +159,16 @@ class TrimActivity : ComponentActivity() {
         player = ExoPlayer.Builder(this).build().apply {
             setMediaItem(MediaItem.fromUri(source))
             prepare()
-            addListener(object : androidx.media3.common.Player.Listener {
+            addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (state == androidx.media3.common.Player.STATE_READY && durationMs == 0L) {
+                    if (state == Player.STATE_READY && durationMs == 0L) {
                         durationMs = duration.coerceAtLeast(0)
                     }
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    Diagnostics.log("trim", "player: ${error.errorCodeName}")
+                    message = getString(R.string.player_err_generic, error.errorCodeName)
+                    if (phase == Phase.EDIT) phase = Phase.FAILED
                 }
             })
         }
@@ -159,16 +188,29 @@ class TrimActivity : ComponentActivity() {
         }
     }.getOrNull()
 
+    private fun sourceSize(): Long = runCatching {
+        contentResolver.query(source, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+        }
+    }.getOrNull() ?: -1L
+
     private val audioOnly get() = mime.startsWith("audio/")
 
     private fun extension(): String {
         val fromName = displayName()?.substringAfterLast('.', "")?.lowercase().orEmpty()
-        if (fromName.isNotEmpty() && fromName.length <= 4) return fromName
+        if (fromName.isNotEmpty() && fromName.length <= 4 && fromName.all(Char::isLetterOrDigit)) return fromName
         return when (mime) {
             "video/webm" -> "webm"; "video/x-matroska" -> "mkv"; "audio/mpeg" -> "mp3"; "audio/mp4", "audio/x-m4a" -> "m4a"
-            "audio/ogg", "audio/opus" -> "opus"; "audio/webm" -> "webm"
+            "audio/ogg", "audio/opus" -> "opus"; "audio/webm" -> "webm"; "audio/flac" -> "flac"; "audio/wav", "audio/x-wav" -> "wav"
             else -> if (audioOnly) "m4a" else "mp4"
         }
+    }
+
+    private fun checkSpace(bytes: Long) {
+        if (bytes <= 0L) return
+        val free = runCatching { StatFs(cacheDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        val need = StudioOps.bytesNeeded(bytes)
+        if (free < need) throw Ffmpeg.Failed(getString(R.string.studio_err_space, Format.size(need) ?: ""))
     }
 
     private fun start(settings: AppSettings) {
@@ -176,37 +218,49 @@ class TrimActivity : ComponentActivity() {
         val endSec = range.endInclusive * durationMs / 1000.0
         phase = Phase.WORKING
         progress = 0f
+        message = null
         player.pause()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val h = Ffmpeg.Handle().also { handle = it }
         job = lifecycleScope.launch {
-            val dir = File(cacheDir, "trim").apply { deleteRecursively(); mkdirs() }
+            val dir = File(cacheDir, "trim")
             try {
-                val ext = extension()
-                val input = File(dir, "in.$ext")
-                withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(source)!!.use { i -> input.outputStream().use { i.copyTo(it) } }
-                }
-                val output = File(dir, "out.$ext")
+                val srcExt = extension()
+                val outExt = outputExtension(srcExt, precise, audioOnly)
+                val input = File(dir, "in.$srcExt")
+                val output = File(dir, "out.$outExt")
                 val total = (endSec - startSec).coerceAtLeast(0.1)
                 withContext(Dispatchers.IO) {
-                    val onProgress: (Double) -> Unit = { sec -> progress = (sec / total).toFloat().coerceIn(0f, 1f) }
+                    dir.deleteRecursively(); dir.mkdirs()
+                    checkSpace(sourceSize())
+                    if (!ImageOps.copyUriToFile(this@TrimActivity, source, input)) {
+                        throw Ffmpeg.Failed(getString(R.string.studio_err_read))
+                    }
+                    checkSpace(input.length())
+                    val onProgress: (Double) -> Unit = { sec ->
+                        val p = (sec / total).toFloat().coerceIn(0f, 1f)
+                        runOnUiThread { progress = p }
+                    }
                     if (precise && !audioOnly) {
                         Ffmpeg.encode(this@TrimActivity, handle = h, onProgressSec = onProgress) { codec ->
-                            val base = args(input.absolutePath, output.absolutePath, startSec, endSec, true, false, ext)
+                            val base = args(input.absolutePath, output.absolutePath, startSec, endSec, true, false, outExt)
                             base.dropLast(1) + codec + listOf(output.absolutePath)
                         }
                     } else {
-                        Ffmpeg.run(this@TrimActivity, args(input.absolutePath, output.absolutePath, startSec, endSec, precise, audioOnly, ext), 1800, h, onProgress)
+                        Ffmpeg.run(this@TrimActivity, args(input.absolutePath, output.absolutePath, startSec, endSec, precise, audioOnly, outExt), 1800, h, onProgress)
                     }
                     if (!output.exists() || output.length() == 0L) throw Ffmpeg.Failed(getString(R.string.err_empty_output))
                 }
-                val name = "${(title ?: "Klipzu").take(80)} (${getString(R.string.trim_suffix)}).$ext"
+                val name = StudioOps.outputName(title, outExt, getString(R.string.trim_suffix))
                 val result = withContext(Dispatchers.IO) {
                     MediaSaver.save(this@TrimActivity, output, name, MediaSaver.Options.from(settings).copy(duplicate = DuplicateMode.KEEP_BOTH))
                 }
                 saved = result.file
                 message = result.note
                 phase = Phase.DONE
+            } catch (e: CancellationException) {
+                phase = Phase.EDIT
+                throw e
             } catch (e: Exception) {
                 if (h.cancelled) { phase = Phase.EDIT; return@launch }
                 Diagnostics.log("trim", e.message ?: e.javaClass.simpleName)
@@ -214,7 +268,8 @@ class TrimActivity : ComponentActivity() {
                 phase = Phase.FAILED
             } finally {
                 handle = null
-                withContext(Dispatchers.IO) { dir.deleteRecursively() }
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
             }
         }
     }
@@ -232,6 +287,7 @@ class TrimActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handle?.cancel()
+        job?.cancel()
         if (::player.isInitialized) player.release()
         super.onDestroy()
     }
@@ -276,6 +332,7 @@ class TrimActivity : ComponentActivity() {
                                         setShowNextButton(false); setShowPreviousButton(false)
                                     }
                                 },
+                                onRelease = { it.player = null },
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                             )
                         }
@@ -306,6 +363,7 @@ class TrimActivity : ComponentActivity() {
                                     setShowNextButton(false); setShowPreviousButton(false)
                                 }
                             },
+                            onRelease = { it.player = null },
                             modifier = Modifier.fillMaxWidth().aspectRatio(if (audioOnly) 3f else 16f / 9f),
                         )
                         Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -343,10 +401,24 @@ class TrimActivity : ComponentActivity() {
             Text(Format.durationMs(endMs), style = MaterialTheme.typography.labelLarge)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            OutlinedButton(onClick = { range = (player.currentPosition.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, range.endInclusive - 0.001f)..range.endInclusive }, enabled = durationMs > 0) {
+            OutlinedButton(
+                onClick = {
+                    val maxStart = (range.endInclusive - 0.001f).coerceAtLeast(0f)
+                    val s = (player.currentPosition.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, maxStart)
+                    range = s..range.endInclusive.coerceAtLeast(s)
+                },
+                enabled = durationMs > 0,
+            ) {
                 Text(stringResource(R.string.trim_set_start))
             }
-            OutlinedButton(onClick = { range = range.start..(player.currentPosition.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(range.start + 0.001f, 1f) }, enabled = durationMs > 0) {
+            OutlinedButton(
+                onClick = {
+                    val minEnd = (range.start + 0.001f).coerceAtMost(1f)
+                    val e = (player.currentPosition.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(minEnd, 1f)
+                    range = range.start.coerceAtMost(e)..e
+                },
+                enabled = durationMs > 0,
+            ) {
                 Text(stringResource(R.string.trim_set_end))
             }
         }

@@ -28,7 +28,10 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 settings.update { it.copy(lastEngineUpdate = System.currentTimeMillis()) }
             }
         }
-        if (s.autoUpdateApp && AppUpdater.canInstall(applicationContext)) {
+        if (s.autoUpdateApp && AppUpdater.canInstall(applicationContext) &&
+            AppUpdater.state.value !is AppUpdater.State.Downloading &&
+            AppUpdater.state.value !is AppUpdater.State.Installing
+        ) {
             AppUpdater.check()?.let { info ->
                 // Run as a foreground job while downloading, so the phone doesn't cut the connection.
                 runCatching { setForeground(foregroundInfo(info.version)) }

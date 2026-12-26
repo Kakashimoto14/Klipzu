@@ -95,16 +95,28 @@ class DjStudioActivity : ComponentActivity() {
         com.klipzu.app.engine.Engine.warmUpSongs()
 
         // Not again when Android only makes the screen anew.
-        if (savedInstanceState == null) intent.data?.let { uri ->
+        if (savedInstanceState == null) loadFromIntent(intent)
+        scanLibrary()
+
+        setContent { KlipzuTheme(ThemeMode.DARK, dynamic = false) { Screen() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        loadFromIntent(intent)
+    }
+
+    private fun loadFromIntent(intent: Intent) {
+        intent.data?.let { uri ->
             val mime = intent.getStringExtra(EXTRA_MIME) ?: contentResolver.getType(uri) ?: "audio/*"
             // Never over a song that plays.
             val deck = if (dj.playing) mixer.other(mixer.leading()) else mixer.a
             mixer.load(deck, DjTrack(uri, intent.getStringExtra(EXTRA_TITLE) ?: nameOf(uri), null, mime.startsWith("video/", true)))
         }
-        scanLibrary()
-
-        setContent { KlipzuTheme(ThemeMode.DARK, dynamic = false) { Screen() } }
     }
+
+    private var askedBluetooth = false
 
     @Composable
     private fun Screen() {
@@ -183,10 +195,14 @@ class DjStudioActivity : ComponentActivity() {
         if (mixer.mic.active.value) { mixer.mic.stopMic(); return }
         val needed = buildList {
             if (!has(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= 31 && !has(Manifest.permission.BLUETOOTH_CONNECT)) add(Manifest.permission.BLUETOOTH_CONNECT)
+            if (Build.VERSION.SDK_INT >= 31 && !has(Manifest.permission.BLUETOOTH_CONNECT) && !askedBluetooth) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
         }
-        // Only the microphone is needed; without Bluetooth permission the phone's own mic still works.
-        if (Manifest.permission.RECORD_AUDIO in needed) askMic.launch(needed.toTypedArray()) else startMic()
+        if (needed.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= 31 && Manifest.permission.BLUETOOTH_CONNECT in needed) askedBluetooth = true
+            askMic.launch(needed.toTypedArray())
+        } else startMic()
     }
 
     private fun startMic() {

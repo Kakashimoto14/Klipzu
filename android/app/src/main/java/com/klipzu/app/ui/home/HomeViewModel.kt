@@ -95,6 +95,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var job: Job? = null
     private var searchJob: Job? = null
     private var suggestJob: Job? = null
+    @Volatile private var latestSettings = com.klipzu.app.data.AppSettings()
 
     /** A snackbar message; [toDownloads] adds a "View" button. */
     data class Event(val message: String, val toDownloads: Boolean = false)
@@ -124,7 +125,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        viewModelScope.launch { _state.update { it.copy(profile = settings.current().defaultProfile) } }
+        viewModelScope.launch {
+            var initialized = false
+            settings.flow.collect { s ->
+                latestSettings = s
+                if (!initialized) {
+                    initialized = true
+                    _state.update { it.copy(profile = s.defaultProfile) }
+                }
+            }
+        }
     }
 
     private fun defaultAudioOption(media: Media, s: com.klipzu.app.data.AppSettings): com.klipzu.app.engine.AudioOption? =
@@ -176,8 +186,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSaveAs(v: String) = _state.update { it.copy(saveAs = v) }
     fun setProfile(p: Profile) = _state.update { st ->
-        val cap = com.klipzu.app.data.Profiles.resolve(p, com.klipzu.app.data.AppSettings()).maxHeight
-        val q = if (cap != null && cap > 0) st.media?.qualities?.firstOrNull { it.short <= cap } ?: st.quality else st.quality
+        val cap = com.klipzu.app.data.Profiles.resolve(p, latestSettings).maxHeight
+        val q = when {
+            cap == null -> st.quality
+            cap == 0 -> st.media?.qualities?.firstOrNull()
+            else -> st.media?.qualities?.firstOrNull { it.short <= cap } ?: st.media?.qualities?.lastOrNull() ?: st.quality
+        }
         st.copy(profile = p, quality = q)
     }
 
@@ -242,7 +256,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val s = settings.current()
             if (!s.clipboardSuggest && !s.clipboardAutoAnalyze && !s.clipboardAutoDownload) return@launch
-            settings.update { it.copy(lastClipboardLink = link) }
             when {
                 s.clipboardAutoDownload -> {
                     analyze(link, auto = true) { media ->

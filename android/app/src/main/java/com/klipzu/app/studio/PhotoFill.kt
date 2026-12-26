@@ -13,7 +13,7 @@ import kotlin.math.pow
 object PhotoFill {
     private const val R = 3
     /** Above this many pixels, the finest detail is skipped to keep time and memory in check. */
-    private const val MAX_PIXELS = 2_500_000
+    private const val MAX_PIXELS = 1_200_000
 
     /** The part of the picture worth reading to refill [box]. */
     fun window(box: PixelRect, width: Int, height: Int): PixelRect {
@@ -30,46 +30,60 @@ object PhotoFill {
      * Colours come from the hole's own edges, so nothing from elsewhere in the picture shows up as a
      * patch of the wrong colour; the fine detail on top comes from copied texture.
      */
-    fun fill(px: IntArray, w: Int, h: Int, hole: BooleanArray) {
-        if (hole.none { it } || hole.all { it }) return
-        val smooth = build(px, w, h, hole, texture = false)
-        val copied = build(px, w, h, hole, texture = true)
-        val radius = max(2, deepest(Level(px, hole, w, h)) / 2)
+    fun fill(px: IntArray, w: Int, h: Int, hole: BooleanArray, cancelled: () -> Boolean = { false }) {
+        if (hole.none { it } || hole.all { it } || cancelled()) return
+        val smooth = build(px, w, h, hole, texture = false, cancelled = cancelled) ?: return
+        if (cancelled()) return
+        val copied = build(px, w, h, hole, texture = true, cancelled = cancelled) ?: return
+        if (cancelled()) return
+        val dist = depth(Level(px, hole, w, h))
+        val maxDepth = dist.maxOrNull() ?: 0
+        val radius = max(2, min(maxDepth / 2, 36))
         val out = IntArray(px.size)
+        val channel = FloatArray(px.size)
         for (s in intArrayOf(16, 8, 0)) {
-            val low = blur(FloatArray(px.size) { (copied[it] shr s and 0xFF).toFloat() }, w, h, radius)
+            if (cancelled()) return
+            for (i in channel.indices) channel[i] = (copied[i] shr s and 0xFF).toFloat()
+            val low = blur(channel, w, h, radius)
             for (i in out.indices) if (hole[i]) {
-                val v = (smooth[i] shr s and 0xFF) + (copied[i] shr s and 0xFF) - low[i]
+                // Soft 3px boundary feathering on high-frequency texture eliminates edge seams/ringing.
+                val feather = if (dist[i] < 3) dist[i] / 3f else 1f
+                val high = ((copied[i] shr s and 0xFF) - low[i]) * feather
+                val v = (smooth[i] shr s and 0xFF) + high
                 out[i] = out[i] or ((v + 0.5f).toInt().coerceIn(0, 255) shl s)
             }
         }
+        if (cancelled()) return
         for (i in px.indices) if (hole[i]) px[i] = (px[i] and 0xFF000000.toInt()) or out[i]
     }
 
     /** A copy of [px] with the hole filled, from the smallest size up: smoothly, or with [texture] copied from the picture. */
-    private fun build(px: IntArray, w: Int, h: Int, hole: BooleanArray, texture: Boolean): IntArray {
+    private fun build(px: IntArray, w: Int, h: Int, hole: BooleanArray, texture: Boolean, cancelled: () -> Boolean): IntArray? {
         val levels = ArrayList<Level>()
         levels += Level(px.copyOf(), hole, w, h)
         while (true) {
+            if (cancelled()) return null
             val l = levels.last()
             if (min(l.w, l.h) < 4 * (2 * R + 1) || deepest(l) <= 2) break
             levels += half(l)
         }
         val finest = levels.indices.first { levels[it].w.toLong() * levels[it].h <= MAX_PIXELS || it == levels.lastIndex }
-        spread(levels.last())
+        spread(levels.last(), cancelled)
+        if (cancelled()) return null
         var match: IntArray? = null
         for (n in levels.lastIndex downTo 0) {
+            if (cancelled()) return null
             val l = levels[n]
             val coarse = levels.getOrNull(n + 1)
             if (coarse != null) enlarge(coarse, l)
-            if (!texture) relax(l)
-            else if (n >= finest) match = refine(l, coarse, match, rounds = if (coarse == null) 6 else if (l.w * l.h > 600_000) 1 else 3) ?: match
+            if (!texture) relax(l, cancelled)
+            else if (n >= finest) match = refine(l, coarse, match, rounds = if (coarse == null) 6 else if (l.w * l.h > 600_000) 1 else 3, cancelled = cancelled) ?: match
         }
-        return levels[0].px
+        return if (cancelled()) null else levels[0].px
     }
 
     /** How many pixels in from its edge the hole goes. */
-    private fun deepest(l: Level): Int = depth(l).max()
+    private fun deepest(l: Level): Int = depth(l).maxOrNull() ?: 0
 
     /** For every pixel, how far it is from real picture; 0 outside the hole. */
     private fun depth(l: Level): IntArray {
@@ -107,12 +121,19 @@ object PhotoFill {
     }
 
     /** First guess for the smallest level: colours spread inwards from the hole's edge, ring by ring. */
-    private fun spread(l: Level) {
-        val known = BooleanArray(l.w * l.h) { !l.hole[it] }
-        var left = (0 until l.w * l.h).filter { !known[it] }
-        while (left.isNotEmpty()) {
-            val ring = ArrayList<Int>()
-            for (i in left) {
+    private fun spread(l: Level, cancelled: () -> Boolean) {
+        val total = l.w * l.h
+        val known = BooleanArray(total) { !l.hole[it] }
+        var left = IntArray(total)
+        var leftCount = 0
+        for (i in 0 until total) if (!known[i]) left[leftCount++] = i
+        val ring = IntArray(total)
+        var nextLeft = IntArray(total)
+        while (leftCount > 0) {
+            if (cancelled()) return
+            var ringCount = 0
+            for (idx in 0 until leftCount) {
+                val i = left[idx]
                 var r = 0; var g = 0; var b = 0; var n = 0
                 val x = i % l.w; val y = i / l.w
                 for (ny in max(0, y - 1)..min(l.h - 1, y + 1)) for (nx in max(0, x - 1)..min(l.w - 1, x + 1)) {
@@ -121,29 +142,44 @@ object PhotoFill {
                     val p = l.px[j]
                     r += p shr 16 and 0xFF; g += p shr 8 and 0xFF; b += p and 0xFF; n++
                 }
-                if (n > 0) { l.px[i] = (r / n shl 16) or (g / n shl 8) or (b / n); ring += i }
+                if (n > 0) { l.px[i] = (r / n shl 16) or (g / n shl 8) or (b / n); ring[ringCount++] = i }
             }
-            if (ring.isEmpty()) return
-            ring.forEach { known[it] = true }
-            left = left.filter { !known[it] }
+            if (ringCount == 0) return
+            for (idx in 0 until ringCount) known[ring[idx]] = true
+            var nextCount = 0
+            for (idx in 0 until leftCount) {
+                val i = left[idx]
+                if (!known[i]) nextLeft[nextCount++] = i
+            }
+            val tmp = left; left = nextLeft; nextLeft = tmp
+            leftCount = nextCount
         }
     }
 
     /** Evens out the hole so its colours run smoothly from edge to edge. */
-    private fun relax(l: Level) {
-        val holes = (0 until l.w * l.h).filter { l.hole[it] }.toIntArray()
-        val v = FloatArray(l.w * l.h)
+    private fun relax(l: Level, cancelled: () -> Boolean) {
+        val total = l.w * l.h
+        val holes = IntArray(total)
+        var holeCount = 0
+        for (i in 0 until total) if (l.hole[i]) holes[holeCount++] = i
+        if (holeCount == 0) return
+        val v = FloatArray(total)
         for (s in intArrayOf(16, 8, 0)) {
             for (i in v.indices) v[i] = (l.px[i] shr s and 0xFF).toFloat()
             repeat(30) {
-                for (i in holes) {
+                if (cancelled()) return
+                for (idx in 0 until holeCount) {
+                    val i = holes[idx]
                     val x = i % l.w; val y = i / l.w
                     val left = v[if (x > 0) i - 1 else i]; val right = v[if (x < l.w - 1) i + 1 else i]
                     val up = v[if (y > 0) i - l.w else i]; val down = v[if (y < l.h - 1) i + l.w else i]
                     v[i] += 1.6f * ((left + right + up + down) / 4 - v[i])
                 }
             }
-            for (i in holes) l.px[i] = l.px[i] and (0xFF shl s).inv() or (v[i].toInt().coerceIn(0, 255) shl s)
+            for (idx in 0 until holeCount) {
+                val i = holes[idx]
+                l.px[i] = l.px[i] and (0xFF shl s).inv() or (v[i].toInt().coerceIn(0, 255) shl s)
+            }
         }
     }
 
@@ -171,25 +207,25 @@ object PhotoFill {
      * rebuilds the hole from those; [rounds] times. Returns the matches for the next level, or null
      * if the picture has no whole patch to copy.
      */
-    private fun refine(l: Level, coarse: Level?, coarseMatch: IntArray?, rounds: Int): IntArray? {
-        val w = l.w; val h = l.h; val px = l.px
+    private fun refine(l: Level, coarse: Level?, coarseMatch: IntArray?, rounds: Int, cancelled: () -> Boolean): IntArray? {
+        val w = l.w; val h = l.h; val px = l.px; val size = w * h
         if (w < 2 * R + 1 || h < 2 * R + 1) return null
         // near[i]: hole pixels in the patch around i.
         val near = holesPerPatch(l)
         val inner = { x: Int, y: Int -> x in R until w - R && y in R until h - R }
-        val sources = IntArray(w * h); var sourceCount = 0
-        val targets = IntArray(w * h); var targetCount = 0
+        val sources = IntArray(size); var sourceCount = 0
+        val targets = IntArray(size); var targetCount = 0
         for (y in R until h - R) for (x in R until w - R) {
             val i = y * w + x
             if (near[i] == 0) sources[sourceCount++] = i else targets[targetCount++] = i
         }
-        if (sourceCount == 0) return null
+        if (sourceCount == 0 || targetCount == 0) return null
         // Patches near the hole's edge see real picture, so they are trusted more: detail grows inwards.
         val depth = depth(l)
-        val trust = FloatArray(depth.max() + 1) { 1.3f.pow(-it) }
+        val trust = FloatArray((depth.maxOrNull() ?: 0) + 1) { 1.3f.pow(-it) }
         val random = java.util.Random(7)
-        val match = IntArray(w * h) { -1 }
-        val cost = IntArray(w * h)
+        val match = IntArray(size) { -1 }
+        val cost = IntArray(size)
 
         fun distance(a: Int, b: Int, limit: Int): Int {
             var sum = 0
@@ -219,22 +255,35 @@ object PhotoFill {
             match[i] = if (m >= 0) m else sources[random.nextInt(sourceCount)]
         }
 
-        val sumR = FloatArray(w * h); val sumG = FloatArray(w * h); val sumB = FloatArray(w * h); val sumW = FloatArray(w * h)
+        val sumR = FloatArray(size); val sumG = FloatArray(size); val sumB = FloatArray(size); val sumW = FloatArray(size)
         for (round in 0 until rounds) {
+            if (cancelled()) return null
             for (t in 0 until targetCount) cost[targets[t]] = distance(targets[t], match[targets[t]], Int.MAX_VALUE)
             for (pass in 0..1) {
+                if (cancelled()) return null
                 val step = if (pass == 0) 1 else -1
+                val stepY = step * w
                 var t = if (pass == 0) 0 else targetCount - 1
+                var checked = 0
                 while (t in 0 until targetCount) {
+                    if ((++checked and 4095) == 0 && cancelled()) return null
                     val i = targets[t]
-                    // A neighbour's match, moved along by one, is often this patch's match too.
-                    for (d in intArrayOf(step, step * w)) {
-                        val nm = match[i - d]
-                        if (nm < 0) continue
-                        val c = nm + d
-                        if (c < 0 || c >= w * h || !inner(c % w, c / w) || near[c] != 0) continue
-                        val dist = distance(i, c, cost[i])
-                        if (dist < cost[i]) { cost[i] = dist; match[i] = c }
+                    // A neighbour's match, moved along by one, is often this patch's match too (unrolled for zero alloc).
+                    val nmX = match[i - step]
+                    if (nmX >= 0) {
+                        val c = nmX + step
+                        if (c in 0 until size && inner(c % w, c / w) && near[c] == 0) {
+                            val dist = distance(i, c, cost[i])
+                            if (dist < cost[i]) { cost[i] = dist; match[i] = c }
+                        }
+                    }
+                    val nmY = match[i - stepY]
+                    if (nmY >= 0) {
+                        val c = nmY + stepY
+                        if (c in 0 until size && inner(c % w, c / w) && near[c] == 0) {
+                            val dist = distance(i, c, cost[i])
+                            if (dist < cost[i]) { cost[i] = dist; match[i] = c }
+                        }
                     }
                     var reach = max(w, h)
                     while (reach >= 1) {
@@ -250,8 +299,9 @@ object PhotoFill {
                 }
             }
 
+            if (cancelled()) return null
             // Every patch votes for the pixels it covers; close matches count for much more.
-            for (a in arrayOf(sumR, sumG, sumB, sumW)) a.fill(0f)
+            sumR.fill(0f); sumG.fill(0f); sumB.fill(0f); sumW.fill(0f)
             var mean = 0.0
             for (t in 0 until targetCount) mean += cost[targets[t]]
             val soft = max(1.0, mean / targetCount * 0.5)

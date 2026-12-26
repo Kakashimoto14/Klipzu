@@ -270,8 +270,8 @@ class MixRecorder(context: Context) {
                 val file = File(dir, name)
                 val writer = AacWriter(file, r.timeline.rate)
                 try {
-                    // Taking the sound never waits for the encoder: a busy phone may need longer to write it than it lasts.
-                    val pieces = Channel<ShortArray>(Channel.UNLIMITED)
+                    // Bounded buffer prevents OOM if the hardware AAC encoder stalls while still smoothing spikes.
+                    val pieces = Channel<ShortArray>(64)
                     val taking = launch {
                         try {
                             while (r.end < 0) {
@@ -286,10 +286,13 @@ class MixRecorder(context: Context) {
                         }
                     }
                     try { for (p in pieces) writer.write(p) } finally { taking.cancel() }
-                } finally {
-                    writer.finish()
+                } catch (t: Throwable) {
+                    runCatching { writer.finish() }
+                    file.delete()
+                    throw t
                 }
-                MediaSaver.save(app, file, name)
+                writer.finish()
+                MediaSaver.save(app, file, name).also { if (it == null) file.delete() }
             }.onFailure { Log.w("KlipzuDj", "couldn't record the mix", it) }.getOrNull()
             if (run === r) run = null
             launch(Dispatchers.Main) { done(saved) }
@@ -331,15 +334,19 @@ private class AacWriter(file: File, private val rate: Int) {
 
     fun write(pcm: ShortArray) {
         var at = 0
+        var idle = 0
         while (at < pcm.size) {
             val i = codec.dequeueInputBuffer(10_000)
             if (i >= 0) {
+                idle = 0
                 val buf = codec.getInputBuffer(i)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
                 val n = minOf(buf.remaining(), pcm.size - at) / 2 * 2
                 buf.put(pcm, at, n)
                 codec.queueInputBuffer(i, 0, n * 2, frames * 1_000_000 / rate, 0)
                 at += n
                 frames += n / 2
+            } else if (++idle > 200) {
+                throw IllegalStateException("AAC encoder stalled while writing")
             }
             drain(false)
         }
@@ -366,10 +373,13 @@ private class AacWriter(file: File, private val rate: Int) {
     fun finish() {
         try {
             var i = codec.dequeueInputBuffer(10_000)
-            while (i < 0) { drain(false); i = codec.dequeueInputBuffer(10_000) }
-            codec.queueInputBuffer(i, 0, 0, frames * 1_000_000 / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-            drain(true)
-            if (track >= 0) muxer.stop()
+            var tries = 0
+            while (i < 0 && ++tries <= 200) { drain(false); i = codec.dequeueInputBuffer(10_000) }
+            if (i >= 0) {
+                codec.queueInputBuffer(i, 0, 0, frames * 1_000_000 / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                drain(true)
+            }
+            if (track >= 0 && frames > 0) runCatching { muxer.stop() }
         } finally {
             runCatching { codec.stop() }
             codec.release()

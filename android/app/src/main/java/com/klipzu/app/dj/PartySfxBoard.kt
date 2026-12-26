@@ -157,6 +157,9 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
     private val inPool = ConcurrentHashMap<Any, Int>()
     private val ready = ConcurrentHashMap.newKeySet<Int>()
     private val streams = ArrayDeque<Int>()
+    private val loadedGroups = ArrayDeque<Group>()
+    private var poolActiveJob: kotlinx.coroutines.Job? = null
+    private var poolPlaying by mutableStateOf(false)
 
     /** Sounds the DJ plays inside a song, and the last ones that were read. */
     private val kept = ConcurrentHashMap<Pad, FloatArray>()
@@ -174,7 +177,7 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
     /** Music to talk over is on. */
     val bedOn get() = tapes.any { it.bed }
     /** Something is playing that [stopAll] would stop. */
-    val anyOn get() = tapes.isNotEmpty()
+    val anyOn get() = tapes.isNotEmpty() || poolPlaying
 
     fun isOn(pad: Pad) = tapes.any { it.key == pad }
     fun isOn(sound: MySound) = tapes.any { it.key == sound.id }
@@ -184,6 +187,7 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
     /** Gets the sounds ready that the DJ uses by itself. */
     fun warmup(scope: CoroutineScope) {
         this.scope = scope
+        mine.loadAsync(scope)
         scope.launch(Dispatchers.IO) {
             File(app.cacheDir, "dj_sfx_v3").deleteRecursively()
             voices = listOf("cut_yeah", "cut_ahh").mapNotNull { decode("dj/$it.ogg") }
@@ -197,11 +201,30 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
     fun prepare(group: Group) {
         val scope = scope ?: return
         val own = if (group == Group.MINE) mine.all.toList() else emptyList()
+        if (group != Group.MINE) {
+            loadedGroups.remove(group)
+            loadedGroups.addLast(group)
+            // Keep at most 3 built-in SoundPool groups loaded at once to avoid exhausting native AudioTrack heap.
+            while (loadedGroups.size > 3) {
+                val evict = loadedGroups.removeFirst()
+                scope.launch(Dispatchers.IO) {
+                    for (pad in Pad.entries) if (pad.group == evict && !pad.bed) {
+                        inPool.remove(pad)?.let { id -> ready.remove(id); runCatching { pool.unload(id) } }
+                    }
+                }
+            }
+        }
         scope.launch(Dispatchers.IO) {
             for (pad in Pad.entries) if (pad.group == group && !pad.bed) inPool.computeIfAbsent(pad) {
                 runCatching { assets.openFd(pad.asset).use { pool.load(it, 1) } }.getOrDefault(0)
             }
-            for (s in own) if (!s.long) inPool.computeIfAbsent(s.id) { runCatching { pool.load(s.file.path, 1) }.getOrDefault(0) }
+            for (s in own) {
+                if (!s.long) {
+                    inPool.computeIfAbsent(s.id) { runCatching { pool.load(s.file.path, 1) }.getOrDefault(0) }
+                } else {
+                    inPool.remove(s.id)?.let { id -> ready.remove(id); runCatching { pool.unload(id) } }
+                }
+            }
         }
     }
 
@@ -211,36 +234,50 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
     }
 
     /** Plays [pad] at once, over whatever else plays. Music to talk over starts, or stops when it was on. */
-    fun trigger(pad: Pad) = tap(pad, pad.bed, pad.bed) { cached(pad)?.let(::MemorySound) ?: reader(pad) }
+    fun trigger(pad: Pad) = tap(pad, long = pad.bed, loops = pad.bed, bed = pad.bed) { cached(pad)?.let(::MemorySound) ?: reader(pad) }
 
-    fun trigger(sound: MySound) = tap(sound.id, sound.long, sound.loops) { SoundReader { it.setDataSource(sound.file.path) } }
+    fun trigger(sound: MySound) = tap(sound.id, long = sound.long, loops = sound.loops, bed = false) { SoundReader { it.setDataSource(sound.file.path) } }
 
-    private fun tap(key: Any, long: Boolean, loops: Boolean, open: () -> SoundSource) {
+    private fun tap(key: Any, long: Boolean, loops: Boolean, bed: Boolean, open: () -> SoundSource) {
         if (long) {
             val on = tapes.filter { it.key == key }
             if (on.isNotEmpty()) { on.forEach(::stop); return }
             if (listener?.mayPlay() == false) return
             // One piece of music at a time: the old one fades while the new one comes in.
-            if (loops) tapes.filter { it.bed }.forEach(::stop)
-        } else if (device == null && !inCall) {
-            val id = inPool[key]?.takeIf { it in ready }
-            val stream = if (id != null) pool.play(id, volume, volume, 1, 0, 1f) else 0
-            if (stream != 0) {
-                streams.addLast(stream)
-                while (streams.size > 12) streams.removeFirst()
-                tell(open)
-                return
+            if (bed) tapes.filter { it.bed }.forEach(::stop)
+        } else {
+            if (listener?.mayPlay() == false) return
+            if (device == null && !inCall) {
+                val id = inPool[key]?.takeIf { it in ready }
+                val stream = if (id != null) pool.play(id, volume, volume, 1, 0, 1f) else 0
+                if (stream != 0) {
+                    streams.addLast(stream)
+                    while (streams.size > 12) streams.removeFirst()
+                    poolPlaying = true
+                    poolActiveJob?.cancel()
+                    poolActiveJob = scope?.launch {
+                        kotlinx.coroutines.delay(5_500)
+                        poolPlaying = false
+                    }
+                    tell(open)
+                    return
+                }
             }
+        }
+        // Cap concurrent SoundTape decoders/AudioTracks so rapid tapping can't exhaust device codecs.
+        while (tapes.size >= MAX_TAPES) {
+            val oldest = tapes.firstOrNull { !it.bed } ?: tapes.first()
+            stop(oldest)
         }
         // A SoundPool always plays where Android wants, and only what it has read already.
         val voice = Voice()
         lateinit var playing: Playing
         val tape = SoundTape(
-            "$key", open, loops, if (loops) 1.5f else 0.25f, volume, { device }, { inCall },
+            "$key", open, loops, if (bed || loops) 1.5f else 0.25f, volume, { device }, { inCall },
             { pcm, frames, channels, rate, v -> listener?.heard(voice, pcm, frames, channels, rate, v) },
             { android.os.Handler(android.os.Looper.getMainLooper()).post { tapes.remove(playing) } },
         )
-        playing = Playing(key, loops, tape)
+        playing = Playing(key, bed, tape)
         tapes += playing
         tape.start()
     }
@@ -265,6 +302,8 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
         tapes.toList().forEach(::stop)
         streams.forEach { pool.stop(it) }
         streams.clear()
+        poolActiveJob?.cancel()
+        poolPlaying = false
     }
 
     /** Takes [sound] away for good. */
@@ -325,5 +364,6 @@ class PartySfxBoard internal constructor(context: Context, private val listener:
 
     companion object {
         const val SAMPLE_RATE = 44_100
+        private const val MAX_TAPES = 6
     }
 }

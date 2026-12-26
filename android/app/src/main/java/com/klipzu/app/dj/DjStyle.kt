@@ -1,5 +1,6 @@
 package com.klipzu.app.dj
 
+import android.content.SharedPreferences
 import com.klipzu.app.dj.PartySfxBoard.Pad
 import kotlin.math.abs
 import kotlin.random.Random
@@ -16,19 +17,19 @@ internal enum class DjStyle(
     val tricks: List<Trick>,
     val shouts: List<Pad>,
 ) {
-    PARTY("Party Boost", 0.4f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD, Mix.CHOP, Mix.SCRATCH, Mix.STOP), listOf(Trick.ECHO, Trick.REPLAY, Trick.BASS_DROP, Trick.SWEEP, Trick.STUTTER, Trick.RISE, Trick.CUTS, Trick.SCRATCH, Trick.JUGGLE, Trick.STOP), listOf(Pad.AIRHORN, Pad.CHEER, Pad.IMPACT)),
-    BUDOTS("Budots", 0.6f, listOf(Mix.BUILD, Mix.CHOP, Mix.LOOP, Mix.BLEND, Mix.SCRATCH, Mix.STOP), listOf(Trick.STUTTER, Trick.GATE, Trick.DRUMS, Trick.REPLAY, Trick.RISE, Trick.BASS_DROP, Trick.JUGGLE, Trick.CUTS, Trick.STOP, Trick.REVERSE), listOf(Pad.TRUCK_HORN, Pad.SIREN, Pad.AIRHORN, Pad.LASER)),
-    EDM("EDM", 0.5f, listOf(Mix.BUILD, Mix.BLEND, Mix.FILTER, Mix.CHOP, Mix.STOP), listOf(Trick.RISE, Trick.GATE, Trick.SWEEP, Trick.STUTTER, Trick.JET, Trick.BASS_DROP, Trick.STOP, Trick.REVERSE, Trick.JUGGLE), listOf(Pad.IMPACT, Pad.SUB_DROP, Pad.LASER)),
-    HOUSE("House", 0.4f, listOf(Mix.BLEND, Mix.LOOP, Mix.FILTER, Mix.BUILD), listOf(Trick.SWEEP, Trick.BASS_DROP, Trick.JET, Trick.ECHO, Trick.DRUMS, Trick.REVERSE, Trick.JUGGLE), listOf(Pad.IMPACT, Pad.CHEER)),
-    HIP_HOP("Hip-hop", 0.4f, listOf(Mix.SCRATCH, Mix.SLAM, Mix.CHOP, Mix.LOOP, Mix.SPIN, Mix.STOP), listOf(Trick.CUTS, Trick.SCRATCH, Trick.JUGGLE, Trick.REPLAY, Trick.ECHO, Trick.STUTTER, Trick.BASS_DROP, Trick.STOP, Trick.REVERSE), listOf(Pad.AIRHORN, Pad.SCRATCH, Pad.TRIPLE_HORN, Pad.SUB_DROP)),
-    POP("Pop", 0.3f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD, Mix.STOP), listOf(Trick.ECHO, Trick.SWEEP, Trick.REPLAY, Trick.BASS_DROP, Trick.RISE, Trick.STOP, Trick.REVERSE), listOf(Pad.CHEER, Pad.IMPACT)),
-    KPOP("K-pop", 0.4f, listOf(Mix.BUILD, Mix.BLEND, Mix.CHOP, Mix.FILTER, Mix.STOP), listOf(Trick.REPLAY, Trick.STUTTER, Trick.SWEEP, Trick.RISE, Trick.ECHO, Trick.JUGGLE, Trick.STOP, Trick.REVERSE), listOf(Pad.CHEER, Pad.IMPACT)),
+    PARTY("Party Boost", 0.4f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP, Mix.BUILD, Mix.DROP_SWAP, Mix.WASH_OUT, Mix.CHOP, Mix.SCRATCH, Mix.STOP), listOf(Trick.ECHO, Trick.DUB_ECHO, Trick.FILTER_ROLL, Trick.REPLAY, Trick.BASS_DROP, Trick.SWEEP, Trick.STUTTER, Trick.RISE, Trick.CUTS, Trick.SCRATCH, Trick.JUGGLE, Trick.STOP), listOf(Pad.AIRHORN, Pad.CHEER, Pad.IMPACT)),
+    BUDOTS("Budots", 0.6f, listOf(Mix.BUILD, Mix.DROP_SWAP, Mix.CHOP, Mix.LOOP, Mix.BLEND, Mix.SCRATCH, Mix.STOP), listOf(Trick.FILTER_ROLL, Trick.DUB_ECHO, Trick.STUTTER, Trick.GATE, Trick.DRUMS, Trick.REPLAY, Trick.RISE, Trick.BASS_DROP, Trick.JUGGLE, Trick.CUTS, Trick.STOP, Trick.REVERSE), listOf(Pad.TRUCK_HORN, Pad.SIREN, Pad.AIRHORN, Pad.LASER)),
+    EDM("EDM", 0.5f, listOf(Mix.BUILD, Mix.DROP_SWAP, Mix.WASH_OUT, Mix.BLEND, Mix.FILTER, Mix.CHOP, Mix.STOP), listOf(Trick.RISE, Trick.FILTER_ROLL, Trick.DUB_ECHO, Trick.GATE, Trick.SWEEP, Trick.STUTTER, Trick.JET, Trick.BASS_DROP, Trick.STOP, Trick.REVERSE, Trick.JUGGLE), listOf(Pad.IMPACT, Pad.SUB_DROP, Pad.LASER)),
+    HOUSE("House", 0.4f, listOf(Mix.BLEND, Mix.LOOP, Mix.FILTER, Mix.DROP_SWAP, Mix.WASH_OUT, Mix.BUILD), listOf(Trick.SWEEP, Trick.FILTER_ROLL, Trick.DUB_ECHO, Trick.BASS_DROP, Trick.JET, Trick.ECHO, Trick.DRUMS, Trick.REVERSE, Trick.JUGGLE), listOf(Pad.IMPACT, Pad.CHEER)),
+    HIP_HOP("Hip-hop", 0.4f, listOf(Mix.SCRATCH, Mix.SLAM, Mix.DROP_SWAP, Mix.CHOP, Mix.LOOP, Mix.SPIN, Mix.STOP), listOf(Trick.CUTS, Trick.SCRATCH, Trick.JUGGLE, Trick.REPLAY, Trick.ECHO, Trick.DUB_ECHO, Trick.STUTTER, Trick.BASS_DROP, Trick.STOP, Trick.REVERSE), listOf(Pad.AIRHORN, Pad.SCRATCH, Pad.TRIPLE_HORN, Pad.SUB_DROP)),
+    POP("Pop", 0.3f, listOf(Mix.BLEND, Mix.FILTER, Mix.WASH_OUT, Mix.LOOP, Mix.BUILD, Mix.STOP), listOf(Trick.ECHO, Trick.DUB_ECHO, Trick.FILTER_ROLL, Trick.SWEEP, Trick.REPLAY, Trick.BASS_DROP, Trick.RISE, Trick.STOP, Trick.REVERSE), listOf(Pad.CHEER, Pad.IMPACT)),
+    KPOP("K-pop", 0.4f, listOf(Mix.BUILD, Mix.DROP_SWAP, Mix.BLEND, Mix.CHOP, Mix.FILTER, Mix.STOP), listOf(Trick.FILTER_ROLL, Trick.REPLAY, Trick.STUTTER, Trick.SWEEP, Trick.RISE, Trick.ECHO, Trick.DUB_ECHO, Trick.JUGGLE, Trick.STOP, Trick.REVERSE), listOf(Pad.CHEER, Pad.IMPACT)),
     ROCK("Rock", 0.15f, listOf(Mix.SLAM, Mix.FILTER, Mix.BLEND, Mix.STOP), listOf(Trick.ECHO, Trick.JET, Trick.SWEEP, Trick.STOP), listOf(Pad.CHEER, Pad.IMPACT)),
-    REGGAE("Reggae", 0.4f, listOf(Mix.ECHO, Mix.BLEND, Mix.LOOP, Mix.STOP), listOf(Trick.ECHO, Trick.BASS_DROP, Trick.REPLAY, Trick.STOP, Trick.CUTS), listOf(Pad.SIREN, Pad.AIRHORN)),
-    RNB("R&B", 0.2f, listOf(Mix.BLEND, Mix.FILTER, Mix.LOOP), listOf(Trick.ECHO, Trick.SWEEP), emptyList()),
+    REGGAE("Reggae", 0.4f, listOf(Mix.ECHO, Mix.WASH_OUT, Mix.BLEND, Mix.LOOP, Mix.STOP), listOf(Trick.DUB_ECHO, Trick.ECHO, Trick.BASS_DROP, Trick.REPLAY, Trick.STOP, Trick.CUTS), listOf(Pad.SIREN, Pad.AIRHORN)),
+    RNB("R&B", 0.2f, listOf(Mix.BLEND, Mix.FILTER, Mix.WASH_OUT, Mix.LOOP), listOf(Trick.DUB_ECHO, Trick.ECHO, Trick.SWEEP), emptyList()),
     JAZZ("Jazz", 0f, listOf(Mix.BLEND, Mix.FILTER), emptyList(), emptyList()),
     ACOUSTIC("Acoustic", 0f, listOf(Mix.BLEND, Mix.FILTER), emptyList(), emptyList()),
-    CHILL("Chill", 0.15f, listOf(Mix.BLEND, Mix.FILTER), listOf(Trick.ECHO, Trick.SWEEP), emptyList());
+    CHILL("Chill", 0.15f, listOf(Mix.BLEND, Mix.FILTER, Mix.WASH_OUT), listOf(Trick.DUB_ECHO, Trick.ECHO, Trick.SWEEP), emptyList());
 
     /** Good for jokes and shouts. */
     val loud get() = shouts.isNotEmpty()
@@ -97,7 +98,9 @@ internal enum class DjStyle(
 }
 
 /**
- * Decides what the DJ does at the end of a phrase, by listening to where the song goes next. Pure, so it's unit tested.
+ * Decides what the DJ does at the end of a phrase and how tracks transition, learning from the user's live
+ * performance (manual tricks, completed mixes vs. mid-mix takeovers) and persisting preferences across sessions.
+ * Pure logic, unit tested.
  */
 internal class DjBrain(var random: Random = Random.Default) {
     /** What to do: a trick, and a sound right on the beat after it. */
@@ -112,7 +115,56 @@ internal class DjBrain(var random: Random = Random.Default) {
     private var shoutedAt = -1_000_000L
     private var jokedAt = -1_000_000L
 
+    /** Learned per-transition and per-trick preference weights (1f = neutral baseline). */
+    private val mixWeights = HashMap<Mix, Float>()
+    private val trickWeights = HashMap<Trick, Float>()
+
     fun newSong() { lastBusy = Int.MIN_VALUE }
+
+    /** Teaches Auto DJ how well [mix] worked (positive = completed cleanly, negative = overridden/cancelled). */
+    fun learnMix(mix: Mix, delta: Float) {
+        val cur = mixWeights[mix] ?: 1f
+        mixWeights[mix] = (cur + delta).coerceIn(MIN_WEIGHT, MAX_WEIGHT)
+    }
+
+    /** Teaches Auto DJ your favorite tricks (positive = manual tap or clean finish, negative = stopped early). */
+    fun learnTrick(trick: Trick, delta: Float) {
+        val cur = trickWeights[trick] ?: 1f
+        trickWeights[trick] = (cur + delta).coerceIn(MIN_WEIGHT, MAX_WEIGHT)
+    }
+
+    fun mixWeight(mix: Mix): Float = mixWeights[mix] ?: 1f
+    fun trickWeight(trick: Trick): Float = trickWeights[trick] ?: 1f
+
+    fun loadFrom(prefs: SharedPreferences) {
+        for (m in Mix.entries) {
+            val w = prefs.getFloat("brain_mix_${m.name}", 1f)
+            if (w != 1f) mixWeights[m] = w.coerceIn(MIN_WEIGHT, MAX_WEIGHT)
+        }
+        for (t in Trick.entries) {
+            val w = prefs.getFloat("brain_trick_${t.name}", 1f)
+            if (w != 1f) trickWeights[t] = w.coerceIn(MIN_WEIGHT, MAX_WEIGHT)
+        }
+    }
+
+    fun saveTo(prefs: SharedPreferences) {
+        val edit = prefs.edit()
+        for ((m, w) in mixWeights) edit.putFloat("brain_mix_${m.name}", w)
+        for ((t, w) in trickWeights) edit.putFloat("brain_trick_${t.name}", w)
+        edit.apply()
+    }
+
+    private fun <T> weightedPick(options: List<T>, weightOf: (T) -> Float): T {
+        if (options.size == 1) return options[0]
+        var total = 0f
+        for (o in options) total += weightOf(o).coerceAtLeast(0.05f)
+        var r = random.nextFloat() * total
+        for (o in options) {
+            r -= weightOf(o).coerceAtLeast(0.05f)
+            if (r <= 0f) return o
+        }
+        return options.last()
+    }
 
     /**
      * For phrase [n] of a song. Null: leave it alone, which is often best. [now] is a clock in ms, [jokes] allows
@@ -129,9 +181,9 @@ internal class DjBrain(var random: Random = Random.Default) {
         val leaving = here.energy > 0.7f && rise < -0.15f
         // The big ones take the beat away, so they need a real drop to give it back.
         val fits = when {
-            drop -> listOf(Trick.RISE, Trick.SWEEP, Trick.BASS_DROP, Trick.STUTTER, Trick.JET, Trick.DRUMS, Trick.STOP, Trick.REVERSE, Trick.SCRATCH, Trick.CUTS)
-            groove -> listOf(Trick.REPLAY, Trick.ECHO, Trick.GATE, Trick.STUTTER, Trick.JET, Trick.BASS_DROP, Trick.SCRATCH, Trick.JUGGLE, Trick.CUTS, Trick.REVERSE)
-            leaving -> listOf(Trick.ECHO)
+            drop -> listOf(Trick.RISE, Trick.FILTER_ROLL, Trick.SWEEP, Trick.BASS_DROP, Trick.STUTTER, Trick.JET, Trick.DRUMS, Trick.STOP, Trick.REVERSE, Trick.SCRATCH, Trick.CUTS)
+            groove -> listOf(Trick.REPLAY, Trick.DUB_ECHO, Trick.ECHO, Trick.GATE, Trick.STUTTER, Trick.JET, Trick.BASS_DROP, Trick.SCRATCH, Trick.JUGGLE, Trick.CUTS, Trick.REVERSE)
+            leaving -> listOf(Trick.DUB_ECHO, Trick.ECHO)
             here.bass < 0.5f && here.energy > 0.35f -> listOf(Trick.DRUMS, Trick.CUTS)
             else -> emptyList()
         }.filter { can(it, style) }
@@ -142,10 +194,11 @@ internal class DjBrain(var random: Random = Random.Default) {
             else -> style.busy
         } * if (energy == DjEnergy.SMOOTH) 0.6f else 1f
         if (fits.isEmpty() || random.nextFloat() >= chance) return null
-        val t = fits.filter { it != lastTrick }.ifEmpty { fits }.random(random)
+        val pool = fits.filter { it != lastTrick }.ifEmpty { fits }
+        val t = weightedPick(pool, ::trickWeight)
         lastTrick = t
         lastBusy = n
-        return Idea(t, if (drop || groove && t != Trick.ECHO) shout(style, now, jokes, drop) else null)
+        return Idea(t, if (drop || groove && t != Trick.ECHO && t != Trick.DUB_ECHO) shout(style, now, jokes, drop) else null)
     }
 
     private fun can(t: Trick, style: DjStyle) = when (energy) {
@@ -159,7 +212,8 @@ internal class DjBrain(var random: Random = Random.Default) {
     fun fill(parts: SongParts, n: Int, style: DjStyle): Trick? {
         val here = parts.phrase(n) ?: return null
         if (!wild || !style.loud || !here.steady || here.energy < 0.6f || random.nextFloat() >= 0.6f) return null
-        return fills.filter { it != lastTrick }.random(random).also { lastTrick = it }
+        val pool = fills.filter { it != lastTrick }
+        return weightedPick(pool, ::trickWeight).also { lastTrick = it }
     }
 
     /** A sound for the first beat of the drop, not too often. */
@@ -179,18 +233,22 @@ internal class DjBrain(var random: Random = Random.Default) {
     fun mix(from: DjStyle, to: DjStyle, together: Boolean, keysFit: Boolean): Mix {
         val calm = !from.loud || !to.loud
         val all = when {
-            !together -> if (calm) listOf(Mix.ECHO) else listOf(Mix.ECHO, Mix.SPIN, Mix.SLAM, Mix.STOP)
+            !together -> if (calm) listOf(Mix.WASH_OUT, Mix.ECHO) else listOf(Mix.WASH_OUT, Mix.ECHO, Mix.SPIN, Mix.SLAM, Mix.STOP)
             // Two melodies in keys that clash: the songs shouldn't be heard together for long.
-            !keysFit -> to.mixes.filter { it in listOf(Mix.CHOP, Mix.BUILD, Mix.SCRATCH) || it.apart }.ifEmpty { listOf(Mix.FILTER) }
-            wild && !calm -> listOf(Mix.SCRATCH, Mix.CHOP, Mix.BUILD, Mix.SLAM, Mix.SPIN, Mix.STOP, Mix.LOOP)
+            !keysFit -> to.mixes.filter { it in listOf(Mix.CHOP, Mix.BUILD, Mix.DROP_SWAP, Mix.SCRATCH) || it.apart }.ifEmpty { listOf(Mix.FILTER) }
+            wild && !calm -> listOf(Mix.DROP_SWAP, Mix.SCRATCH, Mix.CHOP, Mix.BUILD, Mix.WASH_OUT, Mix.SLAM, Mix.SPIN, Mix.STOP, Mix.LOOP)
             else -> to.mixes
-        }.filter { !(calm || energy == DjEnergy.SMOOTH) || it !in listOf(Mix.CHOP, Mix.BUILD, Mix.SPIN, Mix.SLAM, Mix.SCRATCH, Mix.STOP) }.ifEmpty { listOf(if (together) Mix.FILTER else Mix.ECHO) }
-        return (all.filter { it != lastMix }.ifEmpty { all }).random(random).also { lastMix = it }
+        }.filter { !(calm || energy == DjEnergy.SMOOTH) || it !in listOf(Mix.CHOP, Mix.BUILD, Mix.DROP_SWAP, Mix.SPIN, Mix.SLAM, Mix.SCRATCH, Mix.STOP) }
+            .ifEmpty { listOf(if (together) Mix.FILTER else Mix.WASH_OUT) }
+        val pool = all.filter { it != lastMix }.ifEmpty { all }
+        return weightedPick(pool, ::mixWeight).also { lastMix = it }
     }
 
     companion object {
-        private val gentle = listOf(Trick.ECHO, Trick.SWEEP, Trick.BASS_DROP, Trick.JET, Trick.DRUMS)
-        private val fills = listOf(Trick.SCRATCH, Trick.JUGGLE, Trick.STUTTER, Trick.REVERSE, Trick.GATE)
+        private const val MIN_WEIGHT = 0.35f
+        private const val MAX_WEIGHT = 3.0f
+        private val gentle = listOf(Trick.DUB_ECHO, Trick.ECHO, Trick.SWEEP, Trick.BASS_DROP, Trick.JET, Trick.DRUMS)
+        private val fills = listOf(Trick.SCRATCH, Trick.JUGGLE, Trick.STUTTER, Trick.REVERSE, Trick.GATE, Trick.DUB_ECHO)
         private const val SHOUT_EVERY_MS = 40_000L
         private const val JOKE_EVERY_MS = 100_000L
         private val funny = listOf(Pad.MEME_BOOM, Pad.TRIPLE_HORN, Pad.BOING, Pad.COWBELL, Pad.LEVEL_UP, Pad.RIMSHOT)
@@ -199,10 +257,27 @@ internal class DjBrain(var random: Random = Random.Default) {
 
         /**
          * How well a song goes after the one that plays: 0f is best. [tempo] is the change of speed it needs,
-         * as a part of its own (or null when unknown).
+         * as a part of its own (or null when unknown). [keyCompat] is 0 (exact), 1 (Camelot ±1/relative),
+         * 2 (+2 energy boost modulation), or 3 (clash/unknown).
          */
-        fun step(tempo: Float?, keyFits: Boolean, style: Float, sameArtist: Boolean, lift: Float, wantLift: Boolean): Float =
-            (tempo?.let { if (abs(it) > 0.08f) 0.3f + abs(it) else abs(it) } ?: 0.35f) + (if (keyFits) 0f else 0.03f) + style +
-                (if (sameArtist) 0.04f else 0f) + (if (wantLift) -lift else lift).coerceIn(-0.5f, 0.5f) * 0.03f
+        fun step(
+            tempo: Float?,
+            keyFits: Boolean,
+            style: Float,
+            sameArtist: Boolean,
+            lift: Float,
+            wantLift: Boolean,
+            keyCompat: Int = if (keyFits) 1 else 3,
+        ): Float {
+            val tempoCost = tempo?.let { if (abs(it) > 0.08f) 0.3f + abs(it) else abs(it) } ?: 0.35f
+            val keyCost = when (keyCompat) {
+                0 -> 0f
+                1 -> 0.008f
+                2 -> if (wantLift) 0.015f else 0.025f
+                else -> 0.040f
+            }
+            return tempoCost + keyCost + style +
+                (if (sameArtist) 0.045f else 0f) + (if (wantLift) -lift else lift).coerceIn(-0.5f, 0.5f) * 0.035f
+        }
     }
 }

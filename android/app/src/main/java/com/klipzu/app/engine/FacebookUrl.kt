@@ -54,6 +54,7 @@ object FacebookUrl {
 
     private val httpClient by lazy {
         OkHttpClient.Builder()
+            .dns(com.klipzu.app.net.DohProxy.fallbackDns)
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(12, TimeUnit.SECONDS)
@@ -69,6 +70,11 @@ object FacebookUrl {
         return h == "facebook.com" || h.endsWith(".facebook.com") ||
             h == "fb.watch" || h.endsWith(".fb.watch") ||
             h == "fb.com" || h.endsWith(".fb.com")
+    }
+
+    internal fun isFacebookCookieHost(host: String?): Boolean {
+        val h = host?.lowercase() ?: return false
+        return h == "facebook.com" || h.endsWith(".facebook.com")
     }
 
     fun isFacebookCdnHost(host: String?): Boolean {
@@ -210,7 +216,7 @@ object FacebookUrl {
 
     /**
      * Follows HTTP redirects on-device for a Facebook share link (`/share/r/`, `/share/v/`, `/share/p/`,
-     * `fb.watch/`). Sends [cookieHeader] ONLY to Facebook hosts so credentials never leave the device
+     * `fb.watch/`). Sends [cookieHeader] ONLY to `facebook.com` hosts so credentials never leave the device
      * or leak to third parties.
      */
     fun resolveShareRedirect(
@@ -243,7 +249,7 @@ object FacebookUrl {
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .apply {
-                    if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
+                    if (isFacebookCookieHost(curUri.host) && !cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
                 }
                 .get()
                 .build()

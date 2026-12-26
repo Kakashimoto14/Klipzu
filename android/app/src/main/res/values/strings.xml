@@ -1023,4 +1023,14 @@
     <string name="dj_mic_plays_on">My voice plays on</string>
     <string name="dj_with_music">With the music</string>
     <string name="dj_mic_bluetooth">While a Bluetooth mic is on, Android plays everything on that headset in phone call quality. The phone\'s own mic keeps the music in full quality.</string>
+    <string name="dj_unit_dub_echo">Dub echo</string>
+    <string name="dj_unit_filter_roll">Filter roll</string>
+    <string name="dj_unit_mobius">Mobius</string>
+    <string name="dj_unit_space">Space</string>
+    <string name="dj_now_drop_swap">Drop swap</string>
+    <string name="dj_now_wash_out">Wash out</string>
+    <string name="dj_now_filter_roll">Filter roll</string>
+    <string name="dj_now_dub_echo">Dub echo</string>
+    <string name="dj_beat_layer">Live DJ Beat</string>
+    <string name="dj_beat_layer_desc">Layer a tempo-locked, genre-matched drum groove over the playing song.</string>
 </resources>

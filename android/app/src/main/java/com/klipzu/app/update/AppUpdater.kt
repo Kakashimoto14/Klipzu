@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
@@ -11,9 +12,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.klipzu.app.BuildConfig
 import com.klipzu.app.download.Notifications
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -22,9 +28,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -51,6 +54,7 @@ object AppUpdater {
 
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
+    private val downloadMutex = Mutex()
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true).build()
     private val json = Json { ignoreUnknownKeys = true }
@@ -83,6 +87,8 @@ object AppUpdater {
             )
             _state.value = State.Available(info)
             info
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             _state.value = State.Failed(
                 if (t is IllegalStateException) t.message.orEmpty() else "Couldn't check for updates. Check your connection."
@@ -134,10 +140,12 @@ object AppUpdater {
 
     fun openInstallPermission(context: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
-            context.startActivity(
-                Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            runCatching {
+                context.startActivity(
+                    Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
         }
     }
 
@@ -149,13 +157,26 @@ object AppUpdater {
         if (_state.value is State.Downloading || _state.value is State.Installing) return
         pending = info
         _state.value = State.Downloading(info, 0)
-        ContextCompat.startForegroundService(context, Intent(context, UpdateService::class.java))
+        runCatching {
+            ContextCompat.startForegroundService(context, Intent(context, UpdateService::class.java))
+        }.onFailure {
+            pending = null
+            _state.value = State.Failed("Couldn't start the updater service. Try again.")
+        }
+    }
+
+    /** Retries or resumes installation if the system installer prompt was dismissed or stalled. */
+    fun retryInstall(context: Context, info: UpdateInfo) {
+        if (_state.value is State.Downloading) return
+        _state.value = State.Available(info)
+        startUpdate(context, info)
     }
 
     @Volatile internal var pending: UpdateInfo? = null
 
     /** Downloads the APK (resuming after dropped connections) and hands it to Android's installer. */
     suspend fun downloadAndInstall(context: Context, info: UpdateInfo, background: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!downloadMutex.tryLock()) return@withContext
         try {
             val dir = File(context.cacheDir, "update").apply { mkdirs() }
             val apk = File(dir, "klipzu-${info.version}.apk")
@@ -167,7 +188,10 @@ object AppUpdater {
             }
             // Several connections at once (much faster on most networks); one connection if the server says no.
             val total = (if (info.size > 4L shl 20) runCatching { fetchParallel(info, apk, progress) }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    dir.listFiles()?.filter { f -> f.name.startsWith("${apk.name}.part") }?.forEach { f -> f.delete() }
+                }
                 .getOrNull() else null) ?: fetch(info, apk, progress)
             if (total > 0 && apk.length() != total) {
                 apk.delete()
@@ -185,9 +209,13 @@ object AppUpdater {
                 // The system screen takes over; if it's dismissed, the Update button is still there.
                 _state.value = State.Available(info)
             } else install(context, apk, info)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             _state.value = State.Failed(friendlyFailure(t))
             if (background) Notifications.update(context, "Klipzu update failed", "Open Klipzu to try again.")
+        } finally {
+            downloadMutex.unlock()
         }
     }
 
@@ -203,7 +231,7 @@ object AppUpdater {
      * Downloads [info]'s APK in [PARTS] pieces at once, each resuming on its own after a dropped
      * connection, then joins them into [dest]. Throws if the server doesn't take byte ranges.
      */
-    private suspend fun fetchParallel(info: UpdateInfo, dest: File, onPct: (Int) -> Unit): Long = kotlinx.coroutines.coroutineScope {
+    private suspend fun fetchParallel(info: UpdateInfo, dest: File, onPct: (Int) -> Unit): Long = coroutineScope {
         val total = info.size
         if (dest.length() == total) return@coroutineScope total
         dest.delete()
@@ -324,7 +352,7 @@ object AppUpdater {
         val expected = info.sha256 ?: error("This release has no checksum, so Klipzu won't install it.")
         if (!UpdateCheck.sha256(apk).equals(expected, ignoreCase = true)) error("The download doesn't match the release's checksum. Try again.")
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)
             ?: error("The downloaded file isn't a valid app. Try again.")
         if (archive.packageName != context.packageName) error("The release file is for a different app (${archive.packageName}).")
@@ -332,16 +360,25 @@ object AppUpdater {
         val newCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
         val myCode = if (Build.VERSION.SDK_INT >= 28) mine.longVersionCode else mine.versionCode.toLong()
         if (newCode <= myCode) error("Release ${info.version} isn't newer than this app.")
-        val theirs = signerDigests(archive)
-        val ours = signerDigests(mine)
-        // Some phones don't report an archive's signer; Android's installer still checks it then.
-        if (theirs.isNotEmpty() && ours.isNotEmpty() && !UpdateCheck.sameSigner(ours, theirs)) error("The update isn't signed by Klipzu's key, so it wasn't installed.")
+        var theirs = signerDigests(archive)
+        if (theirs.isEmpty() && Build.VERSION.SDK_INT >= 28) {
+            theirs = pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNATURES)?.let(::signerDigests).orEmpty()
+        }
+        var ours = signerDigests(mine)
+        if (ours.isEmpty() && Build.VERSION.SDK_INT >= 28) {
+            ours = runCatching { pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES) }.getOrNull()?.let(::signerDigests).orEmpty()
+        }
+        // Fail closed: if signer digests cannot be verified or do not match, refuse installation.
+        if (theirs.isEmpty() || ours.isEmpty() || !UpdateCheck.sameSigner(ours, theirs)) {
+            error("The update isn't signed by Klipzu's key, so it wasn't installed.")
+        }
     }
 
     @Suppress("DEPRECATION")
-    private fun signerDigests(info: android.content.pm.PackageInfo): Set<String> {
+    internal fun signerDigests(info: android.content.pm.PackageInfo): Set<String> {
         val sigs = if (Build.VERSION.SDK_INT >= 28) {
             info.signingInfo?.let { si -> if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory }
+                ?: info.signatures
         } else info.signatures
         return sigs.orEmpty().map { UpdateCheck.sha256(it.toByteArray()) }.toSet()
     }
@@ -391,8 +428,17 @@ object AppUpdater {
             // Some phones refuse sessions outright: fall back to the system installer screen.
             runCatching { installer.abandonSession(sessionId) }
             installLegacy(context, apk, info.version)
+            _state.value = State.Available(info)
         }
     }
+
+    /** Transitions Installing back to Available so dismissing the system install prompt never soft-locks Settings. */
+    internal fun markPendingUserAction() {
+        val cur = _state.value
+        if (cur is State.Installing) _state.value = State.Available(cur.info)
+    }
+
+    internal fun markInstalled() { _state.value = State.UpToDate }
 
     internal fun markFailed(message: String) { _state.value = State.Failed(message) }
 }

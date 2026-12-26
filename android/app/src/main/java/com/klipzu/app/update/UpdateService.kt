@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.klipzu.app.R
@@ -25,10 +26,18 @@ class UpdateService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val info = AppUpdater.pending
-        ServiceCompat.startForeground(
-            this, Notifications.ID_UPDATE_SERVICE, notification(info?.version, 0),
-            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
-        )
+        try {
+            ServiceCompat.startForeground(
+                this, Notifications.ID_UPDATE_SERVICE, notification(info?.version, 0),
+                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
+            )
+        } catch (t: Throwable) {
+            Log.w("KlipzuUpdate", "couldn't go foreground", t)
+            AppUpdater.pending = null
+            AppUpdater.markFailed("Couldn't start the update service. Try again.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (info == null || running) {
             if (!running) stopSelf()
             return START_NOT_STICKY
@@ -44,10 +53,14 @@ class UpdateService : Service() {
             }
         }
         scope.launch {
-            AppUpdater.downloadAndInstall(applicationContext, info)
-            AppUpdater.pending = null
-            ServiceCompat.stopForeground(this@UpdateService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            try {
+                AppUpdater.downloadAndInstall(applicationContext, info)
+            } finally {
+                running = false
+                AppUpdater.pending = null
+                ServiceCompat.stopForeground(this@UpdateService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
         }
         return START_NOT_STICKY
     }

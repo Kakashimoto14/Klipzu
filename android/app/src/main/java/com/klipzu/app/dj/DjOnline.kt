@@ -360,9 +360,14 @@ class EngineSongs(private val context: Context) : SongSource {
         val id = "dj-${song.url.hashCode()}-${System.nanoTime()}"
         val part = File(dir, id).apply { mkdirs() }
         fun keep(file: File, title: String, artist: String?): SongSource.Got {
-            val done = File(dir, "${name(wanted.url, video)}.${file.extension}")
-            done.delete()
-            if (!file.renameTo(done)) error(context.getString(R.string.dj_song_failed))
+            val base = name(wanted.url, video)
+            val done = File(dir, "$base.${file.extension}")
+            synchronized(keepLock) {
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.nameWithoutExtension == base && f != file) f.delete()
+                }
+                if (!file.renameTo(done)) error(context.getString(R.string.dj_song_failed))
+            }
             return SongSource.Got(done, title, artist)
         }
         try {
@@ -383,6 +388,7 @@ class EngineSongs(private val context: Context) : SongSource {
     }
 
     companion object {
+        private val keepLock = Any()
         /** The same for every session: the site doesn't forget either. */
         private val youTube = SiteRest()
         private const val SEARCH_MS = 20_000L
@@ -394,12 +400,12 @@ class EngineSongs(private val context: Context) : SongSource {
          * to succeed counts. When neither does, it says why [own] failed.
          */
         internal suspend fun <T> firstOf(patience: Long, own: suspend (moving: () -> Unit) -> T, other: suspend () -> T): T = coroutineScope {
-            var moves = false
-            val a = async { runCatching { own { moves = true } } }
+            val moves = java.util.concurrent.atomic.AtomicBoolean(false)
+            val a = async { runCatching { own { moves.set(true) } }.onFailure { if (it is CancellationException) throw it } }
             var first = withTimeoutOrNull(patience) { a.await() }
-            if (first == null && moves) first = a.await()
+            if (first == null && moves.get()) first = a.await()
             first?.getOrNull()?.let { return@coroutineScope it }
-            val b = async { runCatching { other() } }
+            val b = async { runCatching { other() }.onFailure { if (it is CancellationException) throw it } }
             var got = if (first != null) b.await() else select { a.onAwait { it }; b.onAwait { it } }
             if (got.isFailure) got = if (first != null) first else { val x = a.await(); if (x.isSuccess) x else b.await().takeIf { it.isSuccess } ?: x }
             a.cancel(); b.cancel()
@@ -656,7 +662,8 @@ class DjOnline(
         }
         // Not in the same order every time, though the best known ones still come early.
         val before = starters.of(wish, video)
-        add(before.filter { (it.url != lastFirst || open) && savedFile(it, video) != null })
+        val cachedBefore = withContext(Dispatchers.IO) { before.filter { (it.url != lastFirst || open) && savedFile(it, video) != null } }
+        add(cachedBefore)
         val known = source.suggest(wish)
         add(known.take(KNOWN_BEST).shuffled() + known.drop(KNOWN_BEST).shuffled())
         val liked = HashSet<String>()
@@ -788,7 +795,9 @@ class DjOnline(
                         Log.i("KlipzuDj", "skipped ${c.song.site}: ${e.message}")
                         com.klipzu.app.data.Diagnostics.log("dj", "skipped a ${c.song.site.label} song: ${e.message}")
                         lastProblem = e.message ?: lastProblem
-                        if (c.song.site == DjSong.Site.NAMED && unnamed < 2 * AT_START) unnamed++ else failed++
+                        if (lastProblem == app.getString(R.string.dj_wifi_only)) {
+                            failed = GIVE_UP
+                        } else if (c.song.site == DjSong.Site.NAMED && unnamed < 2 * AT_START) unnamed++ else failed++
                         // Songs that come and go without a word look like a fault.
                         if (!starting && unnamed + failed >= AT_START) problem = lastProblem
                     } finally {

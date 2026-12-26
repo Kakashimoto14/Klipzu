@@ -7,7 +7,9 @@ package com.klipzu.app.ui.browser
  * 3. Resolves best thumbnail (`poster`, YouTube `videoDetails`, `og:image`, `twitter:image`, or live `<video>` frame)
  * 4. On Facebook pages, extracts embedded `browser_native_*` / `playable_url*` / `dash_manifest` scripts
  */
-internal val DOM_PROBE_JS = """
+internal val DOM_PROBE_JS: String = buildDomProbeJs(captureFrame = false)
+
+internal fun buildDomProbeJs(captureFrame: Boolean = false): String = """
     (function() {
       try {
         var href = location.href || null;
@@ -107,8 +109,8 @@ internal val DOM_PROBE_JS = """
 
         var bestThumb = poster || ytThumb || ogImg || null;
         var frameData = null;
-        // Fallback live frame snapshot ONLY if no HTTP thumbnail exists on a generic site
-        if (!bestThumb && host.indexOf('youtube.com') === -1 && activeVid && activeVid.videoWidth > 60 && activeVid.videoHeight > 60) {
+        // Fallback live frame snapshot ONLY when Download is explicitly tapped and no HTTP thumbnail exists
+        if (${if (captureFrame) "true" else "false"} && !bestThumb && host.indexOf('youtube.com') === -1 && activeVid && activeVid.videoWidth > 60 && activeVid.videoHeight > 60) {
           try {
             var cv = document.createElement('canvas');
             var w = 320;

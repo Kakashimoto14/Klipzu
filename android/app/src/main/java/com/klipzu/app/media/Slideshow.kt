@@ -10,12 +10,21 @@ object Slideshow {
 
     fun length(count: Int) = count * SECONDS_PER_PHOTO - (count - 1).coerceAtLeast(0) * FADE
 
-    /** [width]x[height] is the frame size (the first photo's, at most 1080 wide). */
-    fun make(context: Context, photos: List<File>, sound: File?, width: Int?, height: Int?, out: File, maxSeconds: Double? = null) {
+    /** [width]x[height] is the frame size (the first photo's, at most 1080×1920). */
+    fun make(
+        context: Context,
+        photos: List<File>,
+        sound: File?,
+        width: Int?,
+        height: Int?,
+        out: File,
+        maxSeconds: Double? = null,
+        handle: Ffmpeg.Handle? = null,
+    ) {
         require(photos.isNotEmpty())
         val (w, h) = frame(width, height)
         val total = length(photos.size).let { t -> maxSeconds?.let { minOf(it, t) } ?: t }
-        Ffmpeg.encode(context) { codec ->
+        Ffmpeg.encode(context, handle = handle) { codec ->
             buildList {
                 photos.forEach { addAll(listOf("-loop", "1", "-framerate", "30", "-t", "$SECONDS_PER_PHOTO", "-i", it.absolutePath)) }
                 if (sound != null) addAll(listOf("-stream_loop", "-1", "-i", sound.absolutePath))
@@ -30,7 +39,7 @@ object Slideshow {
                     last = "x$k"
                 }
                 addAll(listOf("-filter_complex", filters.toString().trimEnd(';'), "-map", "[$last]"))
-                if (sound != null) addAll(listOf("-map", "${photos.size}:a", "-c:a", "aac", "-b:a", "192k"))
+                if (sound != null) addAll(listOf("-map", "${photos.size}:a?", "-c:a", "aac", "-b:a", "192k"))
                 addAll(codec)
                 addAll(listOf("-t", "%.2f".format(java.util.Locale.US, total), "-movflags", "+faststart", out.absolutePath))
             }
@@ -39,8 +48,12 @@ object Slideshow {
 
     private fun frame(width: Int?, height: Int?): Pair<Int, Int> {
         if (width == null || height == null || width <= 0 || height <= 0) return 1080 to 1920
-        val w = minOf(1080, width)
-        val h = (height.toDouble() * w / width).toInt()
-        return (w / 2 * 2) to (h / 2 * 2)
+        var w = minOf(1080, width)
+        var h = (height.toDouble() * w / width).toInt()
+        if (h > 1920) {
+            h = 1920
+            w = (width.toDouble() * h / height).toInt()
+        }
+        return (w / 2 * 2).coerceIn(2, 1080) to (h / 2 * 2).coerceIn(2, 1920)
     }
 }
