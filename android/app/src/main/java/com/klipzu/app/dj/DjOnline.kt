@@ -756,7 +756,7 @@ class DjOnline(
             }
             // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
             // The song you asked for starts, so the others wait for it.
-            while (!(starting && coming.any { it.song.url == star?.url }) && now >= restUntil && pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
+            while (!(starting && coming.any { it.song.url == star?.url }) && failed < GIVE_UP && now >= restUntil && pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
                 // Not all from one site: it may be slow today, or refuse.
                 val next = if (source.youTubeRests && !video && star == null && pool.any { it.site == DjSong.Site.SOUNDCLOUD }) pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD }
                 else if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) pool.indexOfFirst { it.site != DjSong.Site.NAMED }
