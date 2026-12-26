@@ -190,6 +190,8 @@ class PlayerActivity : ComponentActivity() {
     private var hud by mutableStateOf<HudState?>(null)
     private var hudTick by mutableIntStateOf(0)
     private var inPip by mutableStateOf(false)
+    private var loopStartMs by mutableStateOf<Long?>(null)
+    private var loopEndMs by mutableStateOf<Long?>(null)
     private var rotatedOnce = false
     private var uris: List<Uri> = emptyList()
     private var externalSubs: Uri? = null
@@ -497,6 +499,12 @@ class PlayerActivity : ComponentActivity() {
                 delay(250)
                 positionMs = player.currentPosition.coerceAtLeast(0L)
                 lastPositionMs = positionMs
+                val a = loopStartMs
+                val b = loopEndMs
+                if (a != null && b != null && b > a + 300L && positionMs >= b) {
+                    player.seekTo(a)
+                    positionMs = a
+                }
                 val d = player.duration
                 if (d > 0) {
                     durationMs = d
@@ -931,11 +939,56 @@ class PlayerActivity : ComponentActivity() {
                                     bumpControls()
                                 },
                             )
+                            CinemaChip(
+                                icon = Icons.Rounded.FastForward,
+                                label = when {
+                                    loopStartMs == null -> "A-B"
+                                    loopEndMs == null -> "A: ${Format.durationMs(loopStartMs!!)} · Set B"
+                                    else -> "Loop ${Format.durationMs(loopStartMs!!)}–${Format.durationMs(loopEndMs!!)}"
+                                },
+                                highlighted = loopStartMs != null,
+                                onClick = {
+                                    val cur = player.currentPosition.coerceAtLeast(0L)
+                                    when {
+                                        loopStartMs == null -> {
+                                            loopStartMs = cur
+                                            showHud(Icons.Rounded.FastForward, "Loop A set: ${Format.durationMs(cur)}")
+                                        }
+                                        loopEndMs == null -> {
+                                            if (cur > loopStartMs!! + 300L) {
+                                                loopEndMs = cur
+                                                player.seekTo(loopStartMs!!)
+                                                showHud(Icons.Rounded.FastForward, "A-B Loop active")
+                                            } else {
+                                                loopStartMs = null
+                                            }
+                                        }
+                                        else -> {
+                                            loopStartMs = null
+                                            loopEndMs = null
+                                            showHud(Icons.Rounded.FastForward, "A-B Loop off")
+                                        }
+                                    }
+                                    bumpControls()
+                                },
+                            )
                             player.currentMediaItem?.mediaId?.let { id ->
+                                val parsed = Uri.parse(id)
+                                val itemMime = contentResolver.getType(parsed) ?: "video/mp4"
+                                CinemaChip(
+                                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    label = "Trim",
+                                    onClick = { com.klipzu.app.trim.TrimActivity.start(this@PlayerActivity, parsed, itemMime, title) },
+                                )
+                                CinemaChip(
+                                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    label = "Studio",
+                                    onClick = { com.klipzu.app.studio.StudioActivity.start(this@PlayerActivity, parsed, itemMime, title) },
+                                )
                                 CinemaChip(
                                     icon = Icons.AutoMirrored.Rounded.OpenInNew,
                                     label = stringResource(R.string.open_with),
-                                    onClick = { Open.external(this@PlayerActivity, Uri.parse(id), contentResolver.getType(Uri.parse(id)) ?: "video/*") },
+                                    onClick = { Open.external(this@PlayerActivity, parsed, itemMime) },
                                 )
                             }
                         }

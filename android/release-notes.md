@@ -1,9 +1,8 @@
-Klipzu 1.9.0 brings a pro-grade DJ Studio overhaul, a smarter trained Auto DJ, faster downloads, and app-wide speed and polish:
+Klipzu 2.0.0 brings DJ Studio v2, Watermark Studio v2, smarter downloads, and upgraded media tools:
 
-- Pro DJ effects upgraded to club quality: zero-allocation VirtualDJ / Pioneer DJM-style Filter, Jet Flanger (beat-synced stereo), Echo (dotted 3/4 ping-pong tape echo), Reverb (pre-delayed club hall), Roll, Brake, Crush, Drive, Phaser, Wah, Spiral, and Noise Rise.
-- Live DJ Beat layer & genre-aware drum machine: Auto DJ now drops real, genre-matched beats and fills across all 13 genres (Party, Budots, OPM, K-pop, 80s, Rock, Reggae, Sexy, and more), plus a Live DJ Beat toggle you can trigger anytime.
-- Pro scratching that fits every song: genre-matched turntablist combos, BPM-adaptive scratch reach, and a 140 Hz scratch-clarity high-pass filter so scratches cut cleanly over any track without muddying the bass.
-- Smarter trained Auto DJ: Camelot key-compatibility matching, new pro transitions (Drop Swap, Wash Out, Filter Roll, Dub Echo), smoother crossfade curves, and persistent preference learning that adapts to your style.
-- Faster, more reliable downloads: improved multi-connection speeds, smarter Wi-Fi return auto-resume, cleaner YouTube & SoundCloud fallback handling, and tighter DNS/proxy reliability.
-- Watermark Studio & media upgrades: cleaner mask detection, faster FFmpeg rendering, and smoother video/photo playback and browser shielding.
-- Smaller, faster app: R8 code optimization and resource shrinking for quicker startup, lower memory usage, and smoother scrolling across Home, Library, and Settings.
+- Real-time 3-Band DJ Stems: mute or isolate Vocals, Drums, and Music live on either deck with zero-allocation studio DSP.
+- Master Tempo / Key Lock & Split-Cue Headphones: preserve natural vocal pitch across BPM sync (or turn Key Lock off for classic vinyl pitch bend), and route Mono Master to Left / Cue PFL to Right over a DJ splitter cable.
+- 3-Color Frequency-Coded Waveforms: Pioneer CDJ / VirtualDJ-style waveforms highlighting Bass (amber), Mids/Vocals (emerald), and Highs (ice-blue) so drops and breaks are readable at a glance.
+- Smarter Download Queue & Recovery: promote queued downloads to the top, set an optional bandwidth speed cap (Max / 1 / 2 / 5 MB/s), and use the one-tap "Sign in to fix" button when a site asks for bot verification.
+- Watermark Studio v2: interactive draggable Before/After split-screen comparison slider, plus multi-region (up to 4 boxes) and corner-switching moving-watermark removal support.
+- Upgraded Video, Music & Trim tools: A-B loop repeat and quick Trim / Studio shortcuts in the Video Player, one-tap Extract Audio (M4A) in Trim, end-of-track sleep timer & `.lrc` synced lyrics support in Music, and automatic yt-dlp rollback if an engine update fails health checks.

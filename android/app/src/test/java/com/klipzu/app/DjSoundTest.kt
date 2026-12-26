@@ -362,4 +362,53 @@ class DjSoundTest {
             assertTrue("$style song scratch duration positive", songScratch.ms > 0f)
         }
     }
+
+    @Test fun stemIsolatorAndSplitCueWorkCleanly() {
+        val sr = 44_100
+        val frames = 2_048
+        // Stereo test signal: 90 Hz bass + 1000 Hz centered vocal + 2000 Hz stereo side music
+        fun makeSignal(): FloatArray = FloatArray(frames * 2) { i ->
+            val f = i / 2
+            val t = f.toDouble() / sr
+            val bass = 0.35 * sin(2.0 * PI * 90.0 * t)
+            val vocal = 0.35 * sin(2.0 * PI * 1000.0 * t)
+            val side = 0.25 * sin(2.0 * PI * 2000.0 * t)
+            val v = if (i % 2 == 0) bass + vocal + side else bass + vocal - side
+            v.toFloat()
+        }
+        val unity = makeSignal()
+        val dsp = DjDsp(sr, 2)
+        val pUnity = DjFxParams(stemVocal = 1f, stemDrum = 1f, stemMusic = 1f)
+        assertTrue(pUnity.isBypass)
+        dsp.process(unity, frames, pUnity)
+        assertTrue(unity.all { it.isFinite() })
+
+        val noVocals = makeSignal()
+        val dspStem = DjDsp(sr, 2)
+        dspStem.process(noVocals, frames, DjFxParams(stemVocal = 0f, stemDrum = 1f, stemMusic = 1f))
+        assertTrue(noVocals.all { it.isFinite() && abs(it) <= 1.05f })
+        val rmsUnity = kotlin.math.sqrt(unity.drop(1024).map { (it * it).toDouble() }.average())
+        val rmsNoVocals = kotlin.math.sqrt(noVocals.drop(1024).map { (it * it).toDouble() }.average())
+        assertTrue("muting vocals should reduce center energy ($rmsNoVocals < $rmsUnity)", rmsNoVocals < rmsUnity * 0.92)
+
+        val splitL = makeSignal()
+        val dspL = DjDsp(sr, 2)
+        dspL.process(splitL, frames, DjFxParams(cueChannel = 1))
+        var maxR = 0f; var maxL = 0f
+        for (f in 512 until frames) {
+            maxL = maxOf(maxL, abs(splitL[f * 2]))
+            maxR = maxOf(maxR, abs(splitL[f * 2 + 1]))
+        }
+        assertTrue("Split-cue Master (1) must route to Left only", maxL > 0.1f && maxR < 1e-6f)
+
+        val splitR = makeSignal()
+        val dspR = DjDsp(sr, 2)
+        dspR.process(splitR, frames, DjFxParams(cueChannel = 2))
+        maxL = 0f; maxR = 0f
+        for (f in 512 until frames) {
+            maxL = maxOf(maxL, abs(splitR[f * 2]))
+            maxR = maxOf(maxR, abs(splitR[f * 2 + 1]))
+        }
+        assertTrue("Split-cue PFL (2) must route to Right only", maxR > 0.1f && maxL < 1e-6f)
+    }
 }

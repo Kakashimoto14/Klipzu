@@ -158,6 +158,7 @@ object MusicPlayer {
     /** Pauses music automatically after [minutes] minutes (0 cancels the sleep timer). */
     fun setSleepTimer(minutes: Int) {
         mainHandler.removeCallbacks(sleepRunnable)
+        sleepAfterTrack = false
         if (minutes <= 0) {
             sleepEndAtMs = 0L
         } else {
@@ -166,6 +167,24 @@ object MusicPlayer {
             mainHandler.postDelayed(sleepRunnable, delayMs)
         }
         publish()
+    }
+
+    @Volatile private var sleepAfterTrack = false
+
+    /** Pauses automatically as soon as the current track finishes. */
+    fun setSleepAfterTrack(on: Boolean) {
+        mainHandler.removeCallbacks(sleepRunnable)
+        sleepEndAtMs = 0L
+        sleepAfterTrack = on
+        publish()
+    }
+
+    internal fun onTrackTransition() {
+        if (sleepAfterTrack) {
+            sleepAfterTrack = false
+            controller?.pause()
+            publish()
+        }
     }
 
     fun removeAt(index: Int) { controller?.removeMediaItem(index) }
@@ -179,4 +198,45 @@ object MusicPlayer {
         controller?.let { it.stop(); it.clearMediaItems() }
     }
     fun clearError() { _state.value = _state.value.copy(error = null) }
+}
+
+/** A single timestamped lyric line from a `.lrc` file. */
+data class LrcLine(val timeMs: Long, val text: String)
+
+/** Pure JVM-testable parser for standard `[mm:ss.xx]` synced `.lrc` lyrics files. */
+object LrcParser {
+    private val tag = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+
+    fun parse(raw: String): List<LrcLine> {
+        val out = ArrayList<LrcLine>()
+        raw.lineSequence().forEach { line ->
+            val matches = tag.findAll(line).toList()
+            if (matches.isEmpty()) return@forEach
+            val text = line.replace(tag, "").trim()
+            if (text.isEmpty()) return@forEach
+            for (m in matches) {
+                val min = m.groupValues[1].toLongOrNull() ?: continue
+                val sec = m.groupValues[2].toLongOrNull() ?: continue
+                val fracRaw = m.groupValues[3]
+                val ms = when (fracRaw.length) {
+                    0 -> 0L
+                    1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                    else -> fracRaw.take(3).toLongOrNull() ?: 0L
+                }
+                out += LrcLine(min * 60_000L + sec * 1_000L + ms, text)
+            }
+        }
+        return out.sortedBy { it.timeMs }
+    }
+
+    /** Returns the active lyric index at [positionMs], or -1 before the first line. */
+    fun activeIndex(lines: List<LrcLine>, positionMs: Long): Int {
+        var lo = 0; var hi = lines.lastIndex; var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (lines[mid].timeMs <= positionMs) { ans = mid; lo = mid + 1 } else hi = mid - 1
+        }
+        return ans
+    }
 }

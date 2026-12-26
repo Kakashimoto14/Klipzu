@@ -429,7 +429,10 @@ internal fun CrossfaderSlider(value: Float, onChange: (Float) -> Unit, descripti
 internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier: Modifier = Modifier) {
     val soft = remember { Paint().apply { isAntiAlias = false; color = deck.accent.copy(alpha = 0.42f).toArgb() } }
     val strong = remember { Paint().apply { isAntiAlias = false; color = deck.accent.toArgb() } }
-    val lines = remember { arrayOf(FloatArray(0), FloatArray(0)) }
+    val bassPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFFFF6B35).toArgb() } }
+    val midPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFF10B981).copy(alpha = 0.78f).toArgb() } }
+    val highPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFF60A5FA).copy(alpha = 0.90f).toArgb() } }
+    val lines = remember { arrayOf(FloatArray(0), FloatArray(0), FloatArray(0)) }
     Canvas(
         modifier
             .background(DjColors.well)
@@ -466,12 +469,18 @@ internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier:
         }
         val peaks = deck.peaks
         val bass = deck.bass
+        val highs = deck.highs
         if (peaks != null && bass != null) {
             val step = 1000f / TrackInfo.PEAKS_PER_SECOND
             val first = (from / step).toInt().coerceAtLeast(0)
+            val hasHighs = highs != null && highs.size >= minOf(peaks.size, bass.size)
             val last = ((from + window) / step).toInt().coerceAtMost(minOf(peaks.size, bass.size) - 1)
             val n = (last - first + 1).coerceAtLeast(0)
-            if (lines[0].size < n * 4) { lines[0] = FloatArray(n * 4 + 256); lines[1] = FloatArray(n * 4 + 256) }
+            if (lines[0].size < n * 4) {
+                lines[0] = FloatArray(n * 4 + 256)
+                lines[1] = FloatArray(n * 4 + 256)
+                lines[2] = FloatArray(n * 4 + 256)
+            }
             for (i in 0 until n) {
                 val px = x((first + i) * step)
                 val h = (peaks[first + i].toInt() and 255) / 255f * mid * 0.94f + 1f
@@ -479,12 +488,23 @@ internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier:
                 val o = i * 4
                 lines[0][o] = px; lines[0][o + 1] = mid - h; lines[0][o + 2] = px; lines[0][o + 3] = mid + h
                 lines[1][o] = px; lines[1][o + 1] = mid - l; lines[1][o + 2] = px; lines[1][o + 3] = mid + l
+                if (hasHighs) {
+                    val hi = (highs!![first + i].toInt() and 255) / 255f * h * 0.52f
+                    lines[2][o] = px; lines[2][o + 1] = mid - hi; lines[2][o + 2] = px; lines[2][o + 3] = mid + hi
+                }
             }
             val w = (step / window * size.width * 0.72f).coerceAtLeast(1f)
-            soft.strokeWidth = w; strong.strokeWidth = w
             drawIntoCanvas {
-                it.nativeCanvas.drawLines(lines[0], 0, n * 4, soft)
-                it.nativeCanvas.drawLines(lines[1], 0, n * 4, strong)
+                if (hasHighs) {
+                    midPaint.strokeWidth = w; bassPaint.strokeWidth = w; highPaint.strokeWidth = w
+                    it.nativeCanvas.drawLines(lines[0], 0, n * 4, midPaint)
+                    it.nativeCanvas.drawLines(lines[1], 0, n * 4, bassPaint)
+                    it.nativeCanvas.drawLines(lines[2], 0, n * 4, highPaint)
+                } else {
+                    soft.strokeWidth = w; strong.strokeWidth = w
+                    it.nativeCanvas.drawLines(lines[0], 0, n * 4, soft)
+                    it.nativeCanvas.drawLines(lines[1], 0, n * 4, strong)
+                }
             }
         } else {
             drawLine(DjColors.line, Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx())

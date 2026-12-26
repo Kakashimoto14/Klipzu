@@ -35,6 +35,8 @@ class TrackInfo(
     val loudness: Float = 0f,
     /** How loud the bass is next to everything together, in dB, or 0 when unknown. */
     val depth: Float = 0f,
+    /** High-frequency energy (hi-hats / air > 4 kHz), [PEAKS_PER_SECOND] a second, 0..255 (empty on older caches). */
+    val highs: ByteArray = ByteArray(0),
 ) {
     /** Hardly any bass at all, like the sound of a video taken with a phone. */
     val thin: Boolean get() = depth < THIN
@@ -80,11 +82,13 @@ class TrackAnalyzer(private val sampleRate: Int) {
     private var sumMid = 0.0
     private var peak = 0f
     private var peakLow = 0f
+    private var peakHigh = 0f
     private val lowEnv = Floats()
     private val highEnv = Floats()
     private val midEnv = Floats()
     private val hopPeaks = Floats()
     private val hopBass = Floats()
+    private val hopHigh = Floats()
 
     /** Feeds [n] mono samples in -1f..1f. */
     fun feed(mono: FloatArray, n: Int = mono.size) {
@@ -106,13 +110,15 @@ class TrackAnalyzer(private val sampleRate: Int) {
             sumMid += (midHigh - midLow) * (midHigh - midLow)
             peak = max(peak, abs(mono[i]))
             peakLow = max(peakLow, abs(low2).toFloat())
+            peakHigh = max(peakHigh, abs(h).toFloat())
             if (++inHop == hop) {
                 lowEnv += ln(1.0 + 1e4 * sumLow / hop).toFloat()
                 highEnv += ln(1.0 + 1e4 * sumHigh / hop).toFloat()
                 midEnv += ln(1.0 + 1e4 * sumMid / hop).toFloat()
                 hopPeaks += peak
                 hopBass += peakLow
-                inHop = 0; sumLow = 0.0; sumHigh = 0.0; sumMid = 0.0; peak = 0f; peakLow = 0f
+                hopHigh += peakHigh
+                inHop = 0; sumLow = 0.0; sumHigh = 0.0; sumMid = 0.0; peak = 0f; peakLow = 0f; peakHigh = 0f
             }
         }
     }
@@ -123,10 +129,14 @@ class TrackAnalyzer(private val sampleRate: Int) {
         return squeeze(hopPeaks, top) to squeeze(hopBass, max(0.05f, hopBass.max()))
     }
 
+    /** High-frequency energy waveform for 3-color CDJ/VirtualDJ frequency-coded rendering. */
+    fun highWaveform(): ByteArray = squeeze(hopHigh, max(0.05f, hopHigh.max()))
+
     fun finish(): TrackInfo {
         val (peaks, bass) = waveform()
+        val highs = highWaveform()
         val beat = findBeat()
-        return TrackInfo(beat?.first ?: 0f, beat?.second ?: 0f, peaks, bass, keys.key(), loudness(), if (allPower > 0) (10 * ln(lowPower / allPower + 1e-9) / ln(10.0)).toFloat() else 0f)
+        return TrackInfo(beat?.first ?: 0f, beat?.second ?: 0f, peaks, bass, keys.key(), loudness(), if (allPower > 0) (10 * ln(lowPower / allPower + 1e-9) / ln(10.0)).toFloat() else 0f, highs)
     }
 
     /** Quiet intros and breaks don't count. */

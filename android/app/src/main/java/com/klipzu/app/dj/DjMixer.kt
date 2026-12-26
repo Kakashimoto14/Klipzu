@@ -99,6 +99,11 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
         internal set
     var bass by mutableStateOf<ByteArray?>(null)
         internal set
+    var highs by mutableStateOf<ByteArray?>(null)
+        internal set
+    /** Master Tempo / Key Lock: when true, BPM sync preserves natural vocal pitch. */
+    var keyLock by mutableStateOf(true)
+        internal set
     var analyzing by mutableStateOf(false)
         internal set
     var synced by mutableStateOf(false)
@@ -604,7 +609,7 @@ class DjMixer(
 
     /** [all]: the whole song was heard. Before that its tempo is known, but not its best part. */
     private fun learn(d: Deck, info: TrackInfo, all: Boolean = true) {
-        d.peaks = info.peaks; d.bass = info.bass
+        d.peaks = info.peaks; d.bass = info.bass; d.highs = info.highs.takeIf { it.isNotEmpty() }
         if (!d.tapped) { d.bpm = info.bpm; d.beatMs = info.beatMs }
         if (all) d.parts = SongParts.of(info)
         d.ownKey = info.key
@@ -631,7 +636,7 @@ class DjMixer(
         d.styled = false
         taste(d, null)
         d.posMs = 0; d.durMs = 0; d.cueMs = 0
-        d.bpm = 0f; d.beatMs = 0f; d.peaks = null; d.bass = null; d.tapped = false; d.taps.clear()
+        d.bpm = 0f; d.beatMs = 0f; d.peaks = null; d.bass = null; d.highs = null; d.tapped = false; d.taps.clear()
         d.synced = false
         d.parts = null
         d.ride = DjRide()
@@ -796,9 +801,17 @@ class DjMixer(
     /** Up or down by half steps; the tempo stays. */
     fun setPitch(d: Deck, halfSteps: Int) {
         d.pitch = halfSteps.coerceIn(-6, 6)
-        // Like a record: slower is also lower.
-        val pitch = 2f.pow(d.pitch / 12f) * vibe.speed
+        // Key Lock keeps vocals at natural pitch across BPM sync; off bends pitch like vinyl.
+        val base = if (d.keyLock) vibe.speed else d.speed
+        val pitch = (2f.pow(d.pitch / 12f) * base).coerceIn(0.5f, 2f)
         if (d.player.playbackParameters.pitch != pitch) d.player.playbackParameters = PlaybackParameters(d.player.playbackParameters.speed, pitch)
+    }
+
+    /** Toggles Master Tempo / Key Lock for [d]. */
+    fun setKeyLock(d: Deck, on: Boolean) {
+        if (d.keyLock == on) return
+        d.keyLock = on
+        setPitch(d, d.pitch)
     }
 
     fun changeVibe(to: Vibe) {
@@ -821,7 +834,10 @@ class DjMixer(
     private fun setSpeed(d: Deck, speed: Float) {
         d.speed = speed.coerceIn(0.5f, 2f)
         d.nudgeUntil = 0
-        if (d.player.playbackParameters.speed != d.speed) d.player.setPlaybackSpeed(d.speed)
+        val targetPitch = if (d.keyLock) d.player.playbackParameters.pitch else (2f.pow(d.pitch / 12f) * d.speed).coerceIn(0.5f, 2f)
+        if (d.player.playbackParameters.speed != d.speed || d.player.playbackParameters.pitch != targetPitch) {
+            d.player.playbackParameters = PlaybackParameters(d.speed, targetPitch)
+        }
     }
 
     fun changeTempo(d: Deck, speed: Float) {
@@ -997,11 +1013,24 @@ class DjMixer(
     /** Switches a DJ effect on or off, or sets how much of it there is. */
     fun useUnit(on: List<Deck>, unit: DjUnit?, amount: Float) = on.forEach { d -> d.unit = unit; d.unitAmount = amount; pushFx(d) }
 
+    /** Split-Cue Headphone PFL: Mono Master on Left, Mono Cue (off-crossfader deck) on Right. */
+    var splitCue by mutableStateOf(false)
+        private set
+
+    fun toggleSplitCue() {
+        splitCue = !splitCue
+        decks.forEach(::pushFx)
+    }
+
     private fun pushFx(d: Deck) {
+        val cueCh = if (!splitCue) 0 else {
+            val isMaster = (d.id == "A" && crossfader <= 0.5f) || (d.id == "B" && crossfader > 0.5f)
+            if (isMaster) 1 else 2
+        }
         val fx = d.fx.copy(unit = d.unit, unitAmount = d.unitAmount, beat = if (d.bpm > 0f) d.beatLength else 0f, beatAt = d.parts?.drop ?: d.beatMs)
         d.processor.params = fx.copy(bpm = (if (d.bpm > 0f) d.bpm else 120f).toInt()).let(d.ride::on).let(vibe::on)
             // Two songs at once are louder than one: room for both, or the peaks break up.
-            .copy(trim = d.trim - if (sharing) 2.5f else 0f, small = small)
+            .copy(trim = d.trim - if (sharing) 2.5f else 0f, small = small, cueChannel = cueCh)
     }
 
     private fun ride(d: Deck, to: DjRide) { if (d.ride != to) { d.ride = to; pushFx(d) } }
