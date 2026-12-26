@@ -171,7 +171,7 @@ class DjRemixTest {
         return mix
     }
 
-    private fun mixes(bpmA: Float, bpmB: Float, title: String) = (1..40).map { mixOnce(bpmA, bpmB, "$title $it") }.toSet()
+    private fun mixes(bpmA: Float, bpmB: Float, title: String) = (1..50).map { mixOnce(bpmA, bpmB, "$title $it") }.toSet()
 
     private fun autoDj() {
         mixer.random = kotlin.random.Random(7)

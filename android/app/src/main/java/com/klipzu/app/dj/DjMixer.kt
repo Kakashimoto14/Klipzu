@@ -1178,7 +1178,7 @@ class DjMixer(
         stopSync(f.to)
         trickPhrase = Int.MIN_VALUE
         fillPhrase = Int.MIN_VALUE
-        f.mix?.let { brain.learnMix(it, 0.15f); brain.saveTo(prefs) }
+        f.mix?.let { brain.learnMix(it, 0.05f); brain.saveTo(prefs) }
         brain.newSong()
     }
 
