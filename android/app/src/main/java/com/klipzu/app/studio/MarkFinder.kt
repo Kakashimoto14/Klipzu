@@ -91,17 +91,18 @@ object MarkFinder {
     fun pgm(width: Int, height: Int, mark: BooleanArray, at: PixelRect): ByteArray {
         val header = "P5\n$width $height\n255\n".toByteArray(Charsets.US_ASCII)
         val out = header.copyOf(header.size + width * height)
-        val maxX = width - 2
-        val maxY = height - 2
-        // Keep the 2px perimeter of the full frame zeroed so removelogo never samples off-edge pixels.
+        val border = if (width >= 16 && height >= 16) 2 else 0
+        val maxX = width - border
+        val maxY = height - border
+        // Keep the 2px perimeter of full frames zeroed so removelogo never samples off-edge pixels.
         for (y in 0 until at.h) {
             val gy = at.y + y
-            if (gy < 2 || gy >= maxY) continue
+            if (gy < border || gy >= maxY) continue
             val srcRow = y * at.w
             val dstRow = header.size + gy * width
             for (x in 0 until at.w) {
                 val gx = at.x + x
-                if (gx < 2 || gx >= maxX) continue
+                if (gx < border || gx >= maxX) continue
                 if (mark[srcRow + x]) out[dstRow + gx] = -1
             }
         }

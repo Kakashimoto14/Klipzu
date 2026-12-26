@@ -392,12 +392,12 @@ internal class DjUnits(private val rate: Int) {
         rollPos = (rollPos + 1) % rollLen
         write = (write + 1) % size
         if (step) {
-            val hz = (120.0 * (2_600.0 / 120.0).pow(amount.toDouble())).coerceAtMost(rate * 0.4)
+            val hz = (120.0 * (1_250.0 / 120.0).pow(amount.toDouble())).coerceAtMost(rate * 0.4)
             g = tan(PI * hz / rate).toFloat().coerceAtLeast(1e-4f)
         }
-        val hpL = svfHighPass(sL, 0, 0.70f)
-        val hpR = svfHighPass(sR, 1, 0.70f)
-        val wet = (0.25f + 0.75f * amount).coerceIn(0f, 1f)
+        val hpL = svfHighPass(sL, 0, 0.62f)
+        val hpR = svfHighPass(sR, 1, 0.62f)
+        val wet = (0.25f + 0.55f * amount).coerceIn(0f, 0.80f)
         l = inL * (1f - wet) + hpL * wet
         r = inR * (1f - wet) + hpR * wet
     }
@@ -432,10 +432,10 @@ internal class DjUnits(private val rate: Int) {
     /** Pioneer DJM Space / Club Washout: diffused stereo hall reverb + rising HPF transition dissolve. */
     private fun space(inL: Float, inR: Float, step: Boolean) {
         if (step) {
-            val hz = (90.0 * (2_400.0 / 90.0).pow(amount.toDouble())).coerceAtMost(rate * 0.4)
+            val hz = (90.0 * (900.0 / 90.0).pow(amount.toDouble())).coerceAtMost(rate * 0.4)
             g = tan(PI * hz / rate).toFloat().coerceAtLeast(1e-4f)
         }
-        val fb = 0.62f + 0.30f * amount
+        val fb = 0.60f + 0.28f * amount
         val a = spaceA[sIdxA]; val b = spaceB[sIdxB]
         val c = spaceC[sIdxC]; val d = spaceD[sIdxD]
         // Hadamard-style orthogonal stereo diffusion matrix
@@ -445,20 +445,20 @@ internal class DjUnits(private val rate: Int) {
         val m4 = 0.5f * (a - b - c + d)
         spaceDampL += (m1 - spaceDampL) * 0.35f
         spaceDampR += (m2 - spaceDampR) * 0.35f
-        val hpL = svfHighPass(inL, 0, 0.9f)
-        val hpR = svfHighPass(inR, 1, 0.9f)
-        spaceA[sIdxA] = (hpL * 0.35f + spaceDampL * fb).coerceIn(-1.2f, 1.2f)
-        spaceB[sIdxB] = (hpR * 0.35f + spaceDampR * fb).coerceIn(-1.2f, 1.2f)
-        spaceC[sIdxC] = (hpL * 0.25f + m3 * fb).coerceIn(-1.2f, 1.2f)
-        spaceD[sIdxD] = (hpR * 0.25f + m4 * fb).coerceIn(-1.2f, 1.2f)
+        val hpL = svfHighPass(inL, 0, 0.85f)
+        val hpR = svfHighPass(inR, 1, 0.85f)
+        spaceA[sIdxA] = (hpL * 0.42f + spaceDampL * fb).coerceIn(-1.2f, 1.2f)
+        spaceB[sIdxB] = (hpR * 0.42f + spaceDampR * fb).coerceIn(-1.2f, 1.2f)
+        spaceC[sIdxC] = (hpL * 0.30f + m3 * fb).coerceIn(-1.2f, 1.2f)
+        spaceD[sIdxD] = (hpR * 0.30f + m4 * fb).coerceIn(-1.2f, 1.2f)
         if (++sIdxA == spaceA.size) sIdxA = 0
         if (++sIdxB == spaceB.size) sIdxB = 0
         if (++sIdxC == spaceC.size) sIdxC = 0
         if (++sIdxD == spaceD.size) sIdxD = 0
-        val dry = 1f - 0.55f * amount
+        val dry = 1f - 0.38f * amount
         val wet = 0.85f * amount
-        l = hpL * dry + (m1 + m3) * 0.5f * wet
-        r = hpR * dry + (m2 + m4) * 0.5f * wet
+        l = inL * dry + (m1 + m3) * 0.5f * wet
+        r = inR * dry + (m2 + m4) * 0.5f * wet
     }
 
     private companion object {

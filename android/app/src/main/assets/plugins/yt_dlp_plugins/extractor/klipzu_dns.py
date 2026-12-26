@@ -27,15 +27,25 @@ _LOG = os.path.join(os.path.dirname(_CONFIG), 'klipzu_dns_used.txt')
 _HOST_RE = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$')
 
 
-def _read_mode():
+_mode_cache = (None, None, 'fallback')
+
+
+def _mode():
+    global _mode_cache
+    cfg = _CONFIG
     try:
-        with open(_CONFIG) as f:
-            return json.load(f).get('mode', 'fallback')
+        st = os.stat(cfg)
+        key = (cfg, st.st_mtime_ns, st.st_size)
+        if _mode_cache[0] == key:
+            return _mode_cache[2]
+        with open(cfg) as f:
+            mode = json.load(f).get('mode', 'fallback')
+        _mode_cache = (key, st.st_mtime_ns, mode)
+        return mode
     except Exception:
         return 'fallback'
 
 
-_MODE = _read_mode()
 _SSL_CTX = ssl.create_default_context()
 _orig = socket.getaddrinfo
 _cache = {}
@@ -44,10 +54,6 @@ _SERVERS = (
     ('https://1.1.1.1/dns-query?name={}&type={}', {'accept': 'application/dns-json'}),
     ('https://8.8.8.8/resolve?name={}&type={}', {}),
 )
-
-
-def _mode():
-    return _MODE
 
 
 def _is_ip(host):

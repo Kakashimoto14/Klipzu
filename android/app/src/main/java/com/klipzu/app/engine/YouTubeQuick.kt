@@ -205,7 +205,7 @@ class YouTubeQuick(
     }
 
     companion object {
-        private const val VISITS = 2
+        private const val VISITS = 3
         private const val DEADLINE_MS = 7_000L
         private const val PAUSE_MS = 10 * 60 * 1000L
         /** OkHttp keeps an idle connection for five minutes. */

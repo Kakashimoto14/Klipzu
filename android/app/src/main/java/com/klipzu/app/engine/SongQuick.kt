@@ -404,6 +404,7 @@ class SongQuick(
         return what()
     }
 
+    @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
     private suspend fun saveFile(sound: Sound, file: File, onProgress: (Int) -> Unit) {
         RandomAccessFile(file, "rw").use { out ->
             out.setLength(0)
@@ -411,7 +412,10 @@ class SongQuick(
             val (firstCall, firstResp) = patiently {
                 askResponse(get(sound.url, sound.agent).header("Range", "bytes=0-${PIECE - 1}").build())
             }
-            val cancelReg = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+            val cancelReg = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion(
+                onCancelling = true,
+                invokeImmediately = true,
+            ) { cause ->
                 if (cause != null) firstCall.cancel()
             }
             val firstCode: Int
@@ -442,6 +446,11 @@ class SongQuick(
                         }
                     }
                 }
+            } catch (e: IOException) {
+                if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive == false) {
+                    throw kotlinx.coroutines.CancellationException("Cancelled", e)
+                }
+                throw e
             } finally {
                 cancelReg?.dispose()
             }
