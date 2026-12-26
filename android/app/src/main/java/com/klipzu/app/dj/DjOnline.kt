@@ -633,6 +633,8 @@ class DjOnline(
         val pool = ArrayList<DjSong>()
         /** Songs that played, the longest ago first. */
         val good = ArrayDeque<DjSong>()
+        /** What is known about those, by their address. */
+        val played = HashMap<String, DjTrack>()
         val asked = HashSet<String>()
         val all = ideas(wish)
         val words = ArrayDeque(all)
@@ -748,7 +750,8 @@ class DjOnline(
                 // The one that played just before only when there's no other.
                 val again = (here.firstOrNull { it.second !in waiting } ?: here.firstOrNull())?.first
                 if (again != null) try {
-                    val track = fetch(again, video, {}, true)
+                    // Not in line behind downloads that may never finish, and without listening to it once more.
+                    val track = played[again.url] ?: fetchNow(again, video, {}, true)
                     good.removeAll { it.url == again.url }
                     good += again
                     if (mixer.runningOut) { mixer.queue += track; Log.i("KlipzuDj", "a song again, for lack of others") }
@@ -770,6 +773,7 @@ class DjOnline(
                         val track = withTimeoutOrNull(FETCH_MS) { fetch(c.song, video, { c.percent = it }, true) } ?: error(app.getString(R.string.dj_slow_internet))
                         mixer.queue += track
                         good += c.song
+                        played[c.song.url] = track
                         if (star == null || c.song.url == star?.url) starters.add(wish, video, c.song)
                         failed = 0; rests = 0; unnamed = 0
                         problem = null

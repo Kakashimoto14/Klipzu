@@ -164,6 +164,8 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     // Beat matching.
     internal var settleAt = 0L
     internal var nudgeUntil = 0L
+    /** How far the last change of speed was meant to move the song, ms. 0f when something else moved it since. */
+    internal var nudged = 0f
     internal var jumpsLeft = 0
     internal val offsets = ArrayList<Float>()
     /** A moment of the other deck's song (ms) and the moment of this one that must be heard with it. */
@@ -240,7 +242,7 @@ private const val HURRY = 0.4f
 internal fun beatNudge(off: Float, silent: Long): Pair<Float, Long> {
     val hurry = silent > 500
     // In silence it's quick, so there is time to look again before the song is heard.
-    val by = if (hurry) (abs(off) / 800f).coerceIn(0.02f, HURRY) else (abs(off) / 1_500f).coerceIn(0.02f, 0.04f)
+    val by = if (hurry) (abs(off) / 800f).coerceIn(0.02f, HURRY) else (abs(off) / 1_500f).coerceIn(0.02f, 0.03f)
     val ms = (abs(off) / by).toLong()
     return (if (off > 0) by else -by) to if (hurry) min(ms, silent) else ms
 }
@@ -474,6 +476,8 @@ class DjMixer(
     }
     /** How long a song takes to sound after it's started, ms: learned from every mix, so the next one is on time at once. */
     private var startLag = 0f
+    /** How much further a change of speed really moves a song than it was meant to. A busy phone ends it late, every time. */
+    private var overshoot = 1f
     private var fade by mutableStateOf<Fade?>(null)
     /** Both songs are to be heard at the moment. */
     private var sharing = false
@@ -841,7 +845,7 @@ class DjMixer(
     }
 
     private fun lookForBeat(d: Deck) {
-        for (x in decks) if (x.synced || x.anchor != null) { x.jumpsLeft = 3; x.jump.forget(); x.settleAt = now() + 400; x.offsets.clear() }
+        for (x in decks) if (x.synced || x.anchor != null) { x.jumpsLeft = 3; x.jump.forget(); x.nudged = 0f; x.settleAt = now() + 400; x.offsets.clear() }
         d.nudgeUntil = 0
         if (d.player.playbackParameters.speed != d.speed) d.player.setPlaybackSpeed(d.speed)
     }
@@ -870,6 +874,8 @@ class DjMixer(
         d.offsets.clear()
         Log.i("KlipzuDj", "beat of ${d.id}: ${off.toInt()} ms off at ${recorder.nowMs()}")
         d.jump.landed(off)
+        if (abs(d.nudged) > 20f) overshoot = (overshoot + 0.8f * ((d.nudged - off) / d.nudged - overshoot)).coerceIn(0.7f, 2.5f)
+        d.nudged = 0f
         val f = fade?.takeIf { it.to === d && d.plan?.before?.cut == 1f }
         // How long nobody hears this deck yet, so it may hurry.
         val silent = f?.let { ((it.at - it.from.player.currentPosition) / it.from.speed).toLong().coerceAtLeast(0) } ?: 0
@@ -885,7 +891,8 @@ class DjMixer(
             }
             else -> {
                 // Too little to hear: a bit faster or slower until the beats meet.
-                val (by, ms) = beatNudge(off, silent)
+                val (by, ms) = beatNudge(off / overshoot, silent)
+                d.nudged = if (silent > 500 && ms < abs(off / overshoot / by) - 1) 0f else off / overshoot
                 d.player.setPlaybackSpeed(d.speed * (1f + by))
                 d.nudgeUntil = t + ms
             }

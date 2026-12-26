@@ -159,9 +159,9 @@ if part mix; then
     adb shell am start -W -n $PKG/.dj.DjStudioActivity -d "content://media/external/audio/media/$smoke_a" --es mime audio/wav --es title "Smoke\ A"
     $UI wait "128.0" 60 && $UI tap "Play" && $UI tap "Tricks" && $UI wait "Scratch solo" 20 && sleep 3 && $UI tap "Scratch solo" || { $UI texts; return 1; }
     $UI shot dj-tricks; sleep 8; $UI tap "Cue juggle"; sleep 6
-    $UI tap "Sound" && $UI wait "Phaser" 20 && $UI tap "Phaser" || { $UI texts; return 1; }
+    $UI tap "Sound" && $UI tap "Phaser" || { $UI texts; return 1; }
     sleep 2; $UI shot dj-effects
-    $UI tap "Auto DJ" && $UI wait "Aggressive" 20 && $UI tap "Aggressive" || { $UI texts; return 1; }
+    $UI tap "Auto DJ" && $UI tap "Aggressive" || { $UI texts; return 1; }
     sleep 1; $UI shot dj-aggressive
     adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
     adb logcat -d -s KlipzuDj | grep -q "trick CUTS" && adb logcat -d -s KlipzuDj | grep -q "trick JUGGLE" && ! adb logcat -d -s KlipzuDj | grep "can't be read"

@@ -395,7 +395,7 @@ private fun TricksPanel(mixer: DjMixer) {
     val accent = MaterialTheme.colorScheme.primary
     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PanelLabel(stringResource(R.string.dj_tricks_hint))
-        Trick.entries.chunked(3).forEach { row ->
+        Trick.shown.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { t -> DjButton({ tick(); mixer.doTrick(t) }, Modifier.weight(1f).height(58.dp), stringResource(t.button), on = mixer.tricking == t, accent = accent, enabled = playing) }
             }

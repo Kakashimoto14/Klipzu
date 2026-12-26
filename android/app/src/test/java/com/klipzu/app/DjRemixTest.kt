@@ -757,6 +757,8 @@ class DjRemixTest {
     @Test fun theMusicNeverRunsOut() {
         mayPlay = false
         var broken = false
+        // Listening to a whole song again would take too long.
+        var listened = 0
         val fake = FakeSongs(mapOf("salu-salo" to (1..40).map { song("Piece $it") }))
         val source = object : SongSource by fake {
             override suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): SongSource.Got {
@@ -765,10 +767,11 @@ class DjRemixTest {
                 return SongSource.Got(File(dir, "${EngineSongs.name(song.url, video)}.wav").also { got.file.renameTo(it) }, song.title, song.artist)
             }
         }
-        val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { null })
+        val online = DjOnline(app, mixer, scope, source, { listened++; info(124f, 40) }, { null })
         online.start("salu-salo", false)
         settle()
         broken = true
+        val before = listened
         mixer.queue.clear()
         mixer.a.isPlaying = true
         mixer.b.fresh = false
@@ -777,6 +780,7 @@ class DjRemixTest {
         assertTrue(mixer.runningOut)
         settle()
         assertTrue("a song came back", mixer.queue.isNotEmpty() || mixer.b.fresh)
+        assertEquals(before, listened)
         online.stop()
     }
 

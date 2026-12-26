@@ -197,7 +197,7 @@ class DjMixerTest {
         assertEquals(415f, fast * ms, 1f)
         assertTrue("with time to look again", ms < 1_100)
         val (slow, _) = beatNudge(-180f, 0)
-        assertEquals(-0.04f, slow, 0.001f)
+        assertEquals(-0.03f, slow, 0.001f)
         // It never goes on hurrying once the song is heard.
         assertEquals(1_000L, beatNudge(600f, 1_000).second)
         assertEquals(0.02f, beatNudge(16f, 4_000).first, 0.001f)

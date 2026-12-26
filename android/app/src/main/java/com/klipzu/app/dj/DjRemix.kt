@@ -287,6 +287,11 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
     /** Two beats backwards. */
     REVERSE(R.string.dj_now_reverse, R.string.dj_now_reverse, 30f);
 
+    companion object {
+        /** For the buttons: the ones only a skilled DJ can do come first. */
+        val shown = listOf(CUTS, SCRATCH, JUGGLE, STOP, REVERSE, REPLAY).let { it + (entries - it.toSet()) }
+    }
+
     /** Whether it has to be played from its very beginning to make sense. */
     val whole get() = roll(from) > 0f || this in listOf(CUTS, SCRATCH, JUGGLE, STOP, REVERSE)
 
