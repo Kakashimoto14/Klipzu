@@ -593,6 +593,7 @@ class DjMixer(
     }
 
     fun other(d: Deck) = if (d === a) b else a
+    private var lastOnAirTick = 0L
     private fun now() = SystemClock.elapsedRealtime()
 
     // ---- Songs ----
@@ -1846,11 +1847,14 @@ class DjMixer(
         }
         // Record into persistent DjPlayHistory ONLY once a track is actually audible on-air (>= 8s),
         // never on silent pre-fetch load(), so switching genres early never burns unplayed songs.
+        val tickNow = now()
+        val dt = if (lastOnAirTick > 0L) (tickNow - lastOnAirTick).coerceIn(0L, 500L) else 50L
+        lastOnAirTick = tickNow
         val leadDeck = leading()
         if (leadDeck.isPlaying && leadDeck.gain > 0.1f && !leadDeck.onAirRecorded) {
             val t = leadDeck.track
             if (t != null) {
-                leadDeck.onAirMs += 50L
+                leadDeck.onAirMs += dt
                 if (leadDeck.onAirMs >= ON_AIR_RECORD_MS) {
                     leadDeck.onAirRecorded = true
                     playHistory.recordPlayed(t.title, t.artist, t.uri.toString(), wish.orEmpty())
