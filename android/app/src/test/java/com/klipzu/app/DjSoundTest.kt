@@ -362,4 +362,355 @@ class DjSoundTest {
             assertTrue("$style song scratch duration positive", songScratch.ms > 0f)
         }
     }
+
+    @Test fun stemIsolatorAndSplitCueWorkCleanly() {
+        val sr = 44_100
+        val frames = 2_048
+        // Stereo test signal: 90 Hz bass + 1000 Hz centered vocal + 2000 Hz stereo side music
+        fun makeSignal(): FloatArray = FloatArray(frames * 2) { i ->
+            val f = i / 2
+            val t = f.toDouble() / sr
+            val bass = 0.35 * sin(2.0 * PI * 90.0 * t)
+            val vocal = 0.35 * sin(2.0 * PI * 1000.0 * t)
+            val side = 0.25 * sin(2.0 * PI * 2000.0 * t)
+            val v = if (i % 2 == 0) bass + vocal + side else bass + vocal - side
+            v.toFloat()
+        }
+        val unity = makeSignal()
+        val dsp = DjDsp(sr, 2)
+        val pUnity = DjFxParams(stemVocal = 1f, stemDrum = 1f, stemMusic = 1f)
+        assertTrue(pUnity.isBypass)
+        dsp.process(unity, frames, pUnity)
+        assertTrue(unity.all { it.isFinite() })
+
+        val noVocals = makeSignal()
+        val dspStem = DjDsp(sr, 2)
+        dspStem.process(noVocals, frames, DjFxParams(stemVocal = 0f, stemDrum = 1f, stemMusic = 1f))
+        assertTrue(noVocals.all { it.isFinite() && abs(it) <= 1.05f })
+        val rmsUnity = kotlin.math.sqrt(unity.drop(1024).map { (it * it).toDouble() }.average())
+        val rmsNoVocals = kotlin.math.sqrt(noVocals.drop(1024).map { (it * it).toDouble() }.average())
+        assertTrue("muting vocals should reduce center energy ($rmsNoVocals < $rmsUnity)", rmsNoVocals < rmsUnity * 0.92)
+
+        val splitL = makeSignal()
+        val dspL = DjDsp(sr, 2)
+        dspL.process(splitL, frames, DjFxParams(cueChannel = 1))
+        var maxR = 0f; var maxL = 0f
+        for (f in 512 until frames) {
+            maxL = maxOf(maxL, abs(splitL[f * 2]))
+            maxR = maxOf(maxR, abs(splitL[f * 2 + 1]))
+        }
+        assertTrue("Split-cue Master (1) must route to Left only", maxL > 0.1f && maxR < 1e-6f)
+
+        val splitR = makeSignal()
+        val dspR = DjDsp(sr, 2)
+        dspR.process(splitR, frames, DjFxParams(cueChannel = 2))
+        maxL = 0f; maxR = 0f
+        for (f in 512 until frames) {
+            maxL = maxOf(maxL, abs(splitR[f * 2]))
+            maxR = maxOf(maxR, abs(splitR[f * 2 + 1]))
+        }
+        assertTrue("Split-cue PFL (2) must route to Right only", maxR > 0.1f && maxL < 1e-6f)
+    }
+
+    @Test fun halfDoubleTimeBeatErrorLocksToStrongBeatAndNeverOffBeat() {
+        // 126 BPM fast deck vs 63 BPM slow R&B deck (beat periods 476.19 ms vs 952.38 ms).
+        val fastPeriod = 60_000f / 126f
+        // When both are on Beat 1 (0 ms), error is 0.
+        assertEquals(0f, DjMath.beatError(0L, 0f, 1f, 126f, 0L, 0f, 1f, 63f), 0.5f)
+        // When fast deck is on Beat 2 (476 ms, off-beat of slow deck) and slow deck is on Beat 1 (0 ms),
+        // beatError must report ~476 ms offset instead of 0 ms!
+        val offBeatErr = abs(DjMath.beatError(fastPeriod.toLong(), 0f, 1f, 126f, 0L, 0f, 1f, 63f))
+        assertTrue("half-time lock must not snap to off-beat ($offBeatErr ms)", offBeatErr > 400f)
+    }
+
+    @Test fun camelotCompatibilityAndDistancePenalizeHarshKeyJumps() {
+        // 8A (A minor), 9A (E minor, ±1), 10A (B minor, +2 energy boost), 3A (Bb minor, harsh clash dist=5).
+        val k8A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "8A" }
+        val k9A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "9A" }
+        val k10A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "10A" }
+        val k3A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "3A" }
+        assertEquals(1, com.klipzu.app.dj.DjKey.compatibility(k8A, k9A))
+        assertEquals(2, com.klipzu.app.dj.DjKey.compatibility(k8A, k10A)) // +2 energy boost
+        assertEquals(3, com.klipzu.app.dj.DjKey.compatibility(k8A, k3A)) // harsh 8A -> 3A clash
+        assertEquals(5, com.klipzu.app.dj.DjKey.camelotDistance(k8A, k3A))
+        assertEquals(1, com.klipzu.app.dj.DjKey.camelotDistance(k8A, k9A))
+    }
+
+    @Test fun trackStoreV4PreservesCuesAndHighsMidsNonBlockingly() {
+        val dir = kotlin.io.path.createTempDirectory("klipzu-dj-store").toFile()
+        try {
+            val store = com.klipzu.app.dj.TrackStore(dir)
+            val peaks = ByteArray(100) { (it * 2).toByte() }
+            val bass = ByteArray(100) { (it).toByte() }
+            val highs = ByteArray(100) { (255 - it).toByte() }
+            val mids = ByteArray(100) { (120).toByte() }
+            val cues = listOf(1_000L, null, 8_500L, null)
+            val info = TrackInfo(126f, 120f, peaks, bass, 21, -9.5f, -4.2f, highs, mids)
+            store.save("content://test/v4", com.klipzu.app.dj.TrackStore.Saved(info, cues))
+            val loaded = store.load("content://test/v4")
+            org.junit.Assert.assertNotNull(loaded)
+            assertEquals(cues, loaded!!.cues)
+            org.junit.Assert.assertNotNull(loaded.info)
+            assertEquals(126f, loaded.info!!.bpm, 0.01f)
+            assertEquals(100, loaded.info!!.highs.size)
+            assertEquals(100, loaded.info!!.mids.size)
+            assertEquals(120, loaded.info!!.mids[0].toInt() and 0xFF)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun stemIsolatorDuckingIsSmoothWithoutStepClicks() {
+        val sr = 44_100
+        val iso = com.klipzu.app.dj.StemIsolator(sr)
+        // Warm up at unity on a steady 1 kHz centered vocal tone
+        var prevL = 0f
+        var maxJump = 0f
+        for (i in 0 until 2000) {
+            val s = (0.5 * sin(2.0 * PI * 1000.0 * i / sr)).toFloat()
+            val targetVocal = if (i < 500) 1f else 0.28f
+            iso.next(s, s, targetVocal, 1f, 1f)
+            if (i >= 500) {
+                val jump = abs(iso.l - prevL)
+                if (jump > maxJump) maxJump = jump
+            }
+            prevL = iso.l
+        }
+        // Max single-sample delta of a 0.5-amp 1 kHz sine at 44.1 kHz is ~0.071; a hard step click would exceed 0.25.
+        assertTrue("Stem ducking must ramp smoothly without click (maxJump=$maxJump)", maxJump < 0.14f)
+    }
+
+    @Test fun peakBeatOneSlamStaysCleanlyBoundedUnderPeakLimiter() {
+        val sr = 44_100
+        val frames = 4_096
+        val dsp = DjDsp(sr, 2)
+        // Hot stereo track + hot DrumKit kick + crash + SUB_DROP slam overlay
+        val buf = FloatArray(frames * 2) { i ->
+            val t = (i / 2).toDouble() / sr
+            (0.85 * sin(2.0 * PI * 60.0 * t) + 0.45 * sin(2.0 * PI * 1_000.0 * t)).toFloat()
+        }
+        val kit = com.klipzu.app.dj.DrumKit.synth()
+        val extra = FloatArray(frames) { i ->
+            val k = if (i < kit.kick.size) kit.kick[i] * 0.94f else 0f
+            val c = if (i < kit.crash.size) kit.crash[i] * 0.38f else 0f
+            val sub = (0.55 * sin(2.0 * PI * 50.0 * i / sr)).toFloat()
+            k + c + sub
+        }
+        // First half: Acapella Flash; second half: Beat-1 slam back to unity with full overlay!
+        val flashRide = com.klipzu.app.dj.Trick.ACAPELLA_FLASH.ride(30.5f, aggressive = true)
+        dsp.process(buf, frames / 2, flashRide.on(DjFxParams(bassBoost = 0.6f)), null)
+        val slamSlice = buf.copyOfRange(frames, frames * 2)
+        dsp.process(slamSlice, frames / 2, DjFxParams(bassBoost = 0.6f), extra.copyOfRange(0, frames / 2))
+        assertTrue("All Beat-1 slam samples must be finite", slamSlice.all { it.isFinite() })
+        val peak = slamSlice.maxOf { abs(it) }
+        assertTrue("PeakLimiter must bound Beat-1 slam cleanly (peak=$peak)", peak <= 1.0f && peak > 0.3f)
+    }
+
+    @Test fun stereoFeedProtectsWideDoubleTrackedChorusAsMidVocal() {
+        val sr = 44_100
+        val seconds = 12
+        val frames = sr * seconds
+        val interleaved = FloatArray(frames * 2)
+        // First 6s: bass + hi-hat instrumental only (no 300-3000 Hz vocals).
+        // Last 6s: wide double-tracked stereo vocal chorus (1 kHz + 1.4 kHz panned wide L/R with phase offset).
+        for (f in 0 until frames) {
+            val t = f.toDouble() / sr
+            val kick = (sin(2.0 * PI * 60.0 * t) * exp(-16.0 * (t.mod(0.5))) * 0.45).toFloat()
+            val vL = if (f >= frames / 2) (0.45 * sin(2.0 * PI * 1000.0 * t) + 0.30 * sin(2.0 * PI * 1400.0 * t + 1.2)).toFloat() else 0f
+            val vR = if (f >= frames / 2) (0.45 * sin(2.0 * PI * 1000.0 * t + 2.4) + 0.30 * sin(2.0 * PI * 1400.0 * t - 1.1)).toFloat() else 0f
+            interleaved[f * 2] = kick + vL
+            interleaved[f * 2 + 1] = kick + vR
+        }
+        val info = TrackAnalyzer(sr).apply { feedStereo(interleaved, frames, 2) }.finish()
+        assertTrue("mids profile must be populated", info.mids.size >= seconds * TrackInfo.PEAKS_PER_SECOND - 4)
+        val instMid = info.mids.take(info.mids.size / 2).map { it.toInt() and 0xFF }.average()
+        val chorusMid = info.mids.drop(info.mids.size / 2 + 10).map { it.toInt() and 0xFF }.average()
+        assertTrue("Wide double-tracked stereo chorus must stay clearly above instrumental mids ($chorusMid vs $instMid)", chorusMid > instMid * 2.5 && chorusMid > 40.0)
+
+        // Mono track path (channels = 1) also detects vocal mids cleanly.
+        val mono = FloatArray(frames) { f ->
+            val t = f.toDouble() / sr
+            val kick = (sin(2.0 * PI * 60.0 * t) * exp(-16.0 * (t.mod(0.5))) * 0.45).toFloat()
+            val v = if (f >= frames / 2) (0.45 * sin(2.0 * PI * 1000.0 * t)).toFloat() else 0f
+            kick + v
+        }
+        val monoInfo = TrackAnalyzer(sr).apply { feedStereo(mono, frames, 1) }.finish()
+        val monoChorusMid = monoInfo.mids.drop(monoInfo.mids.size / 2 + 10).map { it.toInt() and 0xFF }.average()
+        assertTrue("Mono vocal chorus must remain protected ($monoChorusMid)", monoChorusMid > 40.0)
+    }
+
+    @Test fun beatSureSeparatesRealisticSwungReverberantBeatFromDriftingAmbient() {
+        val sr = 44_100
+        val seconds = 40
+        val frames = sr * seconds
+        val rnd = Random(31)
+        val bpm = 94.0
+        val beatSec = 60.0 / bpm
+        // Realistic swung/reverberant R&B-HipHop beat: humanized micro-timing, kick/snare/hat + lush reverb tail + warm pad.
+        val swung = FloatArray(frames)
+        var rev = 0.0
+        for (i in 0 until frames) {
+            val t = i.toDouble() / sr
+            val beatIdx = (t / beatSec).toInt()
+            // Realistic subtle groove swing (±10 ms on offbeats)
+            val swingSec = if (beatIdx % 2 == 1) 0.010 else 0.0
+            val sinceBeat = (t - swingSec).mod(beatSec)
+            val sinceHalf = (t - beatSec * 0.54).mod(beatSec)
+            val kick = sin(2.0 * PI * (55.0 + 45.0 * exp(-25.0 * sinceBeat)) * sinceBeat) * exp(-14.0 * sinceBeat) * 0.65
+            val snare = if (beatIdx % 2 == 1) ((rnd.nextDouble() * 2 - 1) * 0.35 + sin(2.0 * PI * 180.0 * sinceBeat) * 0.25) * exp(-22.0 * sinceBeat) else 0.0
+            val hat = (rnd.nextDouble() * 2 - 1) * exp(-55.0 * sinceHalf) * 0.14
+            val pad = (sin(2.0 * PI * 220.0 * t) + sin(2.0 * PI * 330.0 * t)) * 0.12
+            val dry = kick + snare + hat + pad
+            rev = rev * 0.996 + dry * 0.08
+            swung[i] = (dry + rev).toFloat().coerceIn(-1f, 1f)
+        }
+        val swungInfo = TrackAnalyzer(sr).apply { feed(swung) }.finish()
+        assertTrue("Realistic swung/reverberant track must pass beatSure gate (${swungInfo.beatSure})", swungInfo.beatSure >= 0.65f)
+
+        // Drifting/beatless ambient wash: slow LFO chord swells with no periodic drum grid.
+        val ambient = FloatArray(frames) { i ->
+            val t = i.toDouble() / sr
+            val swell = 0.5 + 0.45 * sin(2.0 * PI * 0.11 * t) * sin(2.0 * PI * 0.07 * t)
+            val chord = sin(2.0 * PI * 196.0 * t) * 0.35 + sin(2.0 * PI * 246.9 * t) * 0.30 + sin(2.0 * PI * 293.7 * t) * 0.25
+            (chord * swell + (rnd.nextDouble() * 2 - 1) * 0.02).toFloat()
+        }
+        val ambientInfo = TrackAnalyzer(sr).apply { feed(ambient) }.finish()
+        assertTrue("Drifting/beatless ambient audio must fail beatSure gate (${ambientInfo.beatSure})", ambientInfo.beatSure < 0.45f)
+    }
+
+    @Test fun trackStoreV5PersistsBeatSureAndFlagsLegacyV4CachesForUpgrade() {
+        val dir = kotlin.io.path.createTempDirectory("klipzu-dj-store-v5").toFile()
+        try {
+            val store = TrackStore(dir)
+            val peaks = ByteArray(80) { (it * 2).toByte() }
+            val bass = ByteArray(80) { it.toByte() }
+            val highs = ByteArray(80) { (200 - it).toByte() }
+            val mids = ByteArray(80) { 90.toByte() }
+            val cues = listOf(1_200L, null, 9_500L, null)
+            val info = TrackInfo(124f, 80f, peaks, bass, 12, -10.5f, -3.5f, highs, mids, beatSure = 0.78f)
+            store.save("content://test/v5", TrackStore.Saved(info, cues))
+            val loadedV5 = store.load("content://test/v5")!!
+            assertEquals(cues, loadedV5.cues)
+            assertEquals(0.78f, loadedV5.info!!.beatSure, 0.001f)
+            assertTrue("v5 cache does not need upgrade", !loadedV5.needsUpgrade)
+
+            // Write a synthetic legacy v4 entry in its own dir so file lookup is 100% deterministic.
+            val v4Dir = kotlin.io.path.createTempDirectory("klipzu-dj-store-v4").toFile()
+            try {
+                val v4Store = TrackStore(v4Dir)
+                val v4Key = "content://test/v4legacy"
+                v4Store.save(v4Key, TrackStore.Saved(info, cues))
+                // Patch version int to 4 and strip trailing beatSure float to match exact v4 binary format.
+                val v4File = v4Dir.listFiles()!!.single()
+                val v5Bytes = v4File.readBytes()
+                val v4Bytes = v5Bytes.copyOf(v5Bytes.size - 4)
+                v4Bytes[0] = 0; v4Bytes[1] = 0; v4Bytes[2] = 0; v4Bytes[3] = 4
+                v4File.writeBytes(v4Bytes)
+
+                val loadedV4 = v4Store.load(v4Key)!!
+                assertEquals("v4 cues preserved", cues, loadedV4.cues)
+                assertEquals("v4 bpm loaded non-blockingly", 124f, loadedV4.info!!.bpm, 0.01f)
+                assertTrue("v4 cache must be flagged for background upgrade", loadedV4.needsUpgrade)
+            } finally {
+                v4Dir.deleteRecursively()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun twoWayOctaveCheckKeepsDense154BpmFullTempoAndHalvesSparse63BpmBallad() {
+        val sr = 44_100
+        val seconds = 36
+        val frames = sr * seconds
+        val rnd = Random(154)
+
+        // 1. Dense 153.6 BPM party/rock track (Pump It model): kick on 1 & 3, punchy snare on 2 & 4, driving 8th-note hats/guitars.
+        val fastBpm = 153.6
+        val fastBeat = 60.0 / fastBpm
+        val denseParty = FloatArray(frames) { i ->
+            val t = i.toDouble() / sr
+            val beatIdx = (t / fastBeat).toInt()
+            val sinceBeat = t.mod(fastBeat)
+            val sinceEighth = t.mod(fastBeat * 0.5)
+            val kick = if (beatIdx % 2 == 0) sin(2.0 * PI * 60.0 * sinceBeat) * exp(-18.0 * sinceBeat) * 0.72 else 0.0
+            val snare = if (beatIdx % 2 == 1) ((rnd.nextDouble() * 2 - 1) * 0.45 + sin(2.0 * PI * 210.0 * sinceBeat) * 0.35) * exp(-20.0 * sinceBeat) else 0.0
+            val hatGuitar = ((rnd.nextDouble() * 2 - 1) * 0.25 + sin(2.0 * PI * 1400.0 * t) * 0.20) * exp(-28.0 * sinceEighth)
+            (kick + snare + hatGuitar).toFloat().coerceIn(-1f, 1f)
+        }
+        val partyInfo = TrackAnalyzer(sr).apply { feed(denseParty) }.finish()
+        assertTrue("Dense 153.6 BPM party track must stay at ~154 BPM, not 76.8 (got ${partyInfo.bpm})", partyInfo.bpm in 151f..156f)
+
+        // 2. Sparse 63 BPM slow R&B ballad (SWV Weak model): deep kick on Beat 1, soft rim on Beat 3, minimal subdivisions.
+        val slowBpm = 63.0
+        val slowBeat = 60.0 / slowBpm
+        val sparseRnb = FloatArray(frames) { i ->
+            val t = i.toDouble() / sr
+            val sinceBeat = t.mod(slowBeat)
+            val kick = sin(2.0 * PI * 54.0 * sinceBeat) * exp(-12.0 * sinceBeat) * 0.75
+            val pad = (sin(2.0 * PI * 261.6 * t) + sin(2.0 * PI * 329.6 * t)) * 0.10
+            (kick + pad).toFloat().coerceIn(-1f, 1f)
+        }
+        val rnbInfo = TrackAnalyzer(sr).apply { feed(sparseRnb) }.finish()
+        assertTrue("Sparse 63 BPM R&B ballad must resolve to ~63 BPM, not 126 (got ${rnbInfo.bpm})", rnbInfo.bpm in 61f..65f)
+    }
+
+    @Test fun autoGainReplayGainMatchesLoudnessAcrossTransitionWithin25Db() {
+        val sr = 44_100
+        val seconds = 12
+        val frames = sr * seconds
+        // Track A: quiet -14 dBFS RMS (~0.28 peak sine); Track B: hot -6 dBFS RMS (~0.71 peak sine).
+        val quietTrack = FloatArray(frames) { i -> (0.28 * sin(2.0 * PI * 220.0 * i / sr)).toFloat() }
+        val hotTrack = FloatArray(frames) { i -> (0.71 * sin(2.0 * PI * 220.0 * i / sr)).toFloat() }
+        val infoA = TrackAnalyzer(sr).apply { feed(quietTrack) }.finish()
+        val infoB = TrackAnalyzer(sr).apply { feed(hotTrack) }.finish()
+        assertTrue("Quiet track gets positive replayGainDb (${infoA.replayGainDb})", infoA.replayGainDb > 1.5f)
+        assertTrue("Hot track gets negative replayGainDb (${infoB.replayGainDb})", infoB.replayGainDb < -1.5f)
+
+        // Render both through DjDsp with their replayGainDb trims and compare steady-state RMS.
+        val dspA = DjDsp(sr, 1)
+        val dspB = DjDsp(sr, 1)
+        val outA = quietTrack.copyOf()
+        val outB = hotTrack.copyOf()
+        dspA.process(outA, frames, DjFxParams(trim = infoA.replayGainDb))
+        dspB.process(outB, frames, DjFxParams(trim = infoB.replayGainDb))
+        assertTrue("All Auto-Gain samples finite and bounded", outA.all { it.isFinite() && abs(it) <= 1.0f } && outB.all { it.isFinite() && abs(it) <= 1.0f })
+        fun rmsDb(x: FloatArray): Double {
+            var s = 0.0
+            val start = sr * 3
+            for (i in start until x.size) s += x[i] * x[i]
+            return 10.0 * kotlin.math.log10(s / (x.size - start) + 1e-9)
+        }
+        val diffDb = abs(rmsDb(outA) - rmsDb(outB))
+        assertTrue("Auto-Gain must match -14 dBFS and -6 dBFS tracks within <= 2.5 dB (diff=$diffDb dB)", diffDb <= 2.5)
+    }
+
+    @Test fun mixTimelinePeakLimiterStaysFiniteAndClipFreeUnderHotDualDeckAndPads() {
+        val sr = 48_000
+        val timeline = com.klipzu.app.dj.MixTimeline(sr)
+        val deckA = com.klipzu.app.dj.MixTimeline.Source()
+        val deckB = com.klipzu.app.dj.MixTimeline.Source()
+        val pad = com.klipzu.app.dj.MixTimeline.Source()
+        val frames = sr / 2 // 0.5s stereo burst
+        val hotA = FloatArray(frames * 2) { i -> (0.95 * sin(2.0 * PI * 60.0 * (i / 2) / sr)).toFloat() }
+        val hotB = FloatArray(frames * 2) { i -> (0.95 * sin(2.0 * PI * 110.0 * (i / 2) / sr)).toFloat() }
+        val impact = FloatArray(frames * 2) { i -> (0.90 * sin(2.0 * PI * 45.0 * (i / 2) / sr)).toFloat() }
+
+        timeline.place(deckA, 0L)
+        timeline.place(deckB, 0L)
+        timeline.place(pad, 0L)
+        timeline.write(deckA, hotA, frames, 2, sr, 1f, 0L)
+        timeline.write(deckB, hotB, frames, 2, sr, 1f, 0L)
+        timeline.write(pad, impact, frames, 2, sr, 1f, 0L)
+
+        val mixed = timeline.take(frames.toLong())
+        assertEquals(frames * 2, mixed.size)
+        val peak = mixed.maxOf { abs(it.toInt()) }
+        assertTrue("MixTimeline must produce strong audible signal (peak=$peak)", peak > 20_000)
+        assertTrue("MixTimeline must stay bounded within 16-bit PCM without wraparound (peak=$peak)", peak <= 32_767)
+        // Verify steady-state tail is cleanly peak-limited below hard full-scale clipping.
+        val tailClipped = (sr / 4 until frames).count { f -> abs(mixed[f * 2].toInt()) >= 32_767 }
+        assertTrue("PeakLimiter must prevent sustained hard clipping (clipped=$tailClipped)", tailClipped < 32)
+    }
 }
+

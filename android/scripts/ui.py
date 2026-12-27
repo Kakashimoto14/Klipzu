@@ -81,8 +81,15 @@ def main():
         sys.exit(1)
     elif cmd == "shot":
         from PIL import Image
-        png = adb("exec-out", "screencap", "-p", binary=True)
-        img = Image.open(io.BytesIO(png)).convert("RGB")
+        try:
+            png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=15).stdout
+            if not png:
+                print(f"shot {sys.argv[2]} skipped (empty screencap)")
+                return
+            img = Image.open(io.BytesIO(png)).convert("RGB")
+        except Exception as e:
+            print(f"shot {sys.argv[2]} skipped ({e})")
+            return
         img.thumbnail((432, 960))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=70)

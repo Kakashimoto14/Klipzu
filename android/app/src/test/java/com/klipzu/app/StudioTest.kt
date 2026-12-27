@@ -172,4 +172,17 @@ class StudioTest {
         lines += "frame\t0\t0\t" + StudioOps.frameArgs("{IN}", "{OUT}", 1.0).joinToString("\u001f")
         File(dir, "cases.tsv").writeText(lines.joinToString("\n") + "\n")
     }
+
+    @Test fun multiRegionAndSwitchingMarkFilterGraphs() {
+        val r1 = StudioOps.pixels(Region.TOP_LEFT, 1080, 1920, StudioOp.SMOOTH)
+        val r2 = StudioOps.pixels(Region.BOTTOM_RIGHT, 1080, 1920, StudioOp.SMOOTH)
+        val multi = StudioOps.multiRegionFilterGraph(StudioOp.SMOOTH, listOf(r1, r2))
+        assertTrue(multi.contains("[0:v]delogo=") && multi.contains("[s1]delogo=") && multi.endsWith("[v]"))
+
+        val multiBlur = StudioOps.multiRegionFilterGraph(StudioOp.BLUR, listOf(r1, r2), blurStrength = 16)
+        assertTrue(multiBlur.contains("boxblur=") && multiBlur.contains("[s1]split") && multiBlur.endsWith("[v]"))
+
+        val switching = StudioOps.switchingMarkFilterGraph(r1, r2, 7.5)
+        assertTrue(switching.contains("enable='lt(t,7.500)'") && switching.contains("enable='gte(t,7.500)'") && switching.endsWith("[v]"))
+    }
 }

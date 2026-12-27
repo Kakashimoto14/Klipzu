@@ -99,6 +99,13 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
         internal set
     var bass by mutableStateOf<ByteArray?>(null)
         internal set
+    var highs by mutableStateOf<ByteArray?>(null)
+        internal set
+    var mids by mutableStateOf<ByteArray?>(null)
+        internal set
+    /** Master Tempo / Key Lock: when true, BPM sync preserves natural vocal pitch. */
+    var keyLock by mutableStateOf(true)
+        internal set
     var analyzing by mutableStateOf(false)
         internal set
     var synced by mutableStateOf(false)
@@ -124,6 +131,7 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal var loudness = 0f
     internal var trim = 0f
     internal var depth = 0f
+    internal var beatSure = 1f
     /** A way of ending the song that is under way, and when it's over. */
     internal var ending: Ending? = null
     internal var endingAt = 0L
@@ -160,6 +168,13 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal var styled = false
     /** Known once the song has been listened to. */
     internal var parts: SongParts? = null
+    /** Pre-planned deterministic track-level remix script for the current play window. */
+    internal var script: DjBrain.PerformanceScript? = null
+    /** Bars already executed or skipped in [script] (seek-safe duplicate guard). */
+    internal val executedScriptBars = HashSet<Int>()
+    /** True once this track has been audible on-air long enough to record in [DjPlayHistory]. */
+    internal var onAirRecorded = false
+    internal var onAirMs = 0L
     /** An online song on its way to this deck. */
     var coming by mutableStateOf<Coming?>(null)
         internal set
@@ -333,6 +348,9 @@ class DjMixer(
     /** The speaker you chose for the music, by its id, or null for the one Android picks. */
     var output by mutableStateOf<Int?>(null)
         private set
+    /** Split-Cue Headphone PFL: Mono Master on Left, Mono Cue (off-crossfader deck) on Right. */
+    var splitCue by mutableStateOf(false)
+        private set
     private var outputDevice: AudioDeviceInfo? = null
     /** Where the music is sent now, or null for where Android wants it. */
     private var sentTo: AudioDeviceInfo? = null
@@ -405,6 +423,10 @@ class DjMixer(
     /** The crossfader only fades at its very ends, for quick cuts and scratching. */
     var sharpFader by mutableStateOf(false)
     private var duck = 1f
+    /** Transient audio-focus ducking (e.g. 0.25f on AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, 1f on GAIN). */
+    internal var focusDuck = 1f
+    /** Persistent cross-session play history & per-vibe seed rotation store. */
+    internal val playHistory = DjPlayHistory(File(app.filesDir, "dj/play_history.json"))
     /** The sound comes out of the phone itself. */
     private var small = false
 
@@ -436,6 +458,7 @@ class DjMixer(
         energy = to
         brain.energy = to
         prefs.edit().putString("energy", to.name).apply()
+        rebuildAllScripts()
     }
     var songLength by mutableStateOf(SongLength.MEDIUM)
     /** What the DJ is doing right now (a text), or null. */
@@ -454,6 +477,9 @@ class DjMixer(
     var jokes by mutableStateOf(true)
     var vibe by mutableStateOf(Vibe.OFF)
         private set
+    private var lastScriptEnergy = energy
+    private var lastScriptLength = songLength
+    private var lastScriptJokes = jokes
 
     /** Layers a live, tempo-locked, genre-matched DJ drum groove over the leading deck. */
     var beatLayer by mutableStateOf(false)
@@ -468,8 +494,13 @@ class DjMixer(
         val lead = if (beatLayer) leading().takeIf { it.isPlaying && it.bpm > 0f } else null
         val kit = pads.kit ?: DrumKit.synth()
         for (d in decks) {
-            d.processor.beatGroove = if (d === lead && fade == null && trick != Trick.DRUMS) {
-                DjAudioProcessor.BeatGroove(d.beatLength, d.parts?.drop ?: d.beatMs, d.style, kit)
+            val confident = (d.parts?.beatSure ?: d.beatSure) >= DjBrain.MIN_POCKET_BEAT_SURE
+            d.processor.beatGroove = if (d === lead && confident && fade == null && trick != Trick.DRUMS) {
+                DjAudioProcessor.BeatGroove(
+                    d.beatLength, d.parts?.drop ?: d.beatMs, d.style, kit,
+                    aggressive = energy == DjEnergy.AGGRESSIVE,
+                    trackBassShare = d.info()?.let(DjStyle::bassShare) ?: 0.65f,
+                )
             } else null
         }
     }
@@ -478,6 +509,9 @@ class DjMixer(
     internal var random by brain::random
     /** Songs mixed in since the set began, for its ups and downs. */
     private var played = 0
+    /** Rolling window of the most recent 3 artists played so Auto DJ avoids back-to-back artist repeats. */
+    private val recentArtistList = ArrayDeque<String>()
+    internal fun recentArtists(): List<String> = recentArtistList.toList()
 
     private var trick by mutableStateOf<Trick?>(null)
     /** True when the current trick was initiated by Auto DJ rather than a manual tap. */
@@ -496,7 +530,11 @@ class DjMixer(
      * of their songs), and takes [beats] beats of the old song. Before that, the new song already plays without a
      * sound, so it's exactly in time when you hear it; the way DJs use their headphones.
      */
-    private class Fade(val from: Deck, val to: Deck, val mix: Mix?, val at: Float, val beat: Float, val beats: Float, val entry: Float, val startAt: Float, val cue: Long, val slider: Float) {
+    private class Fade(
+        val from: Deck, val to: Deck, val mix: Mix?, val at: Float, val beat: Float, val beats: Float,
+        val entry: Float, val startAt: Float, val cue: Long, val slider: Float,
+        val rampFromSpeed: Float = from.speed, val rampToSpeed: Float = from.speed,
+    ) {
         val end = at + beats * beat
         var started = false
         var checked = false
@@ -555,6 +593,7 @@ class DjMixer(
     }
 
     fun other(d: Deck) = if (d === a) b else a
+    private var lastOnAirTick = 0L
     private fun now() = SystemClock.elapsedRealtime()
 
     // ---- Songs ----
@@ -600,12 +639,40 @@ class DjMixer(
         if (on) decks.forEach { d -> taste(d, d.info()) }
     }
 
-    private fun Deck.info(): TrackInfo? { return TrackInfo(bpm, beatMs, peaks ?: return null, bass ?: return null, ownKey, loudness) }
+    private fun Deck.info(): TrackInfo? {
+        return TrackInfo(bpm, beatMs, peaks ?: return null, bass ?: return null, ownKey, loudness, depth, highs ?: ByteArray(0), mids ?: ByteArray(0), beatSure)
+    }
+
+    private fun rebuildScript(d: Deck) {
+        val parts = d.parts ?: return
+        val songMs = d.durMs.takeIf { it > 0L } ?: (d.peaks?.size?.let { it * 1_000L / TrackInfo.PEAKS_PER_SECOND } ?: 180_000L)
+        val playBudget = if (songLength.ms > 0L) songLength.ms else songMs
+        val mixMsVal = mixMs(d).toLong()
+        val mixIn = parts.mixInFor(songLength)
+        val mixOut = parts.mixOutMs(playBudget, songMs, mixMsVal).toFloat().coerceAtLeast(mixIn + 8f * parts.beat)
+        val built = brain.buildScript(parts, d.style, mixIn, mixOut, energy, jokes)
+        d.script = built
+        d.executedScriptBars.clear()
+        Log.i(
+            "KlipzuDj",
+            "SCRIPT track=${d.track?.title} bpm=${"%.1f".format(d.bpm)} beatSure=${"%.2f".format(parts.beatSure)} replayGain=${"%.1f".format(d.trim)}dB mixIn=${mixIn.toLong()}ms mixOut=${mixOut.toLong()}ms plannedMoves=${built.moves.map { "${it.trick}@bar${it.bar}" }}",
+        )
+    }
+
+    private fun rebuildAllScripts() {
+        lastScriptEnergy = energy
+        lastScriptLength = songLength
+        lastScriptJokes = jokes
+        decks.forEach { if (it.parts != null) rebuildScript(it) }
+    }
 
     /** [all]: the whole song was heard. Before that its tempo is known, but not its best part. */
     private fun learn(d: Deck, info: TrackInfo, all: Boolean = true) {
         d.peaks = info.peaks; d.bass = info.bass
+        d.highs = info.highs.takeIf { it.isNotEmpty() }
+        d.mids = info.mids.takeIf { it.isNotEmpty() }
         if (!d.tapped) { d.bpm = info.bpm; d.beatMs = info.beatMs }
+        d.beatSure = info.beatSure
         if (all) d.parts = SongParts.of(info)
         d.ownKey = info.key
         d.loudness = info.loudness
@@ -613,6 +680,7 @@ class DjMixer(
         d.depth = info.depth
         // Once: a song whose sound changes while it plays sounds broken.
         if (!d.styled && info.bpm > 0f) { d.styled = true; taste(d, info) }
+        if (all) rebuildScript(d)
         pushFx(d)
     }
 
@@ -624,16 +692,20 @@ class DjMixer(
         dropLoop(d)
         endEnding(d)
         d.processor.newSong()
-        d.ownKey = DjKey.UNKNOWN; d.loudness = 0f; d.trim = 0f
+        d.ownKey = DjKey.UNKNOWN; d.loudness = 0f; d.trim = 0f; d.beatSure = 1f
         setPitch(d, 0)
         d.track = track
         d.anchor = null
         d.styled = false
         taste(d, null)
         d.posMs = 0; d.durMs = 0; d.cueMs = 0
-        d.bpm = 0f; d.beatMs = 0f; d.peaks = null; d.bass = null; d.tapped = false; d.taps.clear()
+        d.bpm = 0f; d.beatMs = 0f; d.peaks = null; d.bass = null; d.highs = null; d.mids = null; d.tapped = false; d.taps.clear()
         d.synced = false
         d.parts = null
+        d.script = null
+        d.executedScriptBars.clear()
+        d.onAirRecorded = false
+        d.onAirMs = 0L
         d.ride = DjRide()
         d.unit = null
         for (i in d.hotCues.indices) d.hotCues[i] = null
@@ -648,6 +720,11 @@ class DjMixer(
         d.player.prepare()
         recent.remove(track.uri); recent.addLast(track.uri)
         while (recent.size > 40) recent.removeFirst()
+        track.artist?.trim()?.takeIf { it.isNotEmpty() }?.let { art ->
+            recentArtistList.removeAll { it.equals(art, ignoreCase = true) }
+            recentArtistList.addLast(art)
+            while (recentArtistList.size > 3) recentArtistList.removeFirst()
+        }
 
         val key = track.uri.toString()
         d.analyzing = track.info == null || track.glance
@@ -657,7 +734,23 @@ class DjMixer(
             saved?.cues?.forEachIndexed { i, c -> if (i < d.hotCues.size && d.hotCues[i] == null) d.hotCues[i] = c }
             if (track.info != null && !track.glance) return@launch
             val began = now()
-            val info = saved?.info ?: withContext(Dispatchers.IO) {
+            val cached = saved?.info
+            if (cached != null) {
+                d.analyzing = false
+                learn(d, cached)
+                if (saved.needsUpgrade) {
+                    val upgraded = withContext(Dispatchers.IO) {
+                        runCatching { TrackReader.analyze(app, track.uri, { !isActive }) {} }.getOrNull()
+                    }
+                    if (upgraded != null && d.track === track) {
+                        Log.i("KlipzuDj", "upgraded ${d.id} cache to v5 in ${now() - began} ms: beatSure=${upgraded.beatSure}")
+                        learn(d, upgraded)
+                        remember(d)
+                    }
+                }
+                return@launch
+            }
+            val info = withContext(Dispatchers.IO) {
                 runCatching {
                     TrackReader.analyze(app, track.uri, { !isActive }) { soFar ->
                         scope.launch { if (d.track === track && d.analyzing && !track.glance) {
@@ -667,7 +760,7 @@ class DjMixer(
                     }
                 }.getOrNull()
             }
-            Log.i("KlipzuDj", "listened to ${d.id} in ${now() - began} ms: ${info?.bpm} bpm, key ${info?.let { DjKey.name(it.key) }}, ${info?.loudness} dB")
+            Log.i("KlipzuDj", "listened to ${d.id} in ${now() - began} ms: ${info?.bpm} bpm, beatSure=${info?.beatSure}, key ${info?.let { DjKey.name(it.key) }}, ${info?.loudness} dB")
             d.analyzing = false
             if (info != null) {
                 learn(d, info)
@@ -679,7 +772,9 @@ class DjMixer(
     private fun remember(d: Deck) {
         val key = d.track?.uri?.toString() ?: return
         val peaks = d.peaks; val bass = d.bass
-        val info = if (peaks != null && bass != null && !d.analyzing) TrackInfo(d.bpm, d.beatMs, peaks, bass, d.ownKey, d.loudness, d.depth) else null
+        val info = if (peaks != null && bass != null && !d.analyzing) {
+            TrackInfo(d.bpm, d.beatMs, peaks, bass, d.ownKey, d.loudness, d.depth, d.highs ?: ByteArray(0), d.mids ?: ByteArray(0), d.beatSure)
+        } else null
         val cues = d.hotCues.toList()
         // Its own scope: the screen may be closing.
         CoroutineScope(storeThread).launch { store.save(key, TrackStore.Saved(info, cues)) }
@@ -796,9 +891,17 @@ class DjMixer(
     /** Up or down by half steps; the tempo stays. */
     fun setPitch(d: Deck, halfSteps: Int) {
         d.pitch = halfSteps.coerceIn(-6, 6)
-        // Like a record: slower is also lower.
-        val pitch = 2f.pow(d.pitch / 12f) * vibe.speed
+        // Key Lock keeps vocals at natural pitch across BPM sync; off bends pitch like vinyl.
+        val base = if (d.keyLock) vibe.speed else d.speed
+        val pitch = (2f.pow(d.pitch / 12f) * base).coerceIn(0.5f, 2f)
         if (d.player.playbackParameters.pitch != pitch) d.player.playbackParameters = PlaybackParameters(d.player.playbackParameters.speed, pitch)
+    }
+
+    /** Toggles Master Tempo / Key Lock for [d]. */
+    fun setKeyLock(d: Deck, on: Boolean) {
+        if (d.keyLock == on) return
+        d.keyLock = on
+        setPitch(d, d.pitch)
     }
 
     fun changeVibe(to: Vibe) {
@@ -821,7 +924,10 @@ class DjMixer(
     private fun setSpeed(d: Deck, speed: Float) {
         d.speed = speed.coerceIn(0.5f, 2f)
         d.nudgeUntil = 0
-        if (d.player.playbackParameters.speed != d.speed) d.player.setPlaybackSpeed(d.speed)
+        val targetPitch = if (d.keyLock) d.player.playbackParameters.pitch else (2f.pow(d.pitch / 12f) * d.speed).coerceIn(0.5f, 2f)
+        if (d.player.playbackParameters.speed != d.speed || d.player.playbackParameters.pitch != targetPitch) {
+            d.player.playbackParameters = PlaybackParameters(d.speed, targetPitch)
+        }
     }
 
     fun changeTempo(d: Deck, speed: Float) {
@@ -997,11 +1103,20 @@ class DjMixer(
     /** Switches a DJ effect on or off, or sets how much of it there is. */
     fun useUnit(on: List<Deck>, unit: DjUnit?, amount: Float) = on.forEach { d -> d.unit = unit; d.unitAmount = amount; pushFx(d) }
 
+    fun toggleSplitCue() {
+        splitCue = !splitCue
+        decks.forEach(::pushFx)
+    }
+
     private fun pushFx(d: Deck) {
+        val cueCh = if (!splitCue) 0 else {
+            val isMaster = (d.id == "A" && crossfader <= 0.5f) || (d.id == "B" && crossfader > 0.5f)
+            if (isMaster) 1 else 2
+        }
         val fx = d.fx.copy(unit = d.unit, unitAmount = d.unitAmount, beat = if (d.bpm > 0f) d.beatLength else 0f, beatAt = d.parts?.drop ?: d.beatMs)
         d.processor.params = fx.copy(bpm = (if (d.bpm > 0f) d.bpm else 120f).toInt()).let(d.ride::on).let(vibe::on)
-            // Two songs at once are louder than one: room for both, or the peaks break up.
-            .copy(trim = d.trim - if (sharing) 2.5f else 0f, small = small)
+            // Two songs at once are louder than one: -3.5 dB headroom keeps Bluetooth A2DP clean and limiter-free.
+            .copy(trim = d.trim - if (sharing) 3.5f else 0f, small = small, cueChannel = cueCh)
     }
 
     private fun ride(d: Deck, to: DjRide) { if (d.ride != to) { d.ride = to; pushFx(d) } }
@@ -1042,9 +1157,11 @@ class DjMixer(
         return true
     }
 
-    /** How long the mix out of [from] takes, in ms of its song. */
+    /** How long the mix out of [from] takes, in ms of its song, clamped gracefully on slow/short sets. */
     private fun mixMs(from: Deck): Float {
-        val ms = mixBeats * from.beatLength
+        val playBudgetMs = if (songLength.ms > 0L) songLength.ms else from.durMs
+        val effBeats = SongParts.effectiveMixBeats(mixBeats, from.beatLength, playBudgetMs)
+        val ms = effBeats * from.beatLength
         return if (from.durMs > 0) min(ms, from.durMs / 5f) else ms
     }
 
@@ -1070,7 +1187,11 @@ class DjMixer(
             return
         }
         val steady = from.parts?.steady != false && to.parts?.steady != false
-        val fits = to.bpm > 0f && from.bpm > 0f && steady && abs(speedWith(from, to) / vibe.speed - 1f) <= MAX_AUTO_STRETCH
+        // Key Lock keeps pitch steady up to ±8%; without Key Lock, limit beatmatched bends to ±6% and route larger gaps to vinyl/wash playbooks.
+        val maxStretch = if (to.keyLock) MAX_AUTO_STRETCH else MAX_PITCH_BEND_STRETCH
+        val bpmDelta = if (to.bpm > 0f && from.bpm > 0f) abs(speedWith(from, to) / vibe.speed - 1f) else 1f
+        val isHalfDouble = to.bpm > 0f && from.bpm > 0f && (from.liveBpm / (to.bpm * vibe.speed)).let { r -> r > 1.45f || r < 0.68f }
+        val fits = to.bpm > 0f && from.bpm > 0f && steady && bpmDelta <= maxStretch
         val together = to.synced || !to.isPlaying && fits
         if (!to.isPlaying) {
             if (together && !to.synced) { stopSync(from); to.synced = true }
@@ -1078,14 +1199,63 @@ class DjMixer(
         }
         var keysFit = from.key == DjKey.UNKNOWN || to.key == DjKey.UNKNOWN || DjKey.fit(from.key, to.key)
         if (auto && together && !keysFit) DjKey.bestShift(to.key, from.key, 1)?.let { setPitch(to, to.pitch + it); keysFit = true }
-        val mix = if (auto) brain.mix(from.style, to.style, together, keysFit) else if (together) Mix.BLEND else null
+        val keyCompat = if (from.key == DjKey.UNKNOWN || to.key == DjKey.UNKNOWN) 1 else DjKey.compatibility(from.key, to.key)
 
         val pos = from.player.currentPosition.toFloat()
         val beat = from.beatLength
         // The new song plays along silently for this long (ms you hear).
         val cue = if (to.isPlaying) 0f else if (at != null) CUE_MS else CUE_SOON_MS
         var begin = at ?: barAfter(from, pos + max(cue * from.speed, from.ahead()))
+        val deckAVocal = from.parts?.isVocalAt(begin + 2f * beat) ?: false
+        val toEntryHint = to.parts?.let { p -> p.entry(cue * to.speed + 8f * beat) - 8f * beat }?.coerceAtLeast(0f) ?: to.player.currentPosition.toFloat()
+        val deckBVocal = to.parts?.isVocalAt(toEntryHint + 2f * to.beatLength) ?: false
+        val phaseLocked = together && from.bpm > 0f && to.bpm > 0f && (
+            !to.isPlaying || abs(
+                DjMath.beatError(
+                    from.player.currentPosition, from.beatMs, from.speed, from.liveBpm,
+                    to.player.currentPosition, to.beatMs, to.speed, to.liveBpm,
+                )
+            ) < 45f
+        )
+        val mix = if (auto) {
+            brain.mix(
+                DjBrain.TransitionContext(
+                    from = from.style,
+                    to = to.style,
+                    beatSureA = from.parts?.beatSure ?: from.beatSure,
+                    beatSureB = to.parts?.beatSure ?: to.beatSure,
+                    phraseSureA = from.parts?.phraseSure ?: 1f,
+                    phraseSureB = to.parts?.phraseSure ?: 1f,
+                    bpmDelta = bpmDelta,
+                    isHalfDouble = isHalfDouble,
+                    keyCompat = keyCompat,
+                    deckAVocal = deckAVocal,
+                    deckBVocal = deckBVocal,
+                    phaseLocked = phaseLocked,
+                    together = together,
+                    keyLock = from.keyLock && to.keyLock,
+                )
+            )
+        } else if (together) Mix.BLEND else null
+
+        // TEMPO_RAMP_BRIDGE: keep Deck B at its native 1.0x tempo and smoothly ramp Deck A's 4-beat loop into it (Key Lock ON).
+        val rampFrom = from.speed
+        val rampTo = if (mix == Mix.TEMPO_RAMP_BRIDGE && from.bpm > 0f && to.bpm > 0f && from.keyLock) {
+            if (!to.isPlaying) { stopSync(to); setSpeed(to, vibe.speed) }
+            (vibe.speed * DjMath.syncSpeed(to.bpm * vibe.speed, from.bpm * vibe.speed)).coerceIn(0.84f, 1.18f)
+        } else from.speed
+
         var beats = floor(min(mixMs(from) / beat, (mix?.beats ?: 64).toFloat()) / 4f).coerceAtLeast(1f) * 4f
+        if (mix == Mix.WORD_ECHO_OUT && from.parts != null) {
+            val snappedEnd = from.parts!!.vocalDropWindow(begin + beats * beat, maxDeltaBeats = 8)
+            val minBegin = pos + from.ahead()
+            val minEnd = minBegin + beats * beat
+            val maxEnd = if (from.durMs > 0) from.durMs - 700f else Float.MAX_VALUE
+            if (maxEnd > minEnd) {
+                val clampedEnd = snappedEnd.coerceIn(minEnd, maxEnd)
+                begin = (clampedEnd - beats * beat).coerceAtLeast(minBegin)
+            }
+        }
         if (from.durMs > 0) {
             val room = from.durMs - 700f
             if (begin + beats * beat > room) beats = floor((room - begin) / beat / 4f) * 4f
@@ -1108,34 +1278,47 @@ class DjMixer(
                 if (to.bpm > 0f) to.beatMs + ceil((first - to.beatMs) / to.beatLength - 0.001f) * to.beatLength else first
             }
         }
-        val f = Fade(from, to, mix, begin, beat, beats, entry, begin - min(cue * to.speed, entry) / rate, to.cueMs, crossfader)
+        val f = Fade(from, to, mix, begin, beat, beats, entry, begin - min(cue * to.speed, entry) / rate, to.cueMs, crossfader, rampFrom, rampTo)
         if (!to.isPlaying) {
             seek(to, (entry - cue * to.speed).coerceAtLeast(0f).toLong())
             to.anchor = begin to entry
         }
         f.started = to.isPlaying
-        val swapVoices = auto && keysFit
-        fun ofOld(b: Float) = mix?.old(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false) } ?: DjRide(cut = Mix.fade(b / beats))
-        fun ofNew(b: Float) = mix?.new(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false) } ?: DjRide(cut = Mix.fade(1f - b / beats))
+        val swapVoices = auto && (keysFit || mix == Mix.WORD_ECHO_OUT || mix == Mix.WASH_OUT || mix == Mix.TEMPO_RAMP_BRIDGE)
+        fun ofOld(b: Float) = mix?.old(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false, stemVocal = 1f) } ?: DjRide(cut = Mix.fade(b / beats))
+        fun ofNew(b: Float) = mix?.new(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false, stemVocal = 1f) } ?: DjRide(cut = Mix.fade(1f - b / beats))
         val turns = mix?.turns(beats).orEmpty()
-        val riser = pads.pcm(PartySfxBoard.Pad.RISER)?.takeIf { mix == Mix.BUILD || mix == Mix.DROP_SWAP }
+        // At most 1 build-up FX + at most 1 Beat-1 drop impact per transition (never stacked).
+        val trPads = if (auto) brain.transitionPads(to.style, mix, now(), jokes, beat) else DjBrain.TransitionPads(null, null)
+        val buildUpPcm = trPads.buildUp?.let(pads::pcm)
+        val buildHits = buildList {
+            buildUpPcm?.let { add(riseTo(f.end, begin, it)) }
+            if (mix == Mix.SPIN) {
+                pads.pcm(PartySfxBoard.Pad.REWIND)?.let { add(DjPlan.Hit((f.end - Ending.SPIN.ms).coerceAtLeast(begin), it, 0.45f)) }
+            }
+            if (auto && energy == DjEnergy.AGGRESSIVE && mix == Mix.BUILD && trPads.buildUp != PartySfxBoard.Pad.DRUM_ROLL && from.style.tier != DjStyle.Tier.CALM) {
+                val kit = pads.kit ?: DrumKit.synth()
+                val snareBeats = min(8, beats.toInt())
+                addAll(kit.snareBuild(f.end - snareBeats * beat, beat, snareBeats, to.style))
+            }
+        }
         from.plan = DjPlan(
             begin, f.end,
             rolls = mix?.loops(beats).orEmpty().map { (a, b, long) -> DjPlan.Roll(begin + a * beat, begin + b * beat, long * beat) },
-            hits = listOfNotNull(riser?.let { riseTo(f.end, begin, it) }),
+            hits = buildHits,
             spinAt = if (mix == Mix.SPIN) f.end - Ending.SPIN.ms else -1f,
             moves = mix?.oldMoves(begin, beat, beats).orEmpty(),
             cuts = turns.map { begin + it * beat }, after = ofOld(beats),
         ) { ms -> ofOld((ms - begin) / beat) }
-        val shout = if (auto) brain.shout(to.style, now(), jokes, true)?.let(pads::pcm) else null
+        val dropImpactPcm = trPads.dropImpact?.let(pads::pcm)
         to.plan = DjPlan(
-            entry, entry + beats * step, hits = listOfNotNull(shout?.let { DjPlan.Hit(entry + beats * step, it, SHOUT) }),
+            entry, entry + beats * step, hits = listOfNotNull(dropImpactPcm?.let { DjPlan.Hit(entry + beats * step, it, SHOUT) }),
             moves = mix?.newMoves(entry, step, beats, random, to.style).orEmpty(),
             cuts = turns.map { entry + it * step }, before = if (to.isPlaying) DjRide() else DjRide(cut = 1f),
         ) { ms -> ofNew((ms - entry) / step) }
         fade = f
         played++
-        Log.i("KlipzuDj", "mix ${mix ?: "plain"} at ${begin.toLong()} ms for ${beats.toInt()} beats, ${from.liveBpm} to ${to.bpm} bpm, ${from.style} to ${to.style}")
+        Log.i("KlipzuDj", "mix ${mix ?: "plain"} at ${begin.toLong()} ms for ${beats.toInt()} beats, ${from.liveBpm} to ${to.bpm} bpm, ${from.style} to ${to.style}${if (auto) " | " + brain.lastTransitionTrace else ""}")
     }
 
     private fun stepFade() {
@@ -1159,6 +1342,14 @@ class DjMixer(
             if (!f.to.isPlaying && !f.to.jumping && f.from.durMs - pos > 20_000) { cancelFade(); return }
         }
         val x = ((pos - f.at) / (f.end - f.at)).coerceIn(0f, 1f)
+        // TEMPO_RAMP_BRIDGE: smoothly ramp Deck A's 4-beat loop into Deck B's native tempo across the first half.
+        if (f.mix == Mix.TEMPO_RAMP_BRIDGE && f.rampFromSpeed != f.rampToSpeed && x > 0f) {
+            val rampProgress = (x * 2f).coerceIn(0f, 1f)
+            val targetSpeed = f.rampFromSpeed + (f.rampToSpeed - f.rampFromSpeed) * rampProgress
+            if (abs(f.from.player.playbackParameters.speed - targetSpeed) > 0.002f) {
+                f.from.player.playbackParameters = PlaybackParameters(targetSpeed, f.from.player.playbackParameters.pitch)
+            }
+        }
         share(f.started && x > 0f && x < 1f && f.mix?.apart != true)
         val end = if (f.to === b) 1f else 0f
         val shown = if (f.mix?.apart == true || f.mix == Mix.BUILD || f.mix == Mix.SCRATCH || f.mix == Mix.DROP_SWAP) floor(x) else x
@@ -1171,6 +1362,7 @@ class DjMixer(
         fade = null
         share(false)
         crossfader = if (f.to === b) 1f else 0f
+        if (f.mix == Mix.TEMPO_RAMP_BRIDGE) setSpeed(f.from, vibe.speed)
         f.from.player.pause()
         f.from.processor.letGo()
         decks.forEach { it.plan = null; it.anchor = null }
@@ -1186,6 +1378,7 @@ class DjMixer(
         val f = fade ?: return
         fade = null
         share(false)
+        if (f.mix == Mix.TEMPO_RAMP_BRIDGE) setSpeed(f.from, f.rampFromSpeed)
         if (userOverride && f.mix != null && f.from.player.currentPosition >= f.at) {
             brain.learnMix(f.mix, -0.25f)
             brain.saveTo(prefs)
@@ -1205,25 +1398,55 @@ class DjMixer(
 
     // ---- Tricks ----
 
-    /** Plays with the end of a phrase, the way a DJ keeps a song exciting. The mix out of the song begins in [untilMix] ms of it. */
+    /** Executes pre-planned [PerformanceScript] moves (seek-safe) or event-driven phrase turnarounds. */
     private fun chooseTrick(d: Deck, untilMix: Float) {
         val parts = d.parts ?: return
         if (trick != null || d.bpm <= 0f || d.looping || d.ending != null) return
+        val pos = d.player.currentPosition.toFloat()
+        val ahead = d.ahead()
+        val script = d.script
+        if (script != null && script.energy == energy) {
+            // Strict seek-safe execution window: manual waveform seeking never fires a burst of overdue moves.
+            for (move in script.moves) {
+                if (move.bar in d.executedScriptBars) continue
+                val triggerAt = move.atMs - move.trick.beats * parts.beat
+                if (pos + ahead > triggerAt) continue // already passed (e.g. seeked over)
+                if (pos + ahead < triggerAt - 2.5f * parts.beat) break // future move
+                if (move.atMs > pos + untilMix - 4f * parts.beat) continue
+                d.executedScriptBars += move.bar
+                // Live vocal re-check for Class B Vocal-Sensitive moves: never chop a singer mid-word.
+                if (move.safetyClass == Trick.SafetyClass.VOCAL_SENSITIVE && parts.isVocalAt(move.atMs - 2f * parts.beat, 2)) {
+                    Log.i("KlipzuDj", "SKIP mode=$energy bar=${move.bar} reason=MID_VOCAL blocked=${move.trick}")
+                    return
+                }
+                Log.i("KlipzuDj", "MOVE mode=$energy bar=${move.bar} class=${move.safetyClass} action=${move.trick} score=${"%.2f".format(move.score)}")
+                startTrick(
+                    d, move.trick, move.atMs, parts.beat,
+                    listOfNotNull(move.shout?.let(pads::pcm)?.let { DjPlan.Hit(move.atMs, it, SHOUT) }),
+                    auto = true,
+                )
+                return
+            }
+            return
+        }
         val beat = parts.beatsAt(d.player.currentPosition)
         val phrase = floor(beat / SongParts.PHRASE).toInt()
         val at = beat - phrase * SongParts.PHRASE
         val start = parts.drop + phrase * SongParts.PHRASE * parts.beat
         if (at < 8f && phrase != fillPhrase && untilMix > (24 - at) * parts.beat) {
             fillPhrase = phrase
-            val t = brain.fill(parts, phrase, d.style)
-            if (t != null && at + d.ahead() / parts.beat < 16 - t.beats) return startTrick(d, t, start + 16 * parts.beat, parts.beat, auto = true)
+            val t = brain.fill(parts, phrase, d.style, now())
+            brain.lastTrace?.let { Log.i("KlipzuDj", it.format()) }
+            if (t != null && at + ahead / parts.beat < 16 - t.beats) return startTrick(d, t, start + 16 * parts.beat, parts.beat, auto = true)
         }
         if (phrase == trickPhrase || at < 8f || at > 24f) return
         trickPhrase = phrase
         // The way out of a song is a trick of its own.
         if (untilMix < (SongParts.PHRASE - at + 8) * parts.beat) return
-        val idea = brain.idea(parts, phrase, d.style, now(), jokes) ?: return
-        if (at + d.ahead() / parts.beat > idea.trick.from) return
+        val idea = brain.idea(parts, phrase, d.style, now(), jokes)
+        brain.lastTrace?.let { Log.i("KlipzuDj", it.format()) }
+        if (idea == null) return
+        if (at + ahead / parts.beat > idea.trick.from) return
         val to = start + SongParts.PHRASE * parts.beat
         startTrick(d, idea.trick, to, parts.beat, listOfNotNull(idea.shout?.let(pads::pcm)?.let { DjPlan.Hit(to, it, SHOUT) }), auto = true)
     }
@@ -1251,8 +1474,21 @@ class DjMixer(
         trick = t; trickDeck = d; trickAuto = auto
         trickFrom = to - t.beats * beat
         trickTo = to + t.tail * beat
-        d.plan = t.plan(to, beat, hits, pads.kit, pads.pcm(PartySfxBoard.Pad.RISER), pads.voices.randomOrNull(random), random, d.style)
-        Log.i("KlipzuDj", "trick $t until ${to.toLong()} ms${if (hits.isEmpty()) "" else ", with a shout"}")
+        val aggressive = energy == DjEnergy.AGGRESSIVE
+        val bassShare = d.info()?.let(DjStyle::bassShare) ?: 0.65f
+        val extraHits = if (aggressive && d.style.tier != DjStyle.Tier.CALM && (t == Trick.ACAPELLA_FLASH || t == Trick.STUTTER)) {
+            val kit = pads.kit ?: DrumKit.synth()
+            hits + listOf(
+                DjPlan.Hit(to, kit.kick, 0.44f),
+                DjPlan.Hit(to, kit.crash, 0.34f),
+            )
+        } else hits
+        d.plan = t.plan(
+            to, beat, extraHits, pads.kit, pads.pcm(PartySfxBoard.Pad.RISER),
+            pads.voices.randomOrNull(random), random, d.style,
+            aggressive = aggressive, trackBassShare = bassShare,
+        )
+        Log.i("KlipzuDj", "trick $t until ${to.toLong()} ms${if (extraHits.isEmpty()) "" else ", with impact"}")
     }
 
     private fun stepTrick() {
@@ -1422,7 +1658,17 @@ class DjMixer(
         }
         if (onlyQueue) return null
         val songs = library.filter { it.kind == LocalMedia.Kind.AUDIO && (it.durationMs == 0L || it.durationMs in 45_000..900_000) }
-        val some = songs.filter { it.uri !in recent }.ifEmpty { songs }.shuffled(random)
+        if (songs.isEmpty()) return null
+        // Offline / local fallback: skip 6h hard-skipped & recent tracks when fresh local songs exist,
+        // and prefer local tracks matching the active vibe or leading deck's style.
+        val unplayed = songs.filter { it.uri !in recent && !playHistory.isHardSkipped(it.title, it.artist, it.uri.toString()) }
+            .ifEmpty { songs.filter { it.uri !in recent } }
+            .ifEmpty { songs }
+        val targetStyle = wish?.let { DjStyle.of("", null, it, null) } ?: leading().takeIf { it.track != null }?.style
+        val vibeMatched = if (targetStyle != null) {
+            unplayed.filter { m -> DjStyle.of(m.title, m.artist, null, heard[m.uri]) == targetStyle }.ifEmpty { unplayed }
+        } else unplayed
+        val some = vibeMatched.shuffled(random)
         // Those it knows already compete; the rest waits its turn.
         val known = some.filter { it.uri in heard }.take(20).map(::DjTrack)
         scout(some.filter { it.uri !in heard }.take(3).map { it.uri })
@@ -1439,25 +1685,59 @@ class DjMixer(
         scouting = scope.launch { for (u in uris) listen(u)?.let { heard[u] = it } }
     }
 
-    private fun best(songs: List<DjTrack>, info: (DjTrack) -> TrackInfo?): DjTrack? {
-        val now = leading().takeIf { it.isPlaying } ?: return songs.firstOrNull()
-        fun lively(i: TrackInfo) = i.bpm / 280f + DjStyle.bassShare(i) / 2
-        val before = now.info()?.let(::lively)
-        // Up for a few songs, and then a moment to breathe.
-        val up = played % 5 != 4
-        return songs.minByOrNull { t ->
-            val i = info(t)
-            val compat = DjKey.compatibility(now.key, i?.key ?: DjKey.UNKNOWN)
-            DjBrain.step(
-                tempo = if (i != null && i.bpm > 0f && now.bpm > 0f) DjMath.syncSpeed(now.bpm, i.bpm) - 1f else null,
-                keyFits = compat <= 1,
-                style = DjStyle.of(t.title, t.artist, wish.takeIf { t.fromSet }, null).step(now.style),
-                sameArtist = t.artist != null && t.artist.equals(now.track?.artist, true),
-                lift = if (i != null && before != null) lively(i) - before else 0f, wantLift = up,
-                keyCompat = compat,
+    /**
+     * Reorders unpinned (`free == true`) songs in [queue] via [SetlistOptimizer] (Camelot harmonic flow,
+     * BPM staircase, 3-track artist cooldown, cross-session freshness, and energy wave) without touching
+     * user-pinned/dragged tracks.
+     */
+    internal fun optimizeQueue() {
+        val freeTracks = queue.filter { it.free }
+        if (freeTracks.size <= 1) return
+        val pinned = queue.filter { !it.free }
+        val ordered = orderSetlist(freeTracks) { it.info }
+        queue.clear()
+        queue.addAll(pinned)
+        queue.addAll(ordered)
+    }
+
+    private fun orderSetlist(songs: List<DjTrack>, info: (DjTrack) -> TrackInfo?): List<DjTrack> {
+        if (songs.size <= 1) return songs
+        fun lively(i: TrackInfo?) = if (i != null) i.bpm / 280f + DjStyle.bassShare(i) / 2f else 0.5f
+        val live = leading().takeIf { it.isPlaying }
+        val anchor = live?.let {
+            SetlistOptimizer.Item(
+                value = it.track,
+                bpm = it.bpm,
+                key = it.key,
+                style = it.style,
+                artist = it.track?.artist,
+                energy = lively(it.info()),
             )
         }
+        // Shuffle fresh unplayed candidates before lookahead optimization so ties stay varied across sessions.
+        val (freshSongs, olderSongs) = songs.partition { playHistory.recencyPenalty(it.title, it.artist, it.uri.toString()) == 0f }
+        val poolOrdered = freshSongs.shuffled(random) + olderSongs
+        val items = poolOrdered.map { t ->
+            val i = info(t)
+            SetlistOptimizer.Item(
+                value = t,
+                bpm = i?.bpm ?: 0f,
+                key = i?.key ?: DjKey.UNKNOWN,
+                style = DjStyle.of(t.title, t.artist, wish.takeIf { t.fromSet }, null),
+                artist = t.artist,
+                energy = lively(i),
+                recencyPenalty = playHistory.recencyPenalty(t.title, t.artist, t.uri.toString()),
+            )
+        }
+        val history = buildList {
+            addAll(recentArtistList)
+            live?.track?.artist?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+        }
+        return SetlistOptimizer.order(anchor, items, history, played)
     }
+
+    private fun best(songs: List<DjTrack>, info: (DjTrack) -> TrackInfo?): DjTrack? =
+        orderSetlist(songs, info).firstOrNull()
 
     /** Where in [live] the mix into the next song should begin, in ms of the song. */
     private fun leaveAt(live: Deck): Float {
@@ -1488,13 +1768,14 @@ class DjMixer(
         val at = live.player.currentPosition.toFloat()
         val untilMix = leaveAt(live) - at
         if (!next.isPlaying && !next.fresh && next.coming == null) {
-            // While more songs are on their way, a better one may still come.
-            val wait = onlyQueue && queue.all { it.free } && queue.size < 3 && live.durMs > 0 && untilMix > 40_000f
+            // Early Deck B pre-fetch: guarantee Deck B loads & analyzes at least 30s before mixOutMs.
+            val wait = onlyQueue && queue.all { it.free } && queue.size < 3 && live.durMs > 0 && untilMix > PREFETCH_MS
             if (!wait) nextSong()?.let { load(next, it) }
         }
-        // Back to the song's own tempo, too slowly to notice.
+        // Post-transition tempo recovery: smoothly glide back toward native 1.0x BPM (<= 0.5% per bar over 8-16 bars).
         if (!live.synced && abs(live.speed - vibe.speed) > 0.001f && now() > glideAt) {
-            glideAt = now() + 3_000
+            val barMs = (4f * live.beatLength).toLong().coerceIn(1_500L, 4_000L)
+            glideAt = now() + barMs
             setSpeed(live, live.speed + (vibe.speed - live.speed).coerceIn(-0.005f, 0.005f))
         }
         if (live.durMs > 0 && next.fresh && !live.looping && live.ending == null) {
@@ -1549,6 +1830,9 @@ class DjMixer(
     fun refresh() = decks.forEach { d -> if (d.isPlaying) d.posMs = d.position() }
 
     fun tick() {
+        if (energy != lastScriptEnergy || songLength != lastScriptLength || jokes != lastScriptJokes) {
+            rebuildAllScripts()
+        }
         for (d in decks) {
             d.posMs = d.position()
             d.player.duration.let { if (it > 0) d.durMs = it }
@@ -1559,6 +1843,22 @@ class DjMixer(
                 val back = minOf(d.loopStart, d.durMs - 10_000).coerceAtLeast(0)
                 d.player.seekTo(back)
                 d.loopBase = back - done
+            }
+        }
+        // Record into persistent DjPlayHistory ONLY once a track is actually audible on-air (>= 8s),
+        // never on silent pre-fetch load(), so switching genres early never burns unplayed songs.
+        val tickNow = now()
+        val dt = if (lastOnAirTick > 0L) (tickNow - lastOnAirTick).coerceIn(0L, 500L) else 50L
+        lastOnAirTick = tickNow
+        val leadDeck = leading()
+        if (leadDeck.isPlaying && leadDeck.gain > 0.1f && !leadDeck.onAirRecorded) {
+            val t = leadDeck.track
+            if (t != null) {
+                leadDeck.onAirMs += dt
+                if (leadDeck.onAirMs >= ON_AIR_RECORD_MS) {
+                    leadDeck.onAirRecorded = true
+                    playHistory.recordPlayed(t.title, t.artist, t.uri.toString(), wish.orEmpty())
+                }
             }
         }
         hold.keep(sentTo?.takeIf { decks.any { it.player.playWhenReady } })
@@ -1573,7 +1873,8 @@ class DjMixer(
         if (beatLayer) syncBeatLayer()
         mic.beatMs = leading().let { if (it.isPlaying && it.bpm > 0f) it.beatLength / it.speed else 0f }
         val bed = pads.bedOn && pads.lowerMusic
-        val loud = if (bed) UNDER_BED else if (autoDuck && mic.active.value && mic.speaking.value) 0.3f else 1f
+        val baseLoud = if (bed) UNDER_BED else if (autoDuck && mic.active.value && mic.speaking.value) 0.3f else 1f
+        val loud = (baseLoud * focusDuck).coerceIn(0f, 1f)
         // Music makes room for other music gently; for a voice it has to be quick.
         duck += (loud - duck) * if (bed || duck < 0.25f) 0.08f else 0.35f
         applyVolumes()
@@ -1595,11 +1896,17 @@ class DjMixer(
         val DECK_B = Color(0xFFFFB13D)
         /** Further off the beat than this (ms), a song in a mix jumps to it. */
         private const val FAR_OFF = 400f
-        /** Auto-Mix only matches tempos this close: more would make the song sound wrong. */
+        /** Auto-Mix only matches tempos this close with Key Lock ON: more would make the song sound wrong. */
         private const val MAX_AUTO_STRETCH = 0.08f
+        /** When Key Lock is OFF (vinyl pitch bend), tighten smooth blends to ±6% and route larger gaps to vinyl/wash playbooks. */
+        private const val MAX_PITCH_BEND_STRETCH = 0.06f
         /** How long the next song plays along without a sound to get in time, ms. The shorter one is for when you tap Auto-Mix. */
         private const val CUE_MS = 6_000f
         private const val CUE_SOON_MS = 5_000f
+        /** Guarantee Deck B pre-fetch & analysis starts at least 30 seconds before mixOutMs. */
+        internal const val PREFETCH_MS = 30_000f
+        /** Minimum audible on-air playback before a track is persisted into DjPlayHistory. */
+        internal const val ON_AIR_RECORD_MS = 8_000L
         private const val TAIL_BEATS = 4f
         /** How loud the DJ's own effects are. */
         private const val SHOUT = 0.5f

@@ -19,6 +19,7 @@ object Diagnostics {
     private const val MAX = 200
     private val _entries = MutableStateFlow<List<Entry>>(emptyList())
     val entries: StateFlow<List<Entry>> = _entries
+    @Volatile private var lastEngineError: String? = null
 
     fun log(tag: String, message: String?) {
         val clean = Redact.text(message.orEmpty()).take(2000)
@@ -26,16 +27,31 @@ object Diagnostics {
         _entries.update { (it + Entry(System.currentTimeMillis(), tag, clean)).takeLast(MAX) }
     }
 
-    fun clear() { _entries.value = emptyList() }
+    /** Records the latest redacted engine/FFmpeg error for quick triage in Diagnostics.report. */
+    fun recordEngineError(message: String?) {
+        val clean = Redact.text(message.orEmpty()).take(400)
+        if (clean.isNotBlank()) {
+            lastEngineError = clean
+            log("Engine", clean)
+        }
+    }
+
+    fun clear() {
+        _entries.value = emptyList()
+        lastEngineError = null
+    }
 
     /** The whole log as text to copy or share, with app and phone details (no personal data). */
     fun report(context: Context, engineVersion: String?): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        val pkg = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
+        val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+        val pkg = info?.versionName
+        val code = info?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong() }
         return buildString {
-            appendLine("Klipzu $pkg · engine ${engineVersion ?: "?"}")
+            appendLine("Klipzu $pkg (${code ?: "?"}) · engine ${engineVersion ?: "?"}")
             appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("ABIs: ${Build.SUPPORTED_ABIS.joinToString()}")
+            lastEngineError?.let { appendLine("Last engine error: $it") }
             appendLine()
             val list = _entries.value
             if (list.isEmpty()) appendLine("No problems logged since Klipzu started.")

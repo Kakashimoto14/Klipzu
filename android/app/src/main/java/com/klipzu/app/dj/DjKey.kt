@@ -33,7 +33,7 @@ object DjKey {
      * Harmonic Camelot distance between [a] and [b]:
      * - 0: exact same key
      * - 1: adjacent Camelot (±1 same mode) or relative major/minor (same number)
-     * - 2: +2 energy-boost modulation (same mode) or diagonal ±1 mode switch
+     * - 2: +2 / +7 energy-boost modulation (same mode) or diagonal ±1 mode switch
      * - 3: harmonic clash or unknown key
      */
     fun compatibility(a: Int, b: Int): Int {
@@ -46,10 +46,17 @@ object DjKey {
         return when {
             step == 0 -> 1 // relative major/minor
             sameMode && (step == 1 || step == 11) -> 1 // ±1 Camelot step
-            sameMode && step == 2 -> 2 // +2 pro DJ energy boost modulation
+            sameMode && step == 2 -> 2 // +2 whole-step pro DJ energy boost modulation
             !sameMode && (step == 1 || step == 11) -> 2 // diagonal mood lift
             else -> 3
         }
+    }
+
+    /** Circular Camelot wheel step distance (0..6, or 6 when unknown) for penalizing harsh key jumps like 8A -> 3A. */
+    fun camelotDistance(a: Int, b: Int): Int {
+        if (a !in 0..23 || b !in 0..23) return 6
+        val d = (camelotNumber(b) - camelotNumber(a)).mod(12)
+        return minOf(d, 12 - d)
     }
 
     /** Smallest semitone shift within ±[maxShift] that brings [fromKey] into harmonic lock with [targetKey]. */

@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -76,12 +77,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -1069,7 +1072,41 @@ class StudioActivity : ComponentActivity() {
                         .fillMaxSize()
                         .graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = tx, translationY = ty),
                 ) {
-                    image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+                    val splitCompare = showAfter && before != null && after != null && op != StudioOp.CROP
+                    var splitFrac by remember(after) { mutableStateOf(0.55f) }
+                    if (splitCompare) {
+                        // Interactive Before / After split-screen wipe slider
+                        Image(before!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .drawWithContent {
+                                    clipRect(right = size.width * splitFrac) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                },
+                        ) {
+                            Image(after!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                        }
+                        Canvas(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(box) {
+                                    detectHorizontalDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val wPx = box.width.coerceAtLeast(1).toFloat()
+                                        splitFrac = (splitFrac + dragAmount / wPx).coerceIn(0.05f, 0.95f)
+                                    }
+                                },
+                        ) {
+                            val x = size.width * splitFrac
+                            drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2.5.dp.toPx())
+                            drawCircle(Color.White, radius = 14.dp.toPx(), center = Offset(x, size.height / 2f))
+                            drawCircle(accent, radius = 11.dp.toPx(), center = Offset(x, size.height / 2f))
+                        }
+                    } else {
+                        image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+                    }
                     if (!showAfter) {
                         Canvas(
                             Modifier.fillMaxSize().pointerInput(box, zoom) {

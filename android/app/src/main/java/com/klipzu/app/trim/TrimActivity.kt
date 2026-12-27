@@ -143,6 +143,7 @@ class TrimActivity : ComponentActivity() {
     private var durationMs by mutableStateOf(0L)
     private var range by mutableStateOf(0f..1f)
     private var precise by mutableStateOf(false)
+    private var extractAudio by mutableStateOf(false)
     private var job: Job? = null
     private var handle: Ffmpeg.Handle? = null
     private lateinit var player: ExoPlayer
@@ -216,6 +217,7 @@ class TrimActivity : ComponentActivity() {
     private fun start(settings: AppSettings) {
         val startSec = range.start * durationMs / 1000.0
         val endSec = range.endInclusive * durationMs / 1000.0
+        val ripAudio = extractAudio && !audioOnly
         phase = Phase.WORKING
         progress = 0f
         message = null
@@ -226,7 +228,7 @@ class TrimActivity : ComponentActivity() {
             val dir = File(cacheDir, "trim")
             try {
                 val srcExt = extension()
-                val outExt = outputExtension(srcExt, precise, audioOnly)
+                val outExt = if (ripAudio) "m4a" else outputExtension(srcExt, precise, audioOnly)
                 val input = File(dir, "in.$srcExt")
                 val output = File(dir, "out.$outExt")
                 val total = (endSec - startSec).coerceAtLeast(0.1)
@@ -241,7 +243,10 @@ class TrimActivity : ComponentActivity() {
                         val p = (sec / total).toFloat().coerceIn(0f, 1f)
                         runOnUiThread { progress = p }
                     }
-                    if (precise && !audioOnly) {
+                    if (ripAudio) {
+                        val ripArgs = args(input.absolutePath, output.absolutePath, startSec, endSec, precise = true, audioOnly = true, ext = "m4a")
+                        Ffmpeg.run(this@TrimActivity, ripArgs, 1800, h, onProgress)
+                    } else if (precise && !audioOnly) {
                         Ffmpeg.encode(this@TrimActivity, handle = h, onProgressSec = onProgress) { codec ->
                             val base = args(input.absolutePath, output.absolutePath, startSec, endSec, true, false, outExt)
                             base.dropLast(1) + codec + listOf(output.absolutePath)
@@ -251,7 +256,8 @@ class TrimActivity : ComponentActivity() {
                     }
                     if (!output.exists() || output.length() == 0L) throw Ffmpeg.Failed(getString(R.string.err_empty_output))
                 }
-                val name = StudioOps.outputName(title, outExt, getString(R.string.trim_suffix))
+                val suffix = if (ripAudio) "audio" else getString(R.string.trim_suffix)
+                val name = StudioOps.outputName(title, outExt, suffix)
                 val result = withContext(Dispatchers.IO) {
                     MediaSaver.save(this@TrimActivity, output, name, MediaSaver.Options.from(settings).copy(duplicate = DuplicateMode.KEEP_BOTH))
                 }
@@ -423,8 +429,11 @@ class TrimActivity : ComponentActivity() {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            FilterChip(selected = !precise, onClick = { precise = false }, label = { Text(stringResource(R.string.trim_fast)) })
-            FilterChip(selected = precise, onClick = { precise = true }, label = { Text(stringResource(R.string.trim_precise)) })
+            FilterChip(selected = !precise && !extractAudio, onClick = { precise = false; extractAudio = false }, label = { Text(stringResource(R.string.trim_fast)) })
+            FilterChip(selected = precise && !extractAudio, onClick = { precise = true; extractAudio = false }, label = { Text(stringResource(R.string.trim_precise)) })
+            if (!audioOnly) {
+                FilterChip(selected = extractAudio, onClick = { extractAudio = !extractAudio }, label = { Text("Audio (M4A)") })
+            }
         }
         Text(
             stringResource(if (precise) R.string.trim_precise_desc else R.string.trim_fast_desc),

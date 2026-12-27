@@ -81,6 +81,20 @@ object Downloads {
     private val _unmetered = MutableStateFlow(true)
     val unmetered: StateFlow<Boolean> = _unmetered
 
+    /** Runtime bandwidth cap in KB/s (0 = Unlimited). Honored by DirectDownloader. */
+    private val _speedLimitKbps = MutableStateFlow(0)
+    val speedLimitKbps: StateFlow<Int> = _speedLimitKbps
+    fun setSpeedLimit(kbps: Int) { _speedLimitKbps.value = kbps.coerceAtLeast(0) }
+
+    /** Moves a queued download ahead of all other waiting items in the queue. */
+    fun promoteToTop(context: Context, id: String) {
+        val earliest = History.items.value.filter { it.status == Status.QUEUED }.minOfOrNull { it.createdAt } ?: System.currentTimeMillis()
+        History.update(id) { if (it.status == Status.QUEUED) it.copy(createdAt = earliest - 1000L, waiting = null) else it }
+        retryAt.remove(id)
+        pumpIfRunning()
+        if (!serviceRunning) start(context)
+    }
+
     object SaveAs { const val AS_IS = ""; const val VIDEO = "VIDEO"; const val LIVE = "LIVE" }
 
     /** Call once from the Application: watches settings and the network, cleans up leftovers. */
