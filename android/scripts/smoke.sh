@@ -169,6 +169,7 @@ if part mix; then
   # Two songs in Up next change places when you drag the first one down.
   dj_queue() {
     adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
+    $UI texts | grep -q "Add songs" || { adb shell input swipe 500 2000 500 1300 300; sleep 1; }
     $UI tap "Add songs" && $UI wait "smoke-a" 20 && $UI tap "smoke-a" && $UI tap "smoke-b" || { $UI texts; $UI shot dj-queue; return 1; }
     adb shell input keyevent KEYCODE_BACK; sleep 2
     $UI texts | grep -q "Move smoke-b" || { adb shell input swipe 500 2000 500 1750 600; sleep 1; }

@@ -1259,7 +1259,7 @@ class DjMixer(
         ) { ms -> ofNew((ms - entry) / step) }
         fade = f
         played++
-        Log.i("KlipzuDj", "${if (auto) brain.lastTransitionTrace + " | " else ""}mix ${mix ?: "plain"} at ${begin.toLong()} ms for ${beats.toInt()} beats, ${from.liveBpm} to ${to.bpm} bpm, ${from.style} to ${to.style}")
+        Log.i("KlipzuDj", "mix ${mix ?: "plain"} at ${begin.toLong()} ms for ${beats.toInt()} beats, ${from.liveBpm} to ${to.bpm} bpm, ${from.style} to ${to.style}${if (auto) " | " + brain.lastTransitionTrace else ""}")
     }
 
     private fun stepFade() {
