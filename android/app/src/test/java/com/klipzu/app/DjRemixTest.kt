@@ -187,7 +187,7 @@ class DjRemixTest {
 
     @Test fun songsWithOtherTemposAreNotPlayedOverEachOther() {
         autoDj()
-        assertEquals(setOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.ECHO), mixes(128f, 100f, "budots"))
+        assertEquals(setOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.LOOP_ROLL_DROP, Mix.STOP), mixes(128f, 100f, "budots"))
     }
 
     @Test fun aMixBeginsOnABarOfTheOldSong() {

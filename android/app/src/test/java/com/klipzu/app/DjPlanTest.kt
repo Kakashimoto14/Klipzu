@@ -521,4 +521,98 @@ class DjPlanTest {
         val aggTr = agg.transitionPads(com.klipzu.app.dj.DjStyle.HIP_HOP, com.klipzu.app.dj.Mix.BUILD, 250_000L, jokes = false)
         assertTrue("Aggressive transition has 1 build + 1 impact", aggTr.buildUp != null && aggTr.dropImpact != null)
     }
+
+    @Test fun brickWalledLoudPartyTrackFires2To3VocalSafeMovesInAggressive1MinSet() {
+        // Models Pump It (~153.6 BPM): brick-walled flat max loudness + continuous dense mid-range guitars/vocals.
+        val beatMs = 60_000f / 153.6f
+        val phrases = List(8) {
+            SongParts.Phrase(energy = 0.94f, bass = 0.88f, steady = true, midRatio = 0.86f, trackMedianMid = 0.85f)
+        }
+        val nonstopMids = FloatArray(512) { 0.88f }
+        val parts = SongParts(
+            drop = 4_000f, beat = beatMs, before = 0, phrases = phrases,
+            beatSure = 0.85f, phraseSure = 0.80f, halfBeatVocals = nonstopMids, firstBeatMs = 0f,
+        )
+        val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(42)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        val script = brain.buildScript(parts, com.klipzu.app.dj.DjStyle.PARTY, mixInMs = 4_000f, mixOutMs = 64_000f, mode = com.klipzu.app.dj.DjEnergy.AGGRESSIVE, jokes = false)
+
+        assertTrue("Brick-walled 1-min Aggressive set must schedule 2-3 distinct moves (got ${script.moves.size}: ${script.moves.map { it.trick }})", script.moves.size in 2..3)
+        assertTrue("All moves on continuous MID_VOCAL track must be Class A VOCAL_SAFE", script.moves.all { it.safetyClass == Trick.SafetyClass.VOCAL_SAFE })
+        val forbidden = setOf(Trick.SCRATCH, Trick.CUTS, Trick.JUGGLE, Trick.STUTTER, Trick.STOP)
+        assertTrue("Zero Class B vocal-chopping moves allowed during MID_VOCAL", script.moves.none { it.trick in forbidden })
+        for (i in 1 until script.moves.size) {
+            assertFalse("Zero back-to-back duplicate moves (${script.moves.map { it.trick }})", script.moves[i].trick == script.moves[i - 1].trick)
+        }
+
+        // Verify 3-mode separation on the exact same track:
+        val smoothScript = brain.buildScript(parts, com.klipzu.app.dj.DjStyle.PARTY, 4_000f, 64_000f, com.klipzu.app.dj.DjEnergy.SMOOTH, jokes = false)
+        val skilledScript = brain.buildScript(parts, com.klipzu.app.dj.DjStyle.PARTY, 4_000f, 64_000f, com.klipzu.app.dj.DjEnergy.SKILLED, jokes = false)
+        assertTrue("Smooth fires 0 abrasive mid-song tricks", smoothScript.moves.isEmpty())
+        assertEquals("Skilled fires 1 standout musical move in 1 min", 1, skilledScript.moves.size)
+        assertTrue("Aggressive fires more moves than Skilled (${script.moves.size} > ${skilledScript.moves.size})", script.moves.size > skilledScript.moves.size)
+    }
+
+    @Test fun sixConsecutiveOpenFormatJumpsRotateWithoutBackToBackRepeats() {
+        val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(77)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        // Mix of big BPM/key jumps (e.g. 77 BPM 12B -> 103 BPM 2A) and moderate 10% Key-Lock bridge jumps.
+        val pairs = listOf(
+            com.klipzu.app.dj.DjBrain.TransitionContext(com.klipzu.app.dj.DjStyle.PARTY, com.klipzu.app.dj.DjStyle.HIP_HOP, bpmDelta = 0.34f, keyCompat = 3, together = false, keyLock = true),
+            com.klipzu.app.dj.DjBrain.TransitionContext(com.klipzu.app.dj.DjStyle.HIP_HOP, com.klipzu.app.dj.DjStyle.EDM, bpmDelta = 0.10f, keyCompat = 1, together = false, keyLock = true),
+            com.klipzu.app.dj.DjBrain.TransitionContext(com.klipzu.app.dj.DjStyle.EDM, com.klipzu.app.dj.DjStyle.RNB, bpmDelta = 0.25f, keyCompat = 3, together = false, keyLock = true),
+            com.klipzu.app.dj.DjBrain.TransitionContext(com.klipzu.app.dj.DjStyle.RNB, com.klipzu.app.dj.DjStyle.POP, bpmDelta = 0.09f, keyCompat = 1, together = false, keyLock = true),
+            com.klipzu.app.dj.DjBrain.TransitionContext(com.klipzu.app.dj.DjStyle.POP, com.klipzu.app.dj.DjStyle.BUDOTS, bpmDelta = 0.28f, keyCompat = 3, together = false, keyLock = true),
+            com.klipzu.app.dj.DjBrain.TransitionContext(com.klipzu.app.dj.DjStyle.BUDOTS, com.klipzu.app.dj.DjStyle.HOUSE, bpmDelta = 0.12f, keyCompat = 1, together = false, keyLock = true),
+        )
+        val chosen = pairs.map { brain.mix(it) }
+        for (i in 1 until chosen.size) {
+            assertFalse("No back-to-back repeat in Bank B rotation at $i: $chosen", chosen[i] == chosen[i - 1])
+        }
+        assertTrue("6 open-format jumps must rotate >= 4 distinct Bank B playbooks (got ${chosen.toSet()})", chosen.toSet().size >= 4)
+        assertTrue("Trace logs OPEN_FORMAT bank", brain.lastTransitionTrace.contains("bank=OPEN_FORMAT"))
+
+        // TEMPO_RAMP_BRIDGE must NEVER be chosen when keyLock == false.
+        val noKeyLockCtx = com.klipzu.app.dj.DjBrain.TransitionContext(
+            com.klipzu.app.dj.DjStyle.EDM, com.klipzu.app.dj.DjStyle.HOUSE, bpmDelta = 0.10f, keyCompat = 1, together = false, keyLock = false,
+        )
+        val noKeyLockPicks = (0 until 30).map { brain.mix(noKeyLockCtx) }
+        assertFalse("TEMPO_RAMP_BRIDGE must be blocked when keyLock=false", com.klipzu.app.dj.Mix.TEMPO_RAMP_BRIDGE in noKeyLockPicks)
+    }
+
+    @Test fun setlistOptimizerBuildsHarmonicBpmStaircaseWith3TrackArtistCooldown() {
+        val k8A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "8A" }
+        val k9A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "9A" }
+        val k10A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "10A" }
+        val k3A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "3A" }
+
+        val anchor = com.klipzu.app.dj.SetlistOptimizer.Item("Current", 120f, k8A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistA", 0.60f)
+        val scrambled = listOf(
+            com.klipzu.app.dj.SetlistOptimizer.Item("FarClash", 142f, k3A, com.klipzu.app.dj.DjStyle.EDM, "ArtistZ", 0.90f),
+            com.klipzu.app.dj.SetlistOptimizer.Item("SameArtistRepeat", 121f, k8A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistA", 0.62f),
+            com.klipzu.app.dj.SetlistOptimizer.Item("Step1", 122f, k9A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistB", 0.66f),
+            com.klipzu.app.dj.SetlistOptimizer.Item("Step2", 126f, k10A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistC", 0.72f),
+            com.klipzu.app.dj.SetlistOptimizer.Item("Step3", 132f, k10A, com.klipzu.app.dj.DjStyle.EDM, "ArtistD", 0.78f),
+        )
+        val ordered = com.klipzu.app.dj.SetlistOptimizer.order(anchor, scrambled, recentArtists = listOf("ArtistA"), playedCount = 0)
+        assertEquals("First pick must be harmonic Step1 (avoiding SameArtistRepeat & FarClash)", "Step1", ordered[0])
+        assertEquals("Second pick must continue BPM/Camelot staircase to Step2", "Step2", ordered[1])
+        assertTrue("SameArtistRepeat must be pushed back by artist cooldown ($ordered)", ordered.indexOf("SameArtistRepeat") >= 2)
+    }
+
+    @Test fun funnyEffectsOffProducesZeroMemePadsAcross500AggressiveIterations() {
+        val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(500)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        val phrases = List(8) { SongParts.Phrase(energy = 0.85f, bass = 0.78f, steady = true, midRatio = 0.30f) }
+        val parts = SongParts(0f, 500f, 0, phrases, beatSure = 0.90f, phraseSure = 0.90f)
+        var now = 0L
+        for (i in 0 until 500) {
+            now += 35_000L
+            val s = brain.shout(com.klipzu.app.dj.DjStyle.BUDOTS, now, jokes = false, drop = true, beatMs = 500f)
+            if (s != null) assertFalse("Iteration $i leaked meme pad $s", s in com.klipzu.app.dj.DjBrain.funny)
+            val tr = brain.transitionPads(com.klipzu.app.dj.DjStyle.HIP_HOP, com.klipzu.app.dj.Mix.LOOP_ROLL_DROP, now, jokes = false, beatMs = 500f)
+            if (tr.dropImpact != null) assertFalse("Iteration $i transition leaked meme pad ${tr.dropImpact}", tr.dropImpact in com.klipzu.app.dj.DjBrain.funny)
+            val sc = brain.buildScript(parts, com.klipzu.app.dj.DjStyle.EDM, 0f, 60_000f, com.klipzu.app.dj.DjEnergy.AGGRESSIVE, jokes = false)
+            for (m in sc.moves) {
+                if (m.shout != null) assertFalse("Iteration $i script leaked meme pad ${m.shout}", m.shout in com.klipzu.app.dj.DjBrain.funny)
+            }
+        }
+    }
 }

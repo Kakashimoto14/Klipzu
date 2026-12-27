@@ -618,4 +618,70 @@ class DjSoundTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun twoWayOctaveCheckKeepsDense154BpmFullTempoAndHalvesSparse63BpmBallad() {
+        val sr = 44_100
+        val seconds = 36
+        val frames = sr * seconds
+        val rnd = Random(154)
+
+        // 1. Dense 153.6 BPM party/rock track (Pump It model): kick on 1 & 3, punchy snare on 2 & 4, driving 8th-note hats/guitars.
+        val fastBpm = 153.6
+        val fastBeat = 60.0 / fastBpm
+        val denseParty = FloatArray(frames) { i ->
+            val t = i.toDouble() / sr
+            val beatIdx = (t / fastBeat).toInt()
+            val sinceBeat = t.mod(fastBeat)
+            val sinceEighth = t.mod(fastBeat * 0.5)
+            val kick = if (beatIdx % 2 == 0) sin(2.0 * PI * 60.0 * sinceBeat) * exp(-18.0 * sinceBeat) * 0.72 else 0.0
+            val snare = if (beatIdx % 2 == 1) ((rnd.nextDouble() * 2 - 1) * 0.45 + sin(2.0 * PI * 210.0 * sinceBeat) * 0.35) * exp(-20.0 * sinceBeat) else 0.0
+            val hatGuitar = ((rnd.nextDouble() * 2 - 1) * 0.25 + sin(2.0 * PI * 1400.0 * t) * 0.20) * exp(-28.0 * sinceEighth)
+            (kick + snare + hatGuitar).toFloat().coerceIn(-1f, 1f)
+        }
+        val partyInfo = TrackAnalyzer(sr).apply { feed(denseParty) }.finish()
+        assertTrue("Dense 153.6 BPM party track must stay at ~154 BPM, not 76.8 (got ${partyInfo.bpm})", partyInfo.bpm in 151f..156f)
+
+        // 2. Sparse 63 BPM slow R&B ballad (SWV Weak model): deep kick on Beat 1, soft rim on Beat 3, minimal subdivisions.
+        val slowBpm = 63.0
+        val slowBeat = 60.0 / slowBpm
+        val sparseRnb = FloatArray(frames) { i ->
+            val t = i.toDouble() / sr
+            val sinceBeat = t.mod(slowBeat)
+            val kick = sin(2.0 * PI * 54.0 * sinceBeat) * exp(-12.0 * sinceBeat) * 0.75
+            val pad = (sin(2.0 * PI * 261.6 * t) + sin(2.0 * PI * 329.6 * t)) * 0.10
+            (kick + pad).toFloat().coerceIn(-1f, 1f)
+        }
+        val rnbInfo = TrackAnalyzer(sr).apply { feed(sparseRnb) }.finish()
+        assertTrue("Sparse 63 BPM R&B ballad must resolve to ~63 BPM, not 126 (got ${rnbInfo.bpm})", rnbInfo.bpm in 61f..65f)
+    }
+
+    @Test fun autoGainReplayGainMatchesLoudnessAcrossTransitionWithin25Db() {
+        val sr = 44_100
+        val seconds = 12
+        val frames = sr * seconds
+        // Track A: quiet -14 dBFS RMS (~0.28 peak sine); Track B: hot -6 dBFS RMS (~0.71 peak sine).
+        val quietTrack = FloatArray(frames) { i -> (0.28 * sin(2.0 * PI * 220.0 * i / sr)).toFloat() }
+        val hotTrack = FloatArray(frames) { i -> (0.71 * sin(2.0 * PI * 220.0 * i / sr)).toFloat() }
+        val infoA = TrackAnalyzer(sr).apply { feed(quietTrack) }.finish()
+        val infoB = TrackAnalyzer(sr).apply { feed(hotTrack) }.finish()
+        assertTrue("Quiet track gets positive replayGainDb (${infoA.replayGainDb})", infoA.replayGainDb > 1.5f)
+        assertTrue("Hot track gets negative replayGainDb (${infoB.replayGainDb})", infoB.replayGainDb < -1.5f)
+
+        // Render both through DjDsp with their replayGainDb trims and compare steady-state RMS.
+        val dspA = DjDsp(sr, 1)
+        val dspB = DjDsp(sr, 1)
+        val outA = quietTrack.copyOf()
+        val outB = hotTrack.copyOf()
+        dspA.process(outA, frames, DjFxParams(trim = infoA.replayGainDb))
+        dspB.process(outB, frames, DjFxParams(trim = infoB.replayGainDb))
+        assertTrue("All Auto-Gain samples finite and bounded", outA.all { it.isFinite() && abs(it) <= 1.0f } && outB.all { it.isFinite() && abs(it) <= 1.0f })
+        fun rmsDb(x: FloatArray): Double {
+            var s = 0.0
+            val start = sr * 3
+            for (i in start until x.size) s += x[i] * x[i]
+            return 10.0 * kotlin.math.log10(s / (x.size - start) + 1e-9)
+        }
+        val diffDb = abs(rmsDb(outA) - rmsDb(outB))
+        assertTrue("Auto-Gain must match -14 dBFS and -6 dBFS tracks within <= 2.5 dB (diff=$diffDb dB)", diffDb <= 2.5)
+    }
 }

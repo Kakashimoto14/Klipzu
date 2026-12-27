@@ -235,7 +235,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private var targetMidDb = 0.0
     private var targetHighDb = 0.0
     private var eqInit = false
-    private val eqStepAlpha = (1.0 - exp(-32.0 / (0.014 * sampleRate)))
+    private val eqStepAlpha = (1.0 - exp(-32.0 / (0.022 * sampleRate)))
     private val echoGlide = (1.0 - exp(-1.0 / (0.10 * sampleRate))).toFloat()
 
     /** True once every FX smoother, filter, delay tail, and unit has settled to silence. */

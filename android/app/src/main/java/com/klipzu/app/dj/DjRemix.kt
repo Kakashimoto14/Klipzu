@@ -54,6 +54,10 @@ class SongParts(
     /** Normalized half-beat center-vocal envelope (0f..1f) starting at [firstBeatMs]. */
     private val halfBeatVocals: FloatArray = FloatArray(0),
     private val firstBeatMs: Float = 0f,
+    /** Per-bar normalized bass energy (0f..1f) for smart rhythmic mix-in cueing. */
+    private val barBass: FloatArray = FloatArray(0),
+    /** Per-bar composite turnaround score (0f..1f): bass delta + spectral flux + onset change + vocal dip. */
+    private val barTurnarounds: FloatArray = FloatArray(0),
 ) {
     /** 8 bars. [energy] and [bass]: 0f..1f, next to the fullest parts of this song. [steady]: the beats are where they were counted. [midRatio]: vocal-band share (0f..1f). */
     class Phrase(
@@ -228,6 +232,84 @@ class SongParts(
         return at
     }
 
+    /** Candidate bar boundary ranked for track-level [PerformanceScript] planning. */
+    data class TurnaroundBar(
+        val bar: Int,
+        val atMs: Float,
+        val score: Float,
+        val event: MusicalEvent,
+        val hasVocalBeforeBeat1: Boolean,
+    )
+
+    /**
+     * Smart Mix-In Cue: first punchy rhythmic beat bar (with real bass presence, skipping beatless ambient intros),
+     * or 8-16 beats before the first strong drop.
+     */
+    val mixInMs: Float = run {
+        if (bars.isNotEmpty() && barBass.size == bars.size) {
+            val firstPunchy = (0..min(dropBar, bars.lastIndex)).firstOrNull { n ->
+                bars[n] >= 0.34f && barBass[n] >= 0.28f
+            }
+            if (firstPunchy != null) {
+                val cue = barAt(firstPunchy).coerceAtLeast(0f)
+                val maxLead = (drop - 32 * beat).coerceAtLeast(0f)
+                if (cue >= maxLead) cue else startBefore(16).toFloat()
+            } else startBefore(16).toFloat()
+        } else startBefore(16).toFloat()
+    }
+
+    /** Smart Mix-Out Cue aligned to the strongest musical exit phrase inside the user's play budget. */
+    fun mixOutMs(playBudgetMs: Long, songMs: Long, mixMs: Long): Long = end(playBudgetMs, songMs, mixMs)
+
+    /**
+     * Ranks 16-beat or 32-beat bar boundaries inside `[fromMs, toMs]` by composite Turnaround Score
+     * (`bassBandDelta + spectralFluxChange + drumOnsetChange + vocalDipBonus`) so brick-walled party tracks
+     * still find real musical turnarounds instead of going dead silent.
+     */
+    fun turnaroundBars(fromMs: Float, toMs: Float, stepBeats: Int = PHRASE): List<TurnaroundBar> {
+        if (beat <= 0f || toMs - fromMs < 8f * beat) return emptyList()
+        val step = if (stepBeats <= 16) 16 else PHRASE
+        val stepMs = step * beat
+        val startIdx = kotlin.math.ceil(((fromMs + 4f * beat) - drop) / stepMs).toInt()
+        val endIdx = kotlin.math.floor(((toMs - 4f * beat) - drop) / stepMs).toInt()
+        if (endIdx < startIdx) return emptyList()
+        val out = ArrayList<TurnaroundBar>()
+        for (k in startIdx..endIdx) {
+            val atMs = drop + k * stepMs
+            if (atMs <= fromMs + 3f * beat || atMs >= toMs - 3f * beat) continue
+            val barNum = kotlin.math.round((atMs - drop) / (4f * beat)).toInt()
+            val barIdx = dropBar + barNum
+            val phraseIdx = kotlin.math.floor((atMs - drop) / (PHRASE * beat)).toInt() - 1
+            val rawEvent = eventAt(phraseIdx)
+            val hasProfile = halfBeatVocals.isNotEmpty()
+            val earlyV = if (hasProfile) meanVocal(atMs - 4f * beat, atMs - 1f * beat) else -1f
+            val endV = if (hasProfile) meanVocal(atMs - 1f * beat, atMs) else -1f
+            val nextV = if (hasProfile) meanVocal(atMs, atMs + 1f * beat) else -1f
+            val pocketV = if (hasProfile) meanVocal(atMs - 8f * beat, atMs) else -1f
+            val barEvent = when {
+                rawEvent == MusicalEvent.PRE_DROP -> MusicalEvent.PRE_DROP
+                hasProfile && earlyV >= 0.48f && endV <= earlyV * 0.68f && endV < 0.46f -> MusicalEvent.VOCAL_END
+                (hasProfile && endV >= 0.50f && nextV >= 0.44f) || rawEvent == MusicalEvent.MID_VOCAL -> MusicalEvent.MID_VOCAL
+                hasProfile && pocketV in 0f..0.34f && endV < 0.38f && beatSure >= 0.62f -> MusicalEvent.INSTRUMENTAL_POCKET
+                rawEvent == MusicalEvent.INSTRUMENTAL_POCKET -> MusicalEvent.INSTRUMENTAL_POCKET
+                else -> MusicalEvent.NONE
+            }
+            val baseTurn = barTurnarounds.getOrElse(barIdx) { 0.35f }
+            val eventBonus = when (barEvent) {
+                MusicalEvent.PRE_DROP -> 0.45f
+                MusicalEvent.VOCAL_END -> 0.28f
+                MusicalEvent.INSTRUMENTAL_POCKET -> 0.22f
+                MusicalEvent.MID_VOCAL -> 0.10f
+                MusicalEvent.NONE -> 0.05f
+            }
+            val phraseAlignBonus = if (barNum.mod(8) == 0) 0.15f else 0.05f
+            val score = (baseTurn + eventBonus + phraseAlignBonus).coerceIn(0f, 1.5f)
+            val hasVocal = if (hasProfile) meanVocal(atMs - 2.5f * beat, atMs - 0.25f * beat) >= 0.48f else phrase(phraseIdx)?.vocal == true
+            out += TurnaroundBar(barNum, atMs, score, barEvent, hasVocal)
+        }
+        return out
+    }
+
     /** Where to begin the mix into the next song: after about [ms], at the end of a phrase, and before the song ends. */
     fun end(ms: Long, songMs: Long, mixMs: Long): Long {
         val last = over(songMs) - mixMs - 3_000
@@ -364,13 +446,31 @@ class SongParts(
             }
             val steadyFrac = if (builtPhrases.isEmpty()) 0f else builtPhrases.count { it.steady }.toFloat() / builtPhrases.size
             val effectiveBeatSure = if (info.bpm <= 0f) 0f else min(info.beatSure, (0.35f + 0.65f * steadyFrac).coerceIn(0f, 1f))
+            val barCount = (beats - at % 4) / 4
+            val barEnergyArr = FloatArray(barCount) { mean(at % 4 + it * 4, at % 4 + it * 4 + 4) / full }
+            val barBassArr = FloatArray(barCount) { lowMean(at % 4 + it * 4, at % 4 + it * 4 + 4) / low }
+            val barMidArr = FloatArray(barCount) { idx ->
+                val b0 = at % 4 + idx * 4
+                if (hasMids) ((mids[b0 + 4] - mids[b0]) / 4f / 255f).coerceIn(0f, 1f) else 0f
+            }
+            val barTurnArr = FloatArray(barCount) { idx ->
+                if (idx == 0 || idx >= barCount) 0.25f else {
+                    val bassDelta = abs(barBassArr[idx] - barBassArr[idx - 1])
+                    val fluxDelta = abs(barEnergyArr[idx] - barEnergyArr[idx - 1]) + abs(barMidArr[idx] - barMidArr[idx - 1])
+                    val onsetStep = (barEnergyArr[idx] - barEnergyArr[idx - 1]).coerceAtLeast(0f) * 0.8f
+                    val vocalDip = (barMidArr[idx - 1] - barMidArr[idx]).coerceAtLeast(0f) * 0.6f
+                    (0.20f + 0.55f * bassDelta + 0.45f * fluxDelta + 0.45f * onsetStep + vocalDip).coerceIn(0f, 1f)
+                }
+            }
             return SongParts(
                 first + at * beat, beat, before, builtPhrases,
-                FloatArray((beats - at % 4) / 4) { mean(at % 4 + it * 4, at % 4 + it * 4 + 4) / full }, at / 4,
+                barEnergyArr, at / 4,
                 beatSure = effectiveBeatSure,
                 phraseSure = phraseSure,
                 halfBeatVocals = halfBeatVocals,
                 firstBeatMs = first,
+                barBass = barBassArr,
+                barTurnarounds = barTurnArr,
             )
         }
 
@@ -414,6 +514,10 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     WORD_ECHO_OUT(R.string.dj_now_word_echo_out, true),
     /** Pioneer DJM Space + Dub Echo washout into the incoming track's drop (works across big tempo jumps). */
     WASH_OUT(R.string.dj_now_wash_out, true),
+    /** Quantized 4->2->1->1/2 beat loop roll + rising HPF + 0.25-beat dead-stop breath into Deck B's native Beat 1 drop. */
+    LOOP_ROLL_DROP(R.string.dj_now_loop_roll_drop, true),
+    /** 4-beat groove loop on Deck A with Key Lock ON ramping smoothly into Deck B's tempo across 8 beats -> Beat-1 bass swap. */
+    TEMPO_RAMP_BRIDGE(R.string.dj_now_tempo_ramp_bridge, false),
     /** The old record is stopped by hand and the new song drops. */
     STOP(R.string.dj_now_record_stop, true),
     /** The old song stops dead on the beat with an echo, and the new one drops. */
@@ -424,7 +528,11 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     SPIN(R.string.dj_now_spin, true);
 
     /** How long it takes at most, in beats. Half a minute of quick cuts would be tiring. */
-    val beats get() = when (this) { SLAM, ECHO, SPIN, STOP, WASH_OUT, WORD_ECHO_OUT -> 8; BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP -> 16; else -> 64 }
+    val beats get() = when (this) {
+        SLAM, ECHO, SPIN, STOP, WASH_OUT, WORD_ECHO_OUT, LOOP_ROLL_DROP -> 8
+        BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP, TEMPO_RAMP_BRIDGE -> 16
+        else -> 64
+    }
 
     /** The hands on the old song, [b] beats into a mix of [len]. */
     fun old(b: Float, len: Float): DjRide {
@@ -433,13 +541,19 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         if (b >= len) return when (this) {
             WASH_OUT -> DjRide(cut = 1f, echo = 0.65f, reverb = 0.72f, unit = DjUnit.SPACE, unitAmount = 0.75f, ringOut = true)
             WORD_ECHO_OUT -> DjRide(cut = 1f, echo = 0.68f, reverb = 0.48f, unit = DjUnit.DUB_ECHO, unitAmount = 0.62f, ringOut = true)
-            DROP_SWAP, MASHUP_DROP -> DjRide(cut = 1f, echo = 0.55f, unit = DjUnit.DUB_ECHO, unitAmount = 0.50f, ringOut = true)
+            DROP_SWAP, MASHUP_DROP, LOOP_ROLL_DROP -> DjRide(cut = 1f, echo = 0.55f, unit = DjUnit.DUB_ECHO, unitAmount = 0.50f, ringOut = true)
             else -> DjRide(cut = 1f, echo = if (this == SLAM || this == ECHO || this == BUILD) 0.6f else 0f, ringOut = true)
         }
         return when (this) {
             BLEND -> DjRide(bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.42f) 0.28f else 1f, cut = fade(late))
             FILTER -> DjRide(filter = 0.1f + 0.7f * x, bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.45f) 0.28f else 1f, cut = fade(late))
             LOOP -> DjRide(filter = 0.05f + 0.55f * x, bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.45f) 0.28f else 1f, cut = fade(late))
+            TEMPO_RAMP_BRIDGE -> DjRide(
+                filter = 0.04f + 0.40f * x,
+                bassOut = if (x >= 0.5f) 1f else 0f,
+                stemVocal = if (x >= 0.45f) 0.28f else 1f,
+                cut = fade(late),
+            )
             MASHUP_DROP -> {
                 // Ride Deck A's isolated vocal cleanly over Deck B's incoming drums/music, then throw echo on final beat.
                 val left = len - b
@@ -459,6 +573,15 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
                     bassOut = if (left <= 4f) 1f else 0f,
                     echo = if (left < 1f) 0.45f else 0f,
                     cut = if (left <= 0.22f) 0.80f else 0f,
+                )
+            }
+            LOOP_ROLL_DROP -> {
+                val left = len - b
+                DjRide(
+                    filter = 0.08f + 0.68f * x,
+                    bassOut = if (left <= 4f) 1f else 0f,
+                    echo = if (left <= 1.0f) 0.48f else 0f,
+                    cut = if (left <= 0.25f) 0.84f else 0f,
                 )
             }
             CHOP -> DjRide(cut = if (chopped(b, len)) 1f else 0f)
@@ -535,6 +658,12 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         return when (this) {
             BLEND -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
             LOOP -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
+            TEMPO_RAMP_BRIDGE -> DjRide(
+                // Wait cleanly while Deck A's 4-beat loop finishes ramping (first half), then enter cleanly with Beat-1 bass swap!
+                cut = if (x < 0.5f) 1f else fade(1f - ((x - 0.5f) * 2.5f).coerceIn(0f, 1f)),
+                bassOut = if (x < 0.5f) 1f else 0f,
+                stemVocal = if (x < 0.65f) 0.25f else 1f,
+            )
             FILTER -> DjRide(cut = open, filter = -0.8f * (1f - x / 0.5f).coerceAtLeast(0f), bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
             MASHUP_DROP -> DjRide(
                 // Incoming beat/bass/music enters at full groove while Deck B vocals stay tucked until the Beat-1 drop.
@@ -547,7 +676,7 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
             CHOP -> DjRide(cut = if (chopped(b, len)) 0f else 1f)
             // The bass stays with the old song until the drop.
             SCRATCH -> if (len - b <= SCRATCH_BEATS) DjRide(bassOut = 0.6f) else DjRide(cut = 1f)
-            BUILD, DROP_SWAP, WORD_ECHO_OUT, WASH_OUT, SLAM, ECHO, SPIN, STOP -> DjRide(cut = 1f)
+            BUILD, DROP_SWAP, LOOP_ROLL_DROP, WORD_ECHO_OUT, WASH_OUT, SLAM, ECHO, SPIN, STOP -> DjRide(cut = 1f)
         }
     }
 
@@ -565,6 +694,9 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         // Loops of 4, 2, 1, a half and a quarter beat.
         BUILD -> if (len < 16f) listOf(Triple(len - 4, len - 2, 1f), Triple(len - 2, len, 0.5f))
         else listOf(Triple(len - 16, len - 8, 4f), Triple(len - 8, len - 4, 2f), Triple(len - 4, len - 2, 1f), Triple(len - 2, len - 1, 0.5f), Triple(len - 1, len, 0.25f))
+        LOOP_ROLL_DROP -> if (len >= 8f) listOf(Triple(len - 8, len - 4, 2f), Triple(len - 4, len - 2, 1f), Triple(len - 2, len - 0.5f, 0.5f))
+        else listOf(Triple(len - 4, len - 2, 1f), Triple(len - 2, len - 0.5f, 0.5f))
+        TEMPO_RAMP_BRIDGE -> listOf(Triple(0f, (len * 0.5f).coerceAtLeast(4f), 4f))
         LOOP -> listOf(Triple(0f, len, 4f))
         else -> emptyList()
     }
@@ -581,6 +713,8 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
 /** Little remixes inside a song. Each starts [from] beats into a phrase and is over when the next phrase begins. */
 enum class Trick(val label: Int, val button: Int, val from: Float) {
     BASS_DROP(R.string.dj_now_bass, R.string.dj_trick_bass, 28f),
+    /** Class A Vocal-Safe club move: 2-beat Low EQ kill on Beats 3-4 -> slam back to 0 dB on Beat 1. */
+    BASS_CUT(R.string.dj_now_bass_cut, R.string.dj_now_bass_cut, 30f),
     RISE(R.string.dj_now_rise, R.string.dj_trick_rise, 24f),
     FILTER_ROLL(R.string.dj_now_filter_roll, R.string.dj_unit_filter_roll, 24f),
     DUB_ECHO(R.string.dj_now_dub_echo, R.string.dj_unit_dub_echo, 28f),
@@ -607,10 +741,18 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
     /** Auto DJ Aggressive signature: 2-beat isolated vocal flash before slamming back in on Beat 1. */
     ACAPELLA_FLASH(R.string.dj_now_acapella_flash, R.string.dj_now_acapella_flash, 30f);
 
+    /** Safety classification separating Vocal-Safe club moves from Vocal-Sensitive turntablist cuts. */
+    enum class SafetyClass { VOCAL_SAFE, VOCAL_SENSITIVE }
+
+    val safetyClass: SafetyClass get() = when (this) {
+        SCRATCH, CUTS, JUGGLE, STUTTER, STOP, REVERSE, REPLAY -> SafetyClass.VOCAL_SENSITIVE
+        else -> SafetyClass.VOCAL_SAFE
+    }
+
     companion object {
-        /** For the buttons: keeps existing user-facing Tricks intact (ACAPELLA_FLASH is an Auto DJ Aggressive move). */
+        /** For the buttons: keeps existing user-facing Tricks intact (ACAPELLA_FLASH and BASS_CUT are Auto DJ moves). */
         val shown = listOf(FILTER_ROLL, DUB_ECHO, CUTS, SCRATCH, JUGGLE, STOP, REVERSE, REPLAY)
-            .let { it + (entries - it.toSet() - ACAPELLA_FLASH) }
+            .let { it + (entries - it.toSet() - ACAPELLA_FLASH - BASS_CUT) }
     }
 
     /** Whether it has to be played from its very beginning to make sense. */
@@ -627,6 +769,7 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         val left = SongParts.PHRASE - beat
         return when (this) {
             BASS_DROP -> DjRide(filter = 0.05f + 0.3f * x, bassOut = 1f)
+            BASS_CUT -> DjRide(bassOut = 1f, filter = 0.04f)
             SWEEP -> if (aggressive) {
                 // Vocal Tension Throw combo: HPF rise across Beats 1-3 + DUB_ECHO vocal throw on Beat 3-4 -> Beat-1 slam.
                 if (left <= 1.5f) DjRide(filter = 0.45f, echo = 0.52f, unit = DjUnit.DUB_ECHO, unitAmount = 0.55f, ringOut = left <= 0.5f)

@@ -45,8 +45,11 @@ class TrackInfo(
     /** Hardly any bass at all, like the sound of a video taken with a phone. */
     val thin: Boolean get() = depth < THIN
 
-    /** Brings every song to the same loudness, in dB. */
+    /** Brings every song to the same loudness, in dB (clamped -6..+6 dB). */
     val trim: Float get() = if (loudness == 0f) 0f else (EVEN - loudness).coerceIn(-6f, 6f)
+
+    /** Per-track Auto-Gain ReplayGain trim in dB so Deck A and Deck B match perceived loudness. */
+    val replayGainDb: Float get() = trim
 
     companion object {
         const val PEAKS_PER_SECOND = 50
@@ -192,13 +195,23 @@ class TrackAnalyzer(private val sampleRate: Int) {
         )
     }
 
-    /** Quiet intros and breaks don't count. */
+    /** Integrated active-section RMS loudness (dBFS), ignoring silent intros/outros and single spikes. */
     private fun loudness(): Float {
         if (power.size == 0) return 0f
-        val gate = power.max() / 10
-        var sum = 0.0; var n = 0
-        for (i in 0 until power.size) if (power[i] >= gate) { sum += power[i]; n++ }
-        return (10 * ln(sum / n + 1e-9) / ln(10.0)).toFloat()
+        val gate = power.max() * 0.04f
+        val active = FloatArray(power.size)
+        var n = 0
+        for (i in 0 until power.size) {
+            val v = power[i]
+            if (v >= gate) active[n++] = v
+        }
+        if (n == 0) return 0f
+        active.sort(0, n)
+        val lo = (n * 0.25f).toInt().coerceIn(0, n - 1)
+        val hi = (n * 0.95f).toInt().coerceIn(lo + 1, n)
+        var sum = 0.0
+        for (i in lo until hi) sum += active[i]
+        return (10 * ln(sum / (hi - lo) + 1e-9) / ln(10.0)).toFloat()
     }
 
     private fun squeeze(v: Floats, top: Float): ByteArray {
@@ -282,15 +295,39 @@ class TrackAnalyzer(private val sampleRate: Int) {
             if (s > sharpest) { sharpest = s; exact = b }
             b += 0.02
         }
-        // Half-time groove check: if a slow R&B / ballad track (>= 122 BPM) has kicks strongly alternating
-        // on beats 1 & 3 (with weak kicks on 2 & 4), report its true felt half-time BPM (61-74 BPM).
+        // Two-way octave check using onset density + mid/high subdivision energy:
+        // 1) Downward halving (122..148 BPM -> 61..74 BPM): only halve sparse slow R&B ballads where kicks
+        //    strongly alternate AND high/mid subdivisions between beats are sparse (never halve dense party tracks).
+        // 2) Upward promotion (58..85 BPM -> 116..170 BPM): if raw autocorrelation picked half-tempo (e.g. 76.8 BPM
+        //    for a dense 153.6 BPM party/rock track), promote to 2*bpm when strong mid/high subdivisions fill the bar.
+        val subEnv = FloatArray(n) { 0.55f * mid[it] + 0.45f * high[it] }
         if (exact in 122.0..148.0) {
             val half = exact / 2.0
             val lowHalf = fold(low, half)
             val topIdx = lowHalf.indices.maxBy { lowHalf[it] }
             val oppIdx = (topIdx + BINS / 2) % BINS
-            if (lowHalf[topIdx] > 0.0 && lowHalf[oppIdx] < lowHalf[topIdx] * 0.42) {
+            val subHalf = fold(subEnv, half)
+            val subTop = subHalf.max().coerceAtLeast(1e-9)
+            val q1 = (topIdx + BINS / 4) % BINS
+            val q3 = (topIdx + 3 * BINS / 4) % BINS
+            val sparseSub = 0.5 * (subHalf[q1] + subHalf[q3]) < subTop * 0.46
+            if (lowHalf[topIdx] > 0.0 && lowHalf[oppIdx] < lowHalf[topIdx] * 0.42 && sparseSub) {
                 exact = half
+            }
+        } else if (exact in 58.0..85.0 && exact * 2.0 <= MAX_BPM) {
+            val onFold = fold(on, exact)
+            val topO = onFold.indices.maxBy { onFold[it] }
+            val oppO = (topO + BINS / 2) % BINS
+            val subFold = fold(subEnv, exact)
+            val subTop = subFold.max().coerceAtLeast(1e-9)
+            val q1 = (topO + BINS / 4) % BINS
+            val q3 = (topO + 3 * BINS / 4) % BINS
+            val strongHalfBeat = onFold[topO] > 0.0 && onFold[oppO] >= onFold[topO] * 0.62
+            val denseSub = 0.5 * (subFold[q1] + subFold[q3]) >= subTop * 0.42
+            val doubleLag = hopRate * 60.0 / (exact * 2.0)
+            val baseLag = hopRate * 60.0 / exact
+            if (strongHalfBeat && denseSub && at(doubleLag) >= 0.20 * at(baseLag)) {
+                exact *= 2.0
             }
         }
         // Music made on a computer has a whole tempo.

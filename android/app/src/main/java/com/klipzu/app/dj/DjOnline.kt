@@ -797,6 +797,7 @@ class DjOnline(
                         // One download that hangs must not keep the others waiting.
                         val track = withTimeoutOrNull(FETCH_MS) { fetch(c.song, video, { c.percent = it }, true) } ?: error(app.getString(R.string.dj_slow_internet))
                         mixer.queue += track
+                        mixer.optimizeQueue()
                         good += c.song
                         played[c.song.url] = track
                         if (star == null || c.song.url == star?.url) starters.add(wish, video, c.song)
