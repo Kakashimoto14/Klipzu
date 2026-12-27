@@ -479,7 +479,11 @@ class DjMixer(
         val kit = pads.kit ?: DrumKit.synth()
         for (d in decks) {
             d.processor.beatGroove = if (d === lead && fade == null && trick != Trick.DRUMS) {
-                DjAudioProcessor.BeatGroove(d.beatLength, d.parts?.drop ?: d.beatMs, d.style, kit)
+                DjAudioProcessor.BeatGroove(
+                    d.beatLength, d.parts?.drop ?: d.beatMs, d.style, kit,
+                    aggressive = energy == DjEnergy.AGGRESSIVE,
+                    trackBassShare = d.info()?.let(DjStyle::bassShare) ?: 0.65f,
+                )
             } else null
         }
     }
@@ -1169,10 +1173,18 @@ class DjMixer(
         // At most 1 build-up FX + at most 1 Beat-1 drop impact per transition (never stacked).
         val trPads = if (auto) brain.transitionPads(to.style, mix, now(), jokes, beat) else DjBrain.TransitionPads(null, null)
         val buildUpPcm = trPads.buildUp?.let(pads::pcm)
+        val buildHits = buildList {
+            buildUpPcm?.let { add(riseTo(f.end, begin, it)) }
+            if (auto && energy == DjEnergy.AGGRESSIVE && mix == Mix.BUILD && trPads.buildUp != PartySfxBoard.Pad.DRUM_ROLL && from.style.tier != DjStyle.Tier.CALM) {
+                val kit = pads.kit ?: DrumKit.synth()
+                val snareBeats = min(8, beats.toInt())
+                addAll(kit.snareBuild(f.end - snareBeats * beat, beat, snareBeats, to.style))
+            }
+        }
         from.plan = DjPlan(
             begin, f.end,
             rolls = mix?.loops(beats).orEmpty().map { (a, b, long) -> DjPlan.Roll(begin + a * beat, begin + b * beat, long * beat) },
-            hits = listOfNotNull(buildUpPcm?.let { riseTo(f.end, begin, it) }),
+            hits = buildHits,
             spinAt = if (mix == Mix.SPIN) f.end - Ending.SPIN.ms else -1f,
             moves = mix?.oldMoves(begin, beat, beats).orEmpty(),
             cuts = turns.map { begin + it * beat }, after = ofOld(beats),
@@ -1301,8 +1313,21 @@ class DjMixer(
         trick = t; trickDeck = d; trickAuto = auto
         trickFrom = to - t.beats * beat
         trickTo = to + t.tail * beat
-        d.plan = t.plan(to, beat, hits, pads.kit, pads.pcm(PartySfxBoard.Pad.RISER), pads.voices.randomOrNull(random), random, d.style)
-        Log.i("KlipzuDj", "trick $t until ${to.toLong()} ms${if (hits.isEmpty()) "" else ", with a shout"}")
+        val aggressive = energy == DjEnergy.AGGRESSIVE
+        val bassShare = d.info()?.let(DjStyle::bassShare) ?: 0.65f
+        val extraHits = if (aggressive && d.style.tier != DjStyle.Tier.CALM && (t == Trick.ACAPELLA_FLASH || t == Trick.STUTTER)) {
+            val kit = pads.kit ?: DrumKit.synth()
+            hits + listOf(
+                DjPlan.Hit(to, kit.kick, 0.44f),
+                DjPlan.Hit(to, kit.crash, 0.34f),
+            )
+        } else hits
+        d.plan = t.plan(
+            to, beat, extraHits, pads.kit, pads.pcm(PartySfxBoard.Pad.RISER),
+            pads.voices.randomOrNull(random), random, d.style,
+            aggressive = aggressive, trackBassShare = bassShare,
+        )
+        Log.i("KlipzuDj", "trick $t until ${to.toLong()} ms${if (extraHits.isEmpty()) "" else ", with impact"}")
     }
 
     private fun stepTrick() {

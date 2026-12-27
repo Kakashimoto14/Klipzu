@@ -479,4 +479,30 @@ class DjSoundTest {
         // Max single-sample delta of a 0.5-amp 1 kHz sine at 44.1 kHz is ~0.071; a hard step click would exceed 0.25.
         assertTrue("Stem ducking must ramp smoothly without click (maxJump=$maxJump)", maxJump < 0.14f)
     }
+
+    @Test fun peakBeatOneSlamStaysCleanlyBoundedUnderPeakLimiter() {
+        val sr = 44_100
+        val frames = 4_096
+        val dsp = DjDsp(sr, 2)
+        // Hot stereo track + hot DrumKit kick + crash + SUB_DROP slam overlay
+        val buf = FloatArray(frames * 2) { i ->
+            val t = (i / 2).toDouble() / sr
+            (0.85 * sin(2.0 * PI * 60.0 * t) + 0.45 * sin(2.0 * PI * 1_000.0 * t)).toFloat()
+        }
+        val kit = com.klipzu.app.dj.DrumKit.synth()
+        val extra = FloatArray(frames) { i ->
+            val k = if (i < kit.kick.size) kit.kick[i] * 0.94f else 0f
+            val c = if (i < kit.crash.size) kit.crash[i] * 0.38f else 0f
+            val sub = (0.55 * sin(2.0 * PI * 50.0 * i / sr)).toFloat()
+            k + c + sub
+        }
+        // First half: Acapella Flash; second half: Beat-1 slam back to unity with full overlay!
+        val flashRide = com.klipzu.app.dj.Trick.ACAPELLA_FLASH.ride(30.5f, aggressive = true)
+        dsp.process(buf, frames / 2, flashRide.on(DjFxParams(bassBoost = 0.6f)), null)
+        val slamSlice = buf.copyOfRange(frames, frames * 2)
+        dsp.process(slamSlice, frames / 2, DjFxParams(bassBoost = 0.6f), extra.copyOfRange(0, frames / 2))
+        assertTrue("All Beat-1 slam samples must be finite", slamSlice.all { it.isFinite() })
+        val peak = slamSlice.maxOf { abs(it) }
+        assertTrue("PeakLimiter must bound Beat-1 slam cleanly (peak=$peak)", peak <= 1.0f && peak > 0.3f)
+    }
 }

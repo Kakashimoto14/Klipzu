@@ -271,4 +271,86 @@ class DjPlanTest {
         val heavyKick = heavyHits.first { it.pcm === kit.kick }.gain
         assertTrue("bass-heavy track ducks layered kick ($heavyKick < $thinKick)", heavyKick < thinKick)
     }
+
+    @Test fun aggressiveGrooveFiresShowstopperCombosAcapellaFlashAndMashupDrop() {
+        // 63 BPM vocal-rich R&B track (e.g., SWV Weak): 20 eight-bar phrases.
+        val beatMs = 60_000f / 63f
+        val vocalPhrases = List(20) { i ->
+            SongParts.Phrase(
+                energy = if (i % 3 == 0) 0.88f else 0.78f,
+                bass = 0.72f,
+                steady = true,
+                midRatio = if (i % 2 == 0) 0.78f else 0.64f,
+                trackMedianMid = 0.65f,
+            )
+        }
+        val parts = SongParts(0f, beatMs, before = 0, phrases = vocalPhrases)
+        val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(19)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        val fired = ArrayList<Trick>()
+        for (p in 0 until 19) {
+            val idea = brain.idea(parts, p, com.klipzu.app.dj.DjStyle.RNB, p * 30_476L, jokes = false)
+            if (idea != null) fired += idea.trick
+        }
+        assertTrue("Aggressive R&B should fire on >=65% of phrases (${fired.size}/19)", fired.size >= 12)
+        assertTrue("Aggressive vocal-rich R&B should trigger ACAPELLA_FLASH ($fired)", Trick.ACAPELLA_FLASH in fired)
+        // Verify 2-deep variety: no consecutive identical tricks.
+        for (i in 1 until fired.size) {
+            assertFalse("No back-to-back duplicate trick at $i: ${fired[i]}", fired[i] == fired[i - 1])
+        }
+
+        // Verify showstopper transition playbooks (including MASHUP_DROP, never plain BLEND) & 2-deep variety.
+        val mixes = (0 until 30).map { brain.mix(com.klipzu.app.dj.DjStyle.RNB, com.klipzu.app.dj.DjStyle.RNB, together = true, keysFit = true) }
+        assertTrue("Aggressive GROOVE must use MASHUP_DROP ($mixes)", com.klipzu.app.dj.Mix.MASHUP_DROP in mixes)
+        assertFalse("Aggressive GROOVE must not fall back to plain BLEND", com.klipzu.app.dj.Mix.BLEND in mixes)
+        for (i in 1 until mixes.size) {
+            assertFalse("No back-to-back duplicate mix playbook at $i: ${mixes[i]}", mixes[i] == mixes[i - 1])
+        }
+
+        // Verify CALM stays calm and SMOOTH stays smooth.
+        val calmMixes = (0 until 20).map { brain.mix(com.klipzu.app.dj.DjStyle.JAZZ, com.klipzu.app.dj.DjStyle.JAZZ, together = true, keysFit = true) }
+        assertTrue("CALM must stay gentle", calmMixes.all { it in listOf(com.klipzu.app.dj.Mix.BLEND, com.klipzu.app.dj.Mix.FILTER) })
+        brain.energy = com.klipzu.app.dj.DjEnergy.SMOOTH
+        val smoothMixes = (0 until 20).map { brain.mix(com.klipzu.app.dj.DjStyle.RNB, com.klipzu.app.dj.DjStyle.RNB, together = true, keysFit = true) }
+        assertFalse("SMOOTH must never pick MASHUP_DROP", com.klipzu.app.dj.Mix.MASHUP_DROP in smoothMixes)
+
+        // Verify Aggressive DrumKit presence boost & escalating snareBuild.
+        val kit = com.klipzu.app.dj.DrumKit.synth()
+        val politeKick = kit.pattern(0f, beatMs, 8, com.klipzu.app.dj.DjStyle.RNB, aggressive = false).first { it.pcm === kit.kick }.gain
+        val aggKick = kit.pattern(0f, beatMs, 8, com.klipzu.app.dj.DjStyle.RNB, aggressive = true).first { it.pcm === kit.kick }.gain
+        assertTrue("Aggressive DrumKit must be hotter ($aggKick > $politeKick)", aggKick > politeKick)
+        val build = kit.snareBuild(0f, 500f, 8, com.klipzu.app.dj.DjStyle.EDM)
+        assertTrue("snareBuild produces escalating hits before dead-stop", build.size >= 10 && build.all { it.at < 3_800f })
+    }
+
+    @Test fun timeCappedCooldownsKeepSlow63BpmHypedWhileBlockingStackingAndMemeLeaks() {
+        val slowBeatMs = 60_000f / 63f // 952.38 ms/beat; 8 bars = 30.5s, capped to <= 20s in Aggressive.
+        val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(11)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        var firstAt = -1L
+        for (t in 100_000L..400_000L step 25_000L) {
+            if (brain.shout(com.klipzu.app.dj.DjStyle.RNB, t, jokes = false, drop = true, beatMs = slowBeatMs) != null) {
+                firstAt = t; break
+            }
+        }
+        assertTrue("Aggressive slow R&B shout should fire", firstAt > 0L)
+        // 10s later (< 20s cap): blocked.
+        assertEquals(null, brain.shout(com.klipzu.app.dj.DjStyle.RNB, firstAt + 10_000L, jokes = false, drop = true, beatMs = slowBeatMs))
+        // 21s later (> 20s cap even though 8 bars is 30.5s): allowed to fire again!
+        var secondFired = false
+        for (attempt in 0 until 20) {
+            val s = brain.shout(com.klipzu.app.dj.DjStyle.RNB, firstAt + 21_000L + attempt * 100L, jokes = false, drop = true, beatMs = slowBeatMs)
+            if (s != null) {
+                assertFalse("jokes=false must never fire meme pad", s in com.klipzu.app.dj.DjBrain.funny)
+                secondFired = true; break
+            }
+        }
+        assertTrue("Time-capped 20s cooldown must allow 2nd hype accent on 63 BPM track", secondFired)
+
+        // Every Aggressive CLUB/GROOVE transition gets exactly 1 build FX + 1 Beat-1 drop impact (never meme when jokes=false).
+        for (style in listOf(com.klipzu.app.dj.DjStyle.EDM, com.klipzu.app.dj.DjStyle.RNB)) {
+            val tr = brain.transitionPads(style, com.klipzu.app.dj.Mix.MASHUP_DROP, 600_000L, jokes = false, beatMs = slowBeatMs)
+            assertTrue("$style Aggressive transition must include 1 build FX", tr.buildUp != null)
+            assertTrue("$style Aggressive transition must include 1 Beat-1 drop impact", tr.dropImpact != null)
+            assertFalse("$style jokes=false must never fire meme pad", tr.dropImpact in com.klipzu.app.dj.DjBrain.funny)
+        }
+    }
 }

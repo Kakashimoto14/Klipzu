@@ -517,6 +517,8 @@ class DjAudioProcessor : BaseAudioProcessor() {
         val style: DjStyle,
         val kit: DrumKit,
         val gain: Float = 0.85f,
+        val aggressive: Boolean = false,
+        val trackBassShare: Float = 0.65f,
     )
 
     @Volatile internal var beatGroove: BeatGroove? = null
@@ -603,7 +605,12 @@ class DjAudioProcessor : BaseAudioProcessor() {
                     lastGrooveBar = barIdx
                     grooveFired.clear()
                     val barStart = groove.phaseMs + barIdx * barLen
-                    grooveHits = groove.kit.pattern(barStart, groove.beatMs, 4, groove.style, includeFill = false)
+                    grooveHits = groove.kit.pattern(
+                        barStart, groove.beatMs, 4, groove.style,
+                        includeFill = false,
+                        trackBassShare = groove.trackBassShare,
+                        aggressive = groove.aggressive,
+                    )
                 }
                 for (h in grooveHits) if (h.at <= ms + 0.02f && h.at > ms - 25f && grooveFired.add(h)) {
                     voices += Voice(DjPlan.Hit(h.at, h.pcm, h.gain * groove.gain))

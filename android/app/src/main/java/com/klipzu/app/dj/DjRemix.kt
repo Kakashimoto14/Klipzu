@@ -29,9 +29,16 @@ class SongParts(val drop: Float, val beat: Float, private val before: Int = 0, p
     private val bars: FloatArray = FloatArray(0), private val dropBar: Int = 0,
 ) {
     /** 8 bars. [energy] and [bass]: 0f..1f, next to the fullest parts of this song. [steady]: the beats are where they were counted. [midRatio]: vocal-band share (0f..1f). */
-    class Phrase(val energy: Float, val bass: Float, val steady: Boolean, val midRatio: Float = 0f) {
-        /** True when strong vocal-band mid energy is active in this phrase. */
-        val vocal: Boolean get() = midRatio > 0.62f && energy > 0.45f
+    class Phrase(
+        val energy: Float,
+        val bass: Float,
+        val steady: Boolean,
+        val midRatio: Float = 0f,
+        /** Track-wide median midRatio so continuous R&B piano/pad beds don't falsely lock every phrase as vocal. */
+        val trackMedianMid: Float = 0.55f,
+    ) {
+        /** True when lead vocals rise clearly above the track's own median mid bed (or dominate > 0.76). */
+        val vocal: Boolean get() = energy > 0.45f && midRatio > 0.62f && (midRatio >= trackMedianMid + 0.04f || midRatio > 0.76f)
     }
 
     fun beatsAt(ms: Long): Float = (ms - drop) / beat
@@ -172,13 +179,20 @@ class SongParts(val drop: Float, val beat: Float, private val before: Int = 0, p
             fun end(b: Int) = min(b + PHRASE, beats)
             val full = starts.maxOf { mean(it, end(it)) }.coerceAtLeast(1f)
             val low = starts.maxOf { (lows[end(it)] - lows[it]) / (end(it) - it) }.coerceAtLeast(1f)
-            return SongParts(first + at * beat, beat, before, starts.map { b ->
+            val rawMidRatios = starts.map { b ->
                 val e = end(b)
-                val midRatio = if (hasMids) {
+                if (hasMids) {
                     val pMean = (rawPeaks[e] - rawPeaks[b]).coerceAtLeast(1f)
                     ((mids[e] - mids[b]) / pMean).coerceIn(0f, 1f)
                 } else 0f
-                Phrase(mean(b, e) / full, (lows[e] - lows[b]) / (e - b) / low, info.bpm > 0f && onBeat(info, first + b * beat, beat, e - b), midRatio)
+            }
+            val medianMid = if (hasMids && rawMidRatios.isNotEmpty()) {
+                val sorted = rawMidRatios.sorted()
+                sorted[sorted.size / 2]
+            } else 0.55f
+            return SongParts(first + at * beat, beat, before, starts.mapIndexed { idx, b ->
+                val e = end(b)
+                Phrase(mean(b, e) / full, (lows[e] - lows[b]) / (e - b) / low, info.bpm > 0f && onBeat(info, first + b * beat, beat, e - b), rawMidRatios[idx], medianMid)
             }, FloatArray((beats - at % 4) / 4) { mean(at % 4 + it * 4, at % 4 + it * 4 + 4) / full }, at / 4)
         }
 
@@ -216,6 +230,8 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     SCRATCH(R.string.dj_now_scratch_in),
     /** Pioneer/VirtualDJ tension build with rising HPF + Filter Roll, slamming straight into the new song's drop. */
     DROP_SWAP(R.string.dj_now_drop_swap),
+    /** Live stem mashup: rides Deck A's isolated vocal over Deck B's incoming beat for 8-16 beats, then slams into Deck B's drop. */
+    MASHUP_DROP(R.string.dj_now_mashup_drop),
     /** Pioneer DJM Space + Dub Echo washout into the incoming track's drop (works across big tempo jumps). */
     WASH_OUT(R.string.dj_now_wash_out, true),
     /** The old record is stopped by hand and the new song drops. */
@@ -228,7 +244,7 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     SPIN(R.string.dj_now_spin, true);
 
     /** How long it takes at most, in beats. Half a minute of quick cuts would be tiring. */
-    val beats get() = when (this) { SLAM, ECHO, SPIN, STOP, WASH_OUT -> 8; BUILD, CHOP, SCRATCH, DROP_SWAP -> 16; else -> 64 }
+    val beats get() = when (this) { SLAM, ECHO, SPIN, STOP, WASH_OUT -> 8; BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP -> 16; else -> 64 }
 
     /** The hands on the old song, [b] beats into a mix of [len]. */
     fun old(b: Float, len: Float): DjRide {
@@ -236,13 +252,25 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         val late = (2f * x - 1f).coerceIn(0f, 1f)
         if (b >= len) return when (this) {
             WASH_OUT -> DjRide(cut = 1f, echo = 0.65f, reverb = 0.72f, unit = DjUnit.SPACE, unitAmount = 0.75f, ringOut = true)
-            DROP_SWAP -> DjRide(cut = 1f, echo = 0.55f, unit = DjUnit.DUB_ECHO, unitAmount = 0.50f, ringOut = true)
+            DROP_SWAP, MASHUP_DROP -> DjRide(cut = 1f, echo = 0.55f, unit = DjUnit.DUB_ECHO, unitAmount = 0.50f, ringOut = true)
             else -> DjRide(cut = 1f, echo = if (this == SLAM || this == ECHO || this == BUILD) 0.6f else 0f, ringOut = true)
         }
         return when (this) {
             BLEND -> DjRide(bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.42f) 0.28f else 1f, cut = fade(late))
             FILTER -> DjRide(filter = 0.1f + 0.7f * x, bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.45f) 0.28f else 1f, cut = fade(late))
             LOOP -> DjRide(filter = 0.05f + 0.55f * x, bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.45f) 0.28f else 1f, cut = fade(late))
+            MASHUP_DROP -> {
+                // Ride Deck A's isolated vocal cleanly over Deck B's incoming drums/music, then throw echo on final beat.
+                val left = len - b
+                DjRide(
+                    bassOut = 1f,
+                    stemVocal = 1f,
+                    stemDrum = 0.12f,
+                    stemMusic = 0.25f,
+                    echo = if (left <= 1f) 0.52f else 0f,
+                    cut = if (left <= 0.22f) 0.78f else fade((x - 0.78f) / 0.22f) * 0.45f,
+                )
+            }
             BUILD -> {
                 val left = len - b
                 DjRide(
@@ -299,6 +327,14 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
             BLEND -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
             LOOP -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
             FILTER -> DjRide(cut = open, filter = -0.8f * (1f - x / 0.5f).coerceAtLeast(0f), bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
+            MASHUP_DROP -> DjRide(
+                // Incoming beat/bass/music enters at full groove while Deck B vocals stay tucked until the Beat-1 drop.
+                cut = fade(1f - (4f * x).coerceAtMost(1f)) * 0.65f,
+                bassOut = 0f,
+                stemVocal = 0.15f,
+                stemDrum = 1f,
+                stemMusic = 1f,
+            )
             CHOP -> DjRide(cut = if (chopped(b, len)) 0f else 1f)
             // The bass stays with the old song until the drop.
             SCRATCH -> if (len - b <= SCRATCH_BEATS) DjRide(bassOut = 0.6f) else DjRide(cut = 1f)
@@ -358,40 +394,67 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
     /** Stops the record by hand, and drops it again on the one. */
     STOP(R.string.dj_now_record_stop, R.string.dj_trick_stop, 30f),
     /** Two beats backwards. */
-    REVERSE(R.string.dj_now_reverse, R.string.dj_now_reverse, 30f);
+    REVERSE(R.string.dj_now_reverse, R.string.dj_now_reverse, 30f),
+    /** Auto DJ Aggressive signature: 2-beat isolated vocal flash before slamming back in on Beat 1. */
+    ACAPELLA_FLASH(R.string.dj_now_acapella_flash, R.string.dj_now_acapella_flash, 30f);
 
     companion object {
-        /** For the buttons: the ones only a skilled DJ can do come first. */
-        val shown = listOf(FILTER_ROLL, DUB_ECHO, CUTS, SCRATCH, JUGGLE, STOP, REVERSE, REPLAY).let { it + (entries - it.toSet()) }
+        /** For the buttons: keeps existing user-facing Tricks intact (ACAPELLA_FLASH is an Auto DJ Aggressive move). */
+        val shown = listOf(FILTER_ROLL, DUB_ECHO, CUTS, SCRATCH, JUGGLE, STOP, REVERSE, REPLAY)
+            .let { it + (entries - it.toSet() - ACAPELLA_FLASH) }
     }
 
     /** Whether it has to be played from its very beginning to make sense. */
-    val whole get() = roll(from) > 0f || this in listOf(CUTS, SCRATCH, JUGGLE, STOP, REVERSE)
+    val whole get() = roll(from) > 0f || this in listOf(CUTS, SCRATCH, JUGGLE, STOP, REVERSE, ACAPELLA_FLASH)
 
     val beats get() = SongParts.PHRASE - from
 
     /** Beats after the trick during which its echo rings out. */
     val tail get() = if (this == ECHO || this == DUB_ECHO) 3f else 0f
 
-    /** The DJ's hands at [beat] of the phrase. */
-    internal fun ride(beat: Float): DjRide {
+    /** The DJ's hands at [beat] of the phrase. [aggressive] unlocks chained turnaround combos. */
+    internal fun ride(beat: Float, aggressive: Boolean = false): DjRide {
         val x = ((beat - from) / beats).coerceIn(0f, 1f)
         val left = SongParts.PHRASE - beat
         return when (this) {
             BASS_DROP -> DjRide(filter = 0.05f + 0.3f * x, bassOut = 1f)
-            SWEEP -> DjRide(filter = -0.7f * (1f - x).coerceAtLeast(0.03f))
+            SWEEP -> if (aggressive) {
+                // Vocal Tension Throw combo: HPF rise across Beats 1-3 + DUB_ECHO vocal throw on Beat 4 -> Beat-1 slam.
+                if (left <= 1f) DjRide(filter = 0.45f, echo = 0.52f, unit = DjUnit.DUB_ECHO, unitAmount = 0.55f)
+                else DjRide(filter = 0.12f + 0.48f * x)
+            } else DjRide(filter = -0.7f * (1f - x).coerceAtLeast(0.03f))
             JET -> DjRide(flanger = 0.7f * x)
             // Only the last beat goes into the echo, which then hangs over the start of the next phrase.
             ECHO -> if (left <= 0f) DjRide(echo = 0.55f, ringOut = true) else DjRide(echo = if (left <= 1f) 0.55f else 0f, reverb = 0.25f * x)
             DUB_ECHO -> if (left <= 0f) DjRide(echo = 0.58f, unit = DjUnit.DUB_ECHO, unitAmount = 0.65f, ringOut = true)
             else DjRide(echo = if (left <= 1.5f) 0.48f else 0f, reverb = 0.20f * x, unit = DjUnit.DUB_ECHO, unitAmount = (0.30f + 0.55f * x).coerceIn(0f, 0.88f))
             FILTER_ROLL -> DjRide(filter = 0.06f + 0.45f * x, bassOut = if (left <= 4f) 1f else 0f, unit = DjUnit.FILTER_ROLL, unitAmount = (0.35f + 0.52f * x).coerceIn(0f, 0.90f))
-            STUTTER -> DjRide(echo = 0.2f)
-            RISE -> DjRide(filter = 0.1f + 0.5f * x, bassOut = if (left <= 4f) 1f else 0f, echo = if (left < 1f) 0.4f else 0f)
+            STUTTER -> if (aggressive && left <= 0.35f) {
+                // Hype Flip combo: 1/4 -> 1/8 stutter into a crisp pre-drop breath before Beat-1 slam.
+                DjRide(cut = 0.82f, echo = 0.35f)
+            } else DjRide(echo = 0.2f)
+            RISE -> DjRide(
+                filter = 0.1f + 0.52f * x,
+                bassOut = if (left <= 4f) 1f else 0f,
+                echo = if (left < 1f) 0.45f else 0f,
+                cut = if (aggressive && left <= 0.45f) 0.88f else 0f,
+            )
             // The singer makes room for the scratching, with a subtle dub echo tail into beat 1.
-            CUTS -> DjRide(noVoice = true, cut = 0.18f, echo = if (left <= 1f) 0.30f else 0f)
-            SCRATCH -> DjRide(filter = 0.06f, echo = if (left <= 1f) 0.25f else 0f)
+            CUTS -> DjRide(noVoice = true, cut = 0.18f, echo = if (left <= 1f) 0.32f else 0f)
+            SCRATCH -> DjRide(filter = 0.06f, echo = if (left <= 1f) 0.28f else 0f)
             STOP -> DjRide(echo = if (left <= 1f) 0.35f else 0f)
+            ACAPELLA_FLASH -> {
+                // 2-beat Acapella Flash: isolate vocals (stemVocal = 1f, stemDrum = 0.10f, stemMusic = 0.22f)
+                // with a tight 0.35-beat breath right before Beat 1 slam back to unity.
+                DjRide(
+                    stemVocal = 1f,
+                    stemDrum = 0.10f,
+                    stemMusic = 0.22f,
+                    bassOut = 1f,
+                    echo = if (left <= 0.5f) 0.32f else 0f,
+                    cut = if (left <= 0.35f) 0.78f else 0f,
+                )
+            }
             REPLAY, DRUMS, JUGGLE, REVERSE -> DjRide()
             GATE -> { val step = if (left > 2f) 0.5f else 0.25f; DjRide(cut = if ((beat % step) < step * 0.6f) 0f else 0.92f) }
         }
@@ -421,6 +484,8 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         voice: FloatArray? = null,
         random: Random = Random.Default,
         style: DjStyle = DjStyle.PARTY,
+        aggressive: Boolean = false,
+        trackBassShare: Float = 0.65f,
     ): DjPlan {
         val start = to - beats * beat
         fun b(ms: Float) = SongParts.PHRASE + (ms - to) / beat
@@ -438,7 +503,14 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         if ((this == RISE || this == FILTER_ROLL) && riser != null) {
             hits += riseTo(to, start, riser)
         }
-        if (this == DRUMS) (kit ?: DrumKit.synth()).let { hits += it.pattern(start, beat, beats.toInt(), style) }
+        if (this == RISE && aggressive) {
+            (kit ?: DrumKit.synth()).let { hits += it.snareBuild(start, beat, beats.toInt(), style) }
+        }
+        if (this == DRUMS) {
+            (kit ?: DrumKit.synth()).let {
+                hits += it.pattern(start, beat, beats.toInt(), style, trackBassShare = trackBassShare, includeCrash = aggressive, aggressive = aggressive)
+            }
+        }
         if (this == CUTS) {
             val sample = voice ?: DrumKit.scratchVoice()
             hits += DjPlan.Hit(start, sample, 0.64f, DjScratch.solo(beat, sample.size * 1000f / PartySfxBoard.SAMPLE_RATE, random, style = style))
@@ -452,7 +524,7 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
             else -> null
         }
         val edges = if (this == GATE) (0..steps).flatMap { val at = start + it * beat / 4; val step = if (beats - it / 4f > 2f) 0.5f else 0.25f; listOf(at, at + step * 0.6f * beat) } else (0..beats.toInt()).map { start + it * beat }
-        return DjPlan(start, to + tail * beat, rolls, hits, moves = listOfNotNull(hand?.let { DjPlan.Move(start, it) }), cuts = edges + to) { ms -> ride(b(ms)) }
+        return DjPlan(start, to + tail * beat, rolls, hits, moves = listOfNotNull(hand?.let { DjPlan.Move(start, it) }), cuts = edges + to) { ms -> ride(b(ms), aggressive) }
     }
 }
 
@@ -478,6 +550,7 @@ internal class DrumKit(
     /**
      * [beats] beats from [start], matched to [style], with a musical turnaround fill on the last 2 beats.
      * [trackBassShare] ducks layered kicks automatically on bass-heavy songs so sub-bass stays punchy.
+     * When [aggressive] is true, raises club-remix drum presence (-3.5 to -5.5 dB relative) with energetic 1/8 & 1/16 hat rolls.
      */
     fun pattern(
         start: Float,
@@ -487,34 +560,48 @@ internal class DrumKit(
         includeFill: Boolean = true,
         trackBassShare: Float = 0.65f,
         includeCrash: Boolean = false,
+        aggressive: Boolean = false,
     ): List<DjPlan.Hit> = buildList {
         val calm = style.tier == DjStyle.Tier.CALM
-        // Level-matched ~-6 to -9 dB relative to the main track so percussion enhances without overpowering vocals.
-        val base = if (calm) 0.42f else if (style.groovy) 0.66f else 0.74f
-        // Automatically duck layered kick on already bass-heavy club tracks.
-        val kickDuck = (1.18f - 0.75f * trackBassShare).coerceIn(0.50f, 1.0f)
+        // Aggressive mode lifts club-remix drum bounce to -3.5 to -5.5 dB relative; Smooth/Skilled stay politely tucked.
+        val base = when {
+            calm -> 0.42f
+            aggressive && style.groovy -> 0.88f
+            aggressive -> 0.94f
+            style.groovy -> 0.66f
+            else -> 0.74f
+        }
+        // Automatically duck layered kick on already bass-heavy club tracks (> 0.75 bass share stays clean).
+        val kickDuck = if (aggressive) {
+            (1.24f - 0.62f * trackBassShare).coerceIn(0.60f, 1.0f)
+        } else {
+            (1.18f - 0.75f * trackBassShare).coerceIn(0.50f, 1.0f)
+        }
         for (b in 0 until beats) {
             val at = start + b * beat
             val inBar = b % 4
             val fill = includeFill && b >= beats - 2
-            // Comes in smoothly over the first 2 bars so it never jars the listener.
-            val loud = (0.58f + b / 8f).coerceAtMost(1f) * base
+            // Comes in smoothly over the first 2 bars (faster in Aggressive mode so the flip hits immediately).
+            val loud = (if (aggressive) (0.76f + b / 6f) else (0.58f + b / 8f)).coerceAtMost(1f) * base
             if (b == 0 && includeCrash && !calm) {
-                add(DjPlan.Hit(at, crash, 0.30f * base))
+                add(DjPlan.Hit(at, crash, (if (aggressive) 0.38f else 0.30f) * base))
             }
             if (fill) {
                 // Genre-matched 1/8 -> 1/16 club snare turnaround fill into beat 1.
                 when (style) {
                     DjStyle.EDM, DjStyle.BUDOTS, DjStyle.PARTY -> {
                         val sub = if (b == beats - 1) 4 else 2
-                        for (i in 0 until sub) add(DjPlan.Hit(at + i * beat / sub, snare, (0.24f + 0.08f * i) * loud))
-                        if (b == beats - 2) add(DjPlan.Hit(at, kick, 0.46f * loud * kickDuck))
+                        for (i in 0 until sub) add(DjPlan.Hit(at + i * beat / sub, snare, (0.26f + 0.09f * i) * loud))
+                        if (b == beats - 2) add(DjPlan.Hit(at, kick, 0.50f * loud * kickDuck))
                     }
                     DjStyle.HIP_HOP, DjStyle.RNB -> {
-                        if (b == beats - 2) add(DjPlan.Hit(at, kick, 0.42f * loud * kickDuck))
-                        add(DjPlan.Hit(at, snare, 0.34f * loud))
-                        for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4, hat, (0.16f + 0.04f * i) * loud))
-                        if (b == beats - 1) add(DjPlan.Hit(at + beat * 0.75f, clap, 0.38f * loud))
+                        if (b == beats - 2) add(DjPlan.Hit(at, kick, 0.48f * loud * kickDuck))
+                        add(DjPlan.Hit(at, snare, 0.40f * loud))
+                        for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4, hat, (0.18f + 0.05f * i) * loud))
+                        if (b == beats - 1) {
+                            add(DjPlan.Hit(at + beat * 0.5f, snare, 0.34f * loud))
+                            add(DjPlan.Hit(at + beat * 0.75f, clap, 0.44f * loud))
+                        }
                     }
                     DjStyle.JAZZ, DjStyle.ACOUSTIC, DjStyle.CHILL -> {
                         add(DjPlan.Hit(at + beat * 0.5f, hat, 0.18f * loud))
@@ -522,7 +609,7 @@ internal class DrumKit(
                     }
                     else -> {
                         val sub = if (b == beats - 1) 4 else 2
-                        for (i in 0 until sub) add(DjPlan.Hit(at + i * beat / sub, snare, (0.22f + 0.06f * i + if (b == beats - 1) 0.06f else 0f) * loud))
+                        for (i in 0 until sub) add(DjPlan.Hit(at + i * beat / sub, snare, (0.24f + 0.07f * i + if (b == beats - 1) 0.07f else 0f) * loud))
                     }
                 }
                 continue
@@ -530,60 +617,97 @@ internal class DrumKit(
             when (style) {
                 DjStyle.HOUSE, DjStyle.EDM -> {
                     // Punchy four-on-the-floor club beat with crisp off-beat open hats.
-                    add(DjPlan.Hit(at, kick, 0.48f * loud * kickDuck))
-                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.38f * loud))
-                    add(DjPlan.Hit(at + beat * 0.5f, openHat, 0.26f * loud))
-                    if (inBar == 3) add(DjPlan.Hit(at + beat * 0.75f, hat, 0.16f * loud))
+                    add(DjPlan.Hit(at, kick, 0.52f * loud * kickDuck))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.42f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, openHat, 0.28f * loud))
+                    if (inBar == 3 || aggressive) add(DjPlan.Hit(at + beat * 0.75f, hat, 0.18f * loud))
                 }
                 DjStyle.BUDOTS, DjStyle.PARTY -> {
                     // High-energy Budots / club bounce with open off-beat hats and syncopated kick.
-                    add(DjPlan.Hit(at, kick, 0.50f * loud * kickDuck))
-                    if (inBar == 2) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.36f * loud * kickDuck))
-                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.40f * loud))
-                    add(DjPlan.Hit(at + beat * 0.25f, hat, 0.15f * loud))
-                    add(DjPlan.Hit(at + beat * 0.5f, openHat, 0.25f * loud))
-                    add(DjPlan.Hit(at + beat * 0.75f, hat, 0.16f * loud))
+                    add(DjPlan.Hit(at, kick, 0.54f * loud * kickDuck))
+                    if (inBar == 2) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.40f * loud * kickDuck))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.44f * loud))
+                    add(DjPlan.Hit(at + beat * 0.25f, hat, 0.17f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, openHat, 0.28f * loud))
+                    add(DjPlan.Hit(at + beat * 0.75f, hat, 0.18f * loud))
                 }
                 DjStyle.HIP_HOP, DjStyle.RNB -> {
-                    // Authentic Boom-Bap / R&B pocket with tight snare backbeat & crisp hat rolls.
-                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.44f * loud * kickDuck))
-                    if (inBar == 1) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.36f * loud * kickDuck))
-                    if (inBar == 3) add(DjPlan.Hit(at + beat * 0.75f, kick, 0.30f * loud * kickDuck))
-                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, snare, 0.38f * loud))
-                    add(DjPlan.Hit(at, hat, 0.16f * loud))
-                    add(DjPlan.Hit(at + beat * 0.5f, if (inBar == 2) openHat else hat, 0.22f * loud))
-                    if (inBar == 3) {
-                        add(DjPlan.Hit(at + beat * 0.25f, hat, 0.14f * loud))
-                        add(DjPlan.Hit(at + beat * 0.75f, hat, 0.18f * loud))
+                    // Club Bounce / R&B Flip: punchy syncopated kick + 2-and-4 snare/clap + energetic 1/8 & 1/16 hat rolls.
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.48f * loud * kickDuck))
+                    if (inBar == 1) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.40f * loud * kickDuck))
+                    if (inBar == 3) add(DjPlan.Hit(at + beat * 0.75f, kick, 0.34f * loud * kickDuck))
+                    if (inBar == 1 || inBar == 3) {
+                        add(DjPlan.Hit(at, snare, 0.42f * loud))
+                        if (aggressive) add(DjPlan.Hit(at, clap, 0.28f * loud))
+                    }
+                    add(DjPlan.Hit(at, hat, 0.18f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, if (inBar == 2) openHat else hat, 0.24f * loud))
+                    if (inBar == 3 || (aggressive && inBar == 1)) {
+                        add(DjPlan.Hit(at + beat * 0.25f, hat, 0.16f * loud))
+                        add(DjPlan.Hit(at + beat * 0.75f, hat, 0.20f * loud))
                     }
                 }
                 DjStyle.REGGAE -> {
                     // Dancehall / Reggae dembow 3+3+2 pocket.
-                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.46f * loud * kickDuck))
-                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at + beat * 0.75f, snare, 0.36f * loud))
-                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at + beat * 0.5f, clap, 0.30f * loud))
-                    add(DjPlan.Hit(at + beat * 0.5f, hat, 0.20f * loud))
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.48f * loud * kickDuck))
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at + beat * 0.75f, snare, 0.38f * loud))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at + beat * 0.5f, clap, 0.34f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, hat, 0.22f * loud))
                 }
                 DjStyle.POP, DjStyle.KPOP -> {
                     // Tight dance-pop groove with off-beat open hat shimmer.
-                    add(DjPlan.Hit(at, kick, 0.44f * loud * kickDuck))
-                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.36f * loud))
-                    add(DjPlan.Hit(at + beat * 0.5f, openHat, 0.22f * loud))
-                    if (inBar == 1) add(DjPlan.Hit(at + beat * 0.75f, hat, 0.14f * loud))
+                    add(DjPlan.Hit(at, kick, 0.48f * loud * kickDuck))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.40f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, openHat, 0.24f * loud))
+                    if (inBar == 1 || aggressive) add(DjPlan.Hit(at + beat * 0.75f, hat, 0.16f * loud))
                 }
                 DjStyle.ROCK -> {
                     // Driving rock backbeat.
-                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.44f * loud * kickDuck))
-                    if (inBar == 1) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.36f * loud * kickDuck))
-                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, snare, 0.40f * loud))
-                    add(DjPlan.Hit(at, hat, 0.18f * loud))
-                    add(DjPlan.Hit(at + beat * 0.5f, openHat, 0.20f * loud))
+                    if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.48f * loud * kickDuck))
+                    if (inBar == 1) add(DjPlan.Hit(at + beat * 0.5f, kick, 0.40f * loud * kickDuck))
+                    if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, snare, 0.44f * loud))
+                    add(DjPlan.Hit(at, hat, 0.20f * loud))
+                    add(DjPlan.Hit(at + beat * 0.5f, openHat, 0.22f * loud))
                 }
                 DjStyle.CHILL, DjStyle.JAZZ, DjStyle.ACOUSTIC -> {
                     // Soft lo-fi / brush groove that enhances without overpowering.
                     if (inBar == 0 || inBar == 2) add(DjPlan.Hit(at, kick, 0.32f * loud * kickDuck))
                     if (inBar == 1 || inBar == 3) add(DjPlan.Hit(at, clap, 0.20f * loud))
                     add(DjPlan.Hit(at + beat * 0.62f, hat, 0.18f * loud))
+                }
+            }
+        }
+    }
+
+    /**
+     * Escalating pre-drop snare build stepping 1/4 -> 1/8 -> 1/16 with rising velocity,
+     * leaving the final 0.5 beat open for a dramatic dead-stop breath before Beat 1 slams in.
+     */
+    fun snareBuild(start: Float, beat: Float, beats: Int, style: DjStyle = DjStyle.PARTY): List<DjPlan.Hit> = buildList {
+        if (style.tier == DjStyle.Tier.CALM || beats < 4) return@buildList
+        for (b in 0 until beats) {
+            val at = start + b * beat
+            val left = beats - b
+            val progress = b.toFloat() / beats.coerceAtLeast(1)
+            val vel = (0.34f + 0.40f * progress).coerceAtMost(0.76f)
+            when {
+                left > beats / 2 -> {
+                    // Quarter-note snare build
+                    add(DjPlan.Hit(at, snare, vel))
+                }
+                left > 2 -> {
+                    // Eighth-note snare build
+                    add(DjPlan.Hit(at, snare, vel))
+                    add(DjPlan.Hit(at + beat * 0.5f, snare, vel * 0.92f))
+                }
+                left == 2 -> {
+                    // Sixteenth-note snare roll
+                    for (i in 0 until 4) add(DjPlan.Hit(at + i * beat / 4f, snare, (vel + 0.04f * i).coerceAtMost(0.80f)))
+                }
+                left == 1 -> {
+                    // Final beat: two crisp 1/16 hits then 0.5-beat dead-stop breath before Beat 1 slam!
+                    add(DjPlan.Hit(at, snare, 0.78f))
+                    add(DjPlan.Hit(at + beat * 0.25f, clap, 0.80f))
                 }
             }
         }
