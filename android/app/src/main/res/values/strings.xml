@@ -1033,6 +1033,7 @@
     <string name="dj_now_dub_echo">Dub echo</string>
     <string name="dj_now_mashup_drop">Live mashup drop</string>
     <string name="dj_now_acapella_flash">Acapella flash</string>
+    <string name="dj_now_word_echo_out">Word-catch echo</string>
     <string name="dj_beat_layer">Live DJ Beat</string>
     <string name="dj_beat_layer_desc">Layer a tempo-locked, genre-matched drum groove over the playing song.</string>
 </resources>

@@ -273,34 +273,42 @@ class DjPlanTest {
     }
 
     @Test fun aggressiveGrooveFiresShowstopperCombosAcapellaFlashAndMashupDrop() {
-        // 63 BPM vocal-rich R&B track (e.g., SWV Weak): 20 eight-bar phrases.
+        // 63 BPM vocal-rich R&B track with verified PRE_DROP (clean vocal into big Beat-1 drop) and INSTRUMENTAL_POCKETs.
         val beatMs = 60_000f / 63f
-        val vocalPhrases = List(20) { i ->
-            SongParts.Phrase(
-                energy = if (i % 3 == 0) 0.88f else 0.78f,
-                bass = 0.72f,
-                steady = true,
-                midRatio = if (i % 2 == 0) 0.78f else 0.64f,
-                trackMedianMid = 0.65f,
-            )
+        val phrases = List(12) { i ->
+            when {
+                i % 3 == 0 -> SongParts.Phrase(energy = 0.62f, bass = 0.55f, steady = true, midRatio = 0.80f, trackMedianMid = 0.60f) // builds into PRE_DROP
+                i % 3 == 1 -> SongParts.Phrase(energy = 0.94f, bass = 0.88f, steady = true, midRatio = 0.42f, trackMedianMid = 0.60f) // INSTRUMENTAL_POCKET drop
+                else -> SongParts.Phrase(energy = 0.80f, bass = 0.72f, steady = true, midRatio = 0.40f, trackMedianMid = 0.60f)
+            }
         }
-        val parts = SongParts(0f, beatMs, before = 0, phrases = vocalPhrases)
+        val parts = SongParts(0f, beatMs, before = 0, phrases = phrases, beatSure = 0.85f, phraseSure = 0.85f)
         val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(19)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
         val fired = ArrayList<Trick>()
-        for (p in 0 until 19) {
-            val idea = brain.idea(parts, p, com.klipzu.app.dj.DjStyle.RNB, p * 30_476L, jokes = false)
+        for (p in 0 until 11) {
+            val idea = brain.idea(parts, p, com.klipzu.app.dj.DjStyle.RNB, p * 35_000L, jokes = false)
             if (idea != null) fired += idea.trick
         }
-        assertTrue("Aggressive R&B should fire on >=65% of phrases (${fired.size}/19)", fired.size >= 12)
-        assertTrue("Aggressive vocal-rich R&B should trigger ACAPELLA_FLASH ($fired)", Trick.ACAPELLA_FLASH in fired)
+        assertTrue("Aggressive R&B fires on verified events (${fired.size})", fired.size >= 6)
+        // Verify ACAPELLA_FLASH is unlocked on verified PRE_DROP with clean vocal before Beat 1.
+        val preDropTricks = (0 until 40).mapNotNull { seed ->
+            com.klipzu.app.dj.DjBrain(kotlin.random.Random(seed)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+                .idea(parts, 0, com.klipzu.app.dj.DjStyle.RNB, 60_000L, jokes = false)?.trick
+        }.toSet()
+        assertTrue("Verified PRE_DROP with vocal should trigger ACAPELLA_FLASH ($preDropTricks)", Trick.ACAPELLA_FLASH in preDropTricks)
         // Verify 2-deep variety: no consecutive identical tricks.
         for (i in 1 until fired.size) {
             assertFalse("No back-to-back duplicate trick at $i: ${fired[i]}", fired[i] == fired[i - 1])
         }
 
-        // Verify showstopper transition playbooks (including MASHUP_DROP, never plain BLEND) & 2-deep variety.
-        val mixes = (0 until 30).map { brain.mix(com.klipzu.app.dj.DjStyle.RNB, com.klipzu.app.dj.DjStyle.RNB, together = true, keysFit = true) }
-        assertTrue("Aggressive GROOVE must use MASHUP_DROP ($mixes)", com.klipzu.app.dj.Mix.MASHUP_DROP in mixes)
+        // Verify showstopper transition playbooks (including strictly 5-gated MASHUP_DROP, never plain BLEND) & 2-deep variety.
+        val mashupCtx = com.klipzu.app.dj.DjBrain.TransitionContext(
+            from = com.klipzu.app.dj.DjStyle.RNB, to = com.klipzu.app.dj.DjStyle.RNB,
+            beatSureA = 0.85f, beatSureB = 0.85f, phraseSureA = 0.80f, phraseSureB = 0.80f,
+            bpmDelta = 0.02f, keyCompat = 1, deckAVocal = true, deckBVocal = false, phaseLocked = true, together = true,
+        )
+        val mixes = (0 until 30).map { brain.mix(mashupCtx) }
+        assertTrue("Aggressive GROOVE with all 5 gates passing must use MASHUP_DROP ($mixes)", com.klipzu.app.dj.Mix.MASHUP_DROP in mixes)
         assertFalse("Aggressive GROOVE must not fall back to plain BLEND", com.klipzu.app.dj.Mix.BLEND in mixes)
         for (i in 1 until mixes.size) {
             assertFalse("No back-to-back duplicate mix playbook at $i: ${mixes[i]}", mixes[i] == mixes[i - 1])
@@ -310,7 +318,7 @@ class DjPlanTest {
         val calmMixes = (0 until 20).map { brain.mix(com.klipzu.app.dj.DjStyle.JAZZ, com.klipzu.app.dj.DjStyle.JAZZ, together = true, keysFit = true) }
         assertTrue("CALM must stay gentle", calmMixes.all { it in listOf(com.klipzu.app.dj.Mix.BLEND, com.klipzu.app.dj.Mix.FILTER) })
         brain.energy = com.klipzu.app.dj.DjEnergy.SMOOTH
-        val smoothMixes = (0 until 20).map { brain.mix(com.klipzu.app.dj.DjStyle.RNB, com.klipzu.app.dj.DjStyle.RNB, together = true, keysFit = true) }
+        val smoothMixes = (0 until 20).map { brain.mix(mashupCtx) }
         assertFalse("SMOOTH must never pick MASHUP_DROP", com.klipzu.app.dj.Mix.MASHUP_DROP in smoothMixes)
 
         // Verify Aggressive DrumKit presence boost & escalating snareBuild.
@@ -352,5 +360,165 @@ class DjPlanTest {
             assertTrue("$style Aggressive transition must include 1 Beat-1 drop impact", tr.dropImpact != null)
             assertFalse("$style jokes=false must never fire meme pad", tr.dropImpact in com.klipzu.app.dj.DjBrain.funny)
         }
+    }
+
+    @Test fun wordCatchEchoCapturesBeat3To35AndRingsIntoBeat4Breath() {
+        // 1. Mix.WORD_ECHO_OUT: 8-beat transition -> left=2.0 (Beat 3.0) feeds echo cleanly without ringOut cut;
+        //    left=1.0 (Beat 4 breath) drops dry vocal/beat cleanly (cut >= 0.8, ringOut = true) so last word rings out.
+        val catchRide = com.klipzu.app.dj.Mix.WORD_ECHO_OUT.old(6.0f, 8f) // left = 2.0 beats (Beat 3.0)
+        assertTrue("WORD_ECHO_OUT opens echo send on Beat 3 (${catchRide.echo})", catchRide.echo >= 0.65f)
+        assertFalse("WORD_ECHO_OUT keeps input open while catching final word", catchRide.ringOut)
+        assertTrue("WORD_ECHO_OUT keeps dry word audible while feeding delay", catchRide.cut < 0.25f)
+
+        val breathRide = com.klipzu.app.dj.Mix.WORD_ECHO_OUT.old(7.0f, 8f) // left = 1.0 beat (Beat 4 breath)
+        assertTrue("WORD_ECHO_OUT rings out cleanly on Beat 4 breath", breathRide.ringOut && breathRide.cut >= 0.80f && breathRide.echo >= 0.65f)
+
+        // 2. Trick.DUB_ECHO: feeds on Beat 3.0-3.5 (left=1.5), rings out on Beat 4 breath (left=0.4).
+        val dubCatch = Trick.DUB_ECHO.ride(30.5f) // left = 1.5 beats
+        assertTrue("DUB_ECHO feeds delay on Beat 3-3.5 (${dubCatch.echo})", dubCatch.echo >= 0.50f && !dubCatch.ringOut)
+        val dubBreath = Trick.DUB_ECHO.ride(31.6f) // left = 0.4 beats
+        assertTrue("DUB_ECHO rings out cleanly on Beat 4 breath (${dubBreath.echo})", dubBreath.ringOut && dubBreath.echo >= 0.50f)
+
+        // 3. vocalDropWindow is strictly bounded to ±8 beats even on nonstop vocals.
+        val beat = 500f
+        val nonstopVocals = FloatArray(200) { 0.85f }
+        val parts = SongParts(0f, beat, halfBeatVocals = nonstopVocals, firstBeatMs = 0f)
+        val target = 32_000f
+        val snapped = parts.vocalDropWindow(target, maxDeltaBeats = 8)
+        assertTrue("vocalDropWindow must stay within ±8 beats (snapped=$snapped vs target=$target)", abs(snapped - target) <= 8f * beat + 1f)
+    }
+
+    @Test fun midVocalBlocksAbrasiveTricksInAllThreeModes() {
+        val beat = 500f
+        // Continuous high vocal energy across the entire phrase including Beat 4 -> MusicalEvent.MID_VOCAL.
+        val continuousVocals = FloatArray(128) { 0.85f }
+        val phrases = listOf(
+            SongParts.Phrase(energy = 0.82f, bass = 0.75f, steady = true, midRatio = 0.82f, trackMedianMid = 0.55f),
+            SongParts.Phrase(energy = 0.84f, bass = 0.76f, steady = true, midRatio = 0.82f, trackMedianMid = 0.55f),
+        )
+        val parts = SongParts(0f, beat, before = 0, phrases = phrases, beatSure = 0.90f, phraseSure = 0.90f, halfBeatVocals = continuousVocals, firstBeatMs = 0f)
+        assertEquals(com.klipzu.app.dj.MusicalEvent.MID_VOCAL, parts.eventAt(0))
+
+        for (mode in com.klipzu.app.dj.DjEnergy.entries) {
+            val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(7)).apply { energy = mode }
+            for (attempt in 0 until 20) {
+                val idea = brain.idea(parts, 0, com.klipzu.app.dj.DjStyle.HIP_HOP, 100_000L + attempt * 60_000L, jokes = true)
+                assertEquals("$mode must block tricks on MID_VOCAL", null, idea)
+                assertEquals("MID_VOCAL", brain.lastTrace?.skipReason)
+                assertEquals("$mode must block fills on MID_VOCAL", null, brain.fill(parts, 0, com.klipzu.app.dj.DjStyle.HIP_HOP, 100_000L + attempt * 60_000L))
+            }
+        }
+    }
+
+    @Test fun preDropGatesBuildSweepAndAcapellaFlashWithZeroFakeDropsOnFlatAudio() {
+        val beat = 500f
+        // Flat, low-bass steady phrases -> MusicalEvent.NONE (zero fake drops in all 3 modes).
+        val flatPhrases = listOf(
+            SongParts.Phrase(energy = 0.65f, bass = 0.30f, steady = true, midRatio = 0.30f),
+            SongParts.Phrase(energy = 0.66f, bass = 0.31f, steady = true, midRatio = 0.30f),
+        )
+        val flatParts = SongParts(0f, beat, before = 0, phrases = flatPhrases, beatSure = 0.90f, phraseSure = 0.90f)
+        assertEquals(com.klipzu.app.dj.MusicalEvent.NONE, flatParts.eventAt(0))
+        for (mode in com.klipzu.app.dj.DjEnergy.entries) {
+            val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(3)).apply { energy = mode }
+            assertEquals("$mode must do nothing on flat NONE phrase", null, brain.idea(flatParts, 0, com.klipzu.app.dj.DjStyle.EDM, 100_000L, jokes = false))
+            assertEquals("NO_MUSICAL_EVENT", brain.lastTrace?.skipReason)
+        }
+
+        // Verified PRE_DROP (>= +20% energy + bass lift): unlocks BUILD/SWEEP/ACAPELLA_FLASH in Skilled & Aggressive, stays pure in Smooth.
+        val dropPhrases = listOf(
+            SongParts.Phrase(energy = 0.55f, bass = 0.45f, steady = true, midRatio = 0.78f, trackMedianMid = 0.55f),
+            SongParts.Phrase(energy = 0.92f, bass = 0.88f, steady = true, midRatio = 0.40f, trackMedianMid = 0.55f),
+        )
+        val dropParts = SongParts(0f, beat, before = 0, phrases = dropPhrases, beatSure = 0.90f, phraseSure = 0.90f)
+        assertEquals(com.klipzu.app.dj.MusicalEvent.PRE_DROP, dropParts.eventAt(0))
+
+        val smoothBrain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(1)).apply { energy = com.klipzu.app.dj.DjEnergy.SMOOTH }
+        assertEquals("Smooth stays pure even on PRE_DROP", null, smoothBrain.idea(dropParts, 0, com.klipzu.app.dj.DjStyle.EDM, 100_000L, jokes = false))
+
+        val aggTricks = (0 until 30).mapNotNull { seed ->
+            com.klipzu.app.dj.DjBrain(kotlin.random.Random(seed)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+                .idea(dropParts, 0, com.klipzu.app.dj.DjStyle.EDM, 100_000L, jokes = false)?.trick
+        }.toSet()
+        assertTrue("Aggressive PRE_DROP unlocks RISE/SWEEP/ACAPELLA_FLASH ($aggTricks)", Trick.RISE in aggTricks && Trick.ACAPELLA_FLASH in aggTricks)
+    }
+
+    @Test fun strictFiveGateMashupAndSmoothFallbackOnMismatchOrLowBeatSure() {
+        val base = com.klipzu.app.dj.DjBrain.TransitionContext(
+            from = com.klipzu.app.dj.DjStyle.HIP_HOP, to = com.klipzu.app.dj.DjStyle.EDM,
+            beatSureA = 0.85f, beatSureB = 0.85f, phraseSureA = 0.80f, phraseSureB = 0.80f,
+            bpmDelta = 0.02f, isHalfDouble = false, keyCompat = 1, deckAVocal = true, deckBVocal = false, phaseLocked = true, together = true,
+        )
+        // Failing ANY single one of the 5 gates must block MASHUP_DROP!
+        val blockedCases = listOf(
+            "low beatSure" to base.copy(beatSureA = 0.50f),
+            "key clash" to base.copy(keyCompat = 3),
+            "bpm gap > 5%" to base.copy(bpmDelta = 0.055f),
+            "both decks vocal" to base.copy(deckBVocal = true),
+            "not phase locked" to base.copy(phaseLocked = false),
+        )
+        for ((label, ctx) in blockedCases) {
+            val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(5)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+            val picks = (0 until 30).map { brain.mix(ctx) }
+            assertFalse("MASHUP_DROP must be blocked when $label ($picks)", com.klipzu.app.dj.Mix.MASHUP_DROP in picks)
+        }
+
+        // Low beatSure (< 0.55) falls back strictly to WORD_ECHO_OUT / WASH_OUT in ALL 3 modes.
+        val lowSureCtx = base.copy(beatSureB = 0.35f)
+        for (mode in com.klipzu.app.dj.DjEnergy.entries) {
+            val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(9)).apply { energy = mode }
+            val picks = (0 until 20).map { brain.mix(lowSureCtx) }
+            assertTrue("$mode low beatSure must use WORD_ECHO_OUT/WASH_OUT ($picks)", picks.all { it == com.klipzu.app.dj.Mix.WORD_ECHO_OUT || it == com.klipzu.app.dj.Mix.WASH_OUT })
+            assertTrue("trace records LOW_BEAT_CONFIDENCE", brain.lastTransitionTrace.contains("LOW_BEAT_CONFIDENCE"))
+        }
+
+        // Large BPM gap (> 6%) never forces beatmatched BLEND/MASHUP_DROP/SCRATCH.
+        val bpmGapCtx = base.copy(bpmDelta = 0.14f, together = false)
+        for (mode in com.klipzu.app.dj.DjEnergy.entries) {
+            val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(9)).apply { energy = mode }
+            val picks = (0 until 20).map { brain.mix(bpmGapCtx) }
+            assertTrue("$mode BPM gap must not clash beats ($picks)", picks.none { it == com.klipzu.app.dj.Mix.BLEND || it == com.klipzu.app.dj.Mix.MASHUP_DROP || it == com.klipzu.app.dj.Mix.SCRATCH })
+            assertTrue("trace records BPM_GAP", brain.lastTransitionTrace.contains("BPM_GAP"))
+        }
+    }
+
+    @Test fun threeModesHaveDistinctDisciplinedPersonalities() {
+        val beat = 500f
+        // Construct a track with VOCAL_END (Beats 1-3 singing, Beat 4 breath) on phrase 0 and INSTRUMENTAL_POCKET on phrase 1.
+        val vocals = FloatArray(128) { idx ->
+            when {
+                idx in 56..61 -> 0.85f // Beats 1-3 of bar 8 of phrase 0
+                idx in 62..63 -> 0.12f // Beat 4 breath of phrase 0 -> VOCAL_END!
+                else -> 0.10f
+            }
+        }
+        val phrases = listOf(
+            SongParts.Phrase(energy = 0.80f, bass = 0.72f, steady = true, midRatio = 0.55f),
+            SongParts.Phrase(energy = 0.82f, bass = 0.75f, steady = true, midRatio = 0.20f),
+            SongParts.Phrase(energy = 0.82f, bass = 0.75f, steady = true, midRatio = 0.20f),
+        )
+        val parts = SongParts(0f, beat, before = 0, phrases = phrases, beatSure = 0.90f, phraseSure = 0.90f, halfBeatVocals = vocals, firstBeatMs = 0f)
+        assertEquals(com.klipzu.app.dj.MusicalEvent.VOCAL_END, parts.eventAt(0))
+        assertEquals(com.klipzu.app.dj.MusicalEvent.INSTRUMENTAL_POCKET, parts.eventAt(1))
+
+        // Smooth: subtle ECHO on VOCAL_END, ZERO tricks on INSTRUMENTAL_POCKET.
+        val smooth = com.klipzu.app.dj.DjBrain(kotlin.random.Random(1)).apply { energy = com.klipzu.app.dj.DjEnergy.SMOOTH }
+        assertEquals(Trick.ECHO, smooth.idea(parts, 0, com.klipzu.app.dj.DjStyle.HIP_HOP, 100_000L, jokes = false)?.trick)
+        assertEquals(null, smooth.idea(parts, 1, com.klipzu.app.dj.DjStyle.HIP_HOP, 200_000L, jokes = false))
+
+        // Skilled: DUB_ECHO on VOCAL_END, clean pocket trick (no scratch/stutter) on INSTRUMENTAL_POCKET, no Beat-1 horn clutter.
+        val skilled = com.klipzu.app.dj.DjBrain(kotlin.random.Random(1)).apply { energy = com.klipzu.app.dj.DjEnergy.SKILLED }
+        assertEquals(Trick.DUB_ECHO, skilled.idea(parts, 0, com.klipzu.app.dj.DjStyle.HIP_HOP, 100_000L, jokes = false)?.trick)
+        val skilledPocket = skilled.idea(parts, 1, com.klipzu.app.dj.DjStyle.HIP_HOP, 200_000L, jokes = false)?.trick
+        assertTrue("Skilled pocket trick is clean ($skilledPocket)", skilledPocket in listOf(Trick.DUB_ECHO, Trick.DRUMS, Trick.REPLAY))
+        assertEquals(null, skilled.transitionPads(com.klipzu.app.dj.DjStyle.HIP_HOP, com.klipzu.app.dj.Mix.BLEND, 200_000L, jokes = false).dropImpact)
+
+        // Aggressive: DUB_ECHO on VOCAL_END, battle-DJ tricks on INSTRUMENTAL_POCKET, 1 build + 1 impact on transitions.
+        val agg = com.klipzu.app.dj.DjBrain(kotlin.random.Random(1)).apply { energy = com.klipzu.app.dj.DjEnergy.AGGRESSIVE }
+        assertEquals(Trick.DUB_ECHO, agg.idea(parts, 0, com.klipzu.app.dj.DjStyle.HIP_HOP, 100_000L, jokes = false)?.trick)
+        val aggPocket = agg.idea(parts, 1, com.klipzu.app.dj.DjStyle.HIP_HOP, 200_000L, jokes = false)?.trick
+        assertTrue("Aggressive pocket unlocks battle tricks ($aggPocket)", aggPocket in listOf(Trick.SCRATCH, Trick.CUTS, Trick.JUGGLE, Trick.STUTTER, Trick.DRUMS, Trick.REVERSE, Trick.GATE))
+        val aggTr = agg.transitionPads(com.klipzu.app.dj.DjStyle.HIP_HOP, com.klipzu.app.dj.Mix.BUILD, 250_000L, jokes = false)
+        assertTrue("Aggressive transition has 1 build + 1 impact", aggTr.buildUp != null && aggTr.dropImpact != null)
     }
 }

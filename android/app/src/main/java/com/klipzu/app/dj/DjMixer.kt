@@ -131,6 +131,7 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal var loudness = 0f
     internal var trim = 0f
     internal var depth = 0f
+    internal var beatSure = 1f
     /** A way of ending the song that is under way, and when it's over. */
     internal var ending: Ending? = null
     internal var endingAt = 0L
@@ -478,7 +479,8 @@ class DjMixer(
         val lead = if (beatLayer) leading().takeIf { it.isPlaying && it.bpm > 0f } else null
         val kit = pads.kit ?: DrumKit.synth()
         for (d in decks) {
-            d.processor.beatGroove = if (d === lead && fade == null && trick != Trick.DRUMS) {
+            val confident = (d.parts?.beatSure ?: d.beatSure) >= DjBrain.MIN_POCKET_BEAT_SURE
+            d.processor.beatGroove = if (d === lead && confident && fade == null && trick != Trick.DRUMS) {
                 DjAudioProcessor.BeatGroove(
                     d.beatLength, d.parts?.drop ?: d.beatMs, d.style, kit,
                     aggressive = energy == DjEnergy.AGGRESSIVE,
@@ -618,7 +620,7 @@ class DjMixer(
     }
 
     private fun Deck.info(): TrackInfo? {
-        return TrackInfo(bpm, beatMs, peaks ?: return null, bass ?: return null, ownKey, loudness, depth, highs ?: ByteArray(0), mids ?: ByteArray(0))
+        return TrackInfo(bpm, beatMs, peaks ?: return null, bass ?: return null, ownKey, loudness, depth, highs ?: ByteArray(0), mids ?: ByteArray(0), beatSure)
     }
 
     /** [all]: the whole song was heard. Before that its tempo is known, but not its best part. */
@@ -627,6 +629,7 @@ class DjMixer(
         d.highs = info.highs.takeIf { it.isNotEmpty() }
         d.mids = info.mids.takeIf { it.isNotEmpty() }
         if (!d.tapped) { d.bpm = info.bpm; d.beatMs = info.beatMs }
+        d.beatSure = info.beatSure
         if (all) d.parts = SongParts.of(info)
         d.ownKey = info.key
         d.loudness = info.loudness
@@ -645,7 +648,7 @@ class DjMixer(
         dropLoop(d)
         endEnding(d)
         d.processor.newSong()
-        d.ownKey = DjKey.UNKNOWN; d.loudness = 0f; d.trim = 0f
+        d.ownKey = DjKey.UNKNOWN; d.loudness = 0f; d.trim = 0f; d.beatSure = 1f
         setPitch(d, 0)
         d.track = track
         d.anchor = null
@@ -683,7 +686,23 @@ class DjMixer(
             saved?.cues?.forEachIndexed { i, c -> if (i < d.hotCues.size && d.hotCues[i] == null) d.hotCues[i] = c }
             if (track.info != null && !track.glance) return@launch
             val began = now()
-            val info = saved?.info ?: withContext(Dispatchers.IO) {
+            val cached = saved?.info
+            if (cached != null) {
+                d.analyzing = false
+                learn(d, cached)
+                if (saved.needsUpgrade) {
+                    val upgraded = withContext(Dispatchers.IO) {
+                        runCatching { TrackReader.analyze(app, track.uri, { !isActive }) {} }.getOrNull()
+                    }
+                    if (upgraded != null && d.track === track) {
+                        Log.i("KlipzuDj", "upgraded ${d.id} cache to v5 in ${now() - began} ms: beatSure=${upgraded.beatSure}")
+                        learn(d, upgraded)
+                        remember(d)
+                    }
+                }
+                return@launch
+            }
+            val info = withContext(Dispatchers.IO) {
                 runCatching {
                     TrackReader.analyze(app, track.uri, { !isActive }) { soFar ->
                         scope.launch { if (d.track === track && d.analyzing && !track.glance) {
@@ -693,7 +712,7 @@ class DjMixer(
                     }
                 }.getOrNull()
             }
-            Log.i("KlipzuDj", "listened to ${d.id} in ${now() - began} ms: ${info?.bpm} bpm, key ${info?.let { DjKey.name(it.key) }}, ${info?.loudness} dB")
+            Log.i("KlipzuDj", "listened to ${d.id} in ${now() - began} ms: ${info?.bpm} bpm, beatSure=${info?.beatSure}, key ${info?.let { DjKey.name(it.key) }}, ${info?.loudness} dB")
             d.analyzing = false
             if (info != null) {
                 learn(d, info)
@@ -706,7 +725,7 @@ class DjMixer(
         val key = d.track?.uri?.toString() ?: return
         val peaks = d.peaks; val bass = d.bass
         val info = if (peaks != null && bass != null && !d.analyzing) {
-            TrackInfo(d.bpm, d.beatMs, peaks, bass, d.ownKey, d.loudness, d.depth, d.highs ?: ByteArray(0), d.mids ?: ByteArray(0))
+            TrackInfo(d.bpm, d.beatMs, peaks, bass, d.ownKey, d.loudness, d.depth, d.highs ?: ByteArray(0), d.mids ?: ByteArray(0), d.beatSure)
         } else null
         val cues = d.hotCues.toList()
         // Its own scope: the screen may be closing.
@@ -1122,7 +1141,9 @@ class DjMixer(
         val steady = from.parts?.steady != false && to.parts?.steady != false
         // Key Lock keeps pitch steady up to ±8%; without Key Lock, limit beatmatched bends to ±6% and route larger gaps to vinyl/wash playbooks.
         val maxStretch = if (to.keyLock) MAX_AUTO_STRETCH else MAX_PITCH_BEND_STRETCH
-        val fits = to.bpm > 0f && from.bpm > 0f && steady && abs(speedWith(from, to) / vibe.speed - 1f) <= maxStretch
+        val bpmDelta = if (to.bpm > 0f && from.bpm > 0f) abs(speedWith(from, to) / vibe.speed - 1f) else 1f
+        val isHalfDouble = to.bpm > 0f && from.bpm > 0f && (from.liveBpm / (to.bpm * vibe.speed)).let { r -> r > 1.45f || r < 0.68f }
+        val fits = to.bpm > 0f && from.bpm > 0f && steady && bpmDelta <= maxStretch
         val together = to.synced || !to.isPlaying && fits
         if (!to.isPlaying) {
             if (together && !to.synced) { stopSync(from); to.synced = true }
@@ -1130,14 +1151,55 @@ class DjMixer(
         }
         var keysFit = from.key == DjKey.UNKNOWN || to.key == DjKey.UNKNOWN || DjKey.fit(from.key, to.key)
         if (auto && together && !keysFit) DjKey.bestShift(to.key, from.key, 1)?.let { setPitch(to, to.pitch + it); keysFit = true }
-        val mix = if (auto) brain.mix(from.style, to.style, together, keysFit) else if (together) Mix.BLEND else null
+        val keyCompat = if (from.key == DjKey.UNKNOWN || to.key == DjKey.UNKNOWN) 1 else DjKey.compatibility(from.key, to.key)
 
         val pos = from.player.currentPosition.toFloat()
         val beat = from.beatLength
         // The new song plays along silently for this long (ms you hear).
         val cue = if (to.isPlaying) 0f else if (at != null) CUE_MS else CUE_SOON_MS
         var begin = at ?: barAfter(from, pos + max(cue * from.speed, from.ahead()))
+        val deckAVocal = from.parts?.isVocalAt(begin + 2f * beat) ?: false
+        val toEntryHint = to.parts?.let { p -> p.entry(cue * to.speed + 8f * beat) - 8f * beat }?.coerceAtLeast(0f) ?: to.player.currentPosition.toFloat()
+        val deckBVocal = to.parts?.isVocalAt(toEntryHint + 2f * to.beatLength) ?: false
+        val phaseLocked = together && from.bpm > 0f && to.bpm > 0f && (
+            !to.isPlaying || abs(
+                DjMath.beatError(
+                    from.player.currentPosition, from.beatMs, from.speed, from.liveBpm,
+                    to.player.currentPosition, to.beatMs, to.speed, to.liveBpm,
+                )
+            ) < 45f
+        )
+        val mix = if (auto) {
+            brain.mix(
+                DjBrain.TransitionContext(
+                    from = from.style,
+                    to = to.style,
+                    beatSureA = from.parts?.beatSure ?: from.beatSure,
+                    beatSureB = to.parts?.beatSure ?: to.beatSure,
+                    phraseSureA = from.parts?.phraseSure ?: 1f,
+                    phraseSureB = to.parts?.phraseSure ?: 1f,
+                    bpmDelta = bpmDelta,
+                    isHalfDouble = isHalfDouble,
+                    keyCompat = keyCompat,
+                    deckAVocal = deckAVocal,
+                    deckBVocal = deckBVocal,
+                    phaseLocked = phaseLocked,
+                    together = together,
+                )
+            )
+        } else if (together) Mix.BLEND else null
+
         var beats = floor(min(mixMs(from) / beat, (mix?.beats ?: 64).toFloat()) / 4f).coerceAtLeast(1f) * 4f
+        if (mix == Mix.WORD_ECHO_OUT && from.parts != null) {
+            val snappedEnd = from.parts!!.vocalDropWindow(begin + beats * beat, maxDeltaBeats = 8)
+            val minBegin = pos + from.ahead()
+            val minEnd = minBegin + beats * beat
+            val maxEnd = if (from.durMs > 0) from.durMs - 700f else Float.MAX_VALUE
+            if (maxEnd > minEnd) {
+                val clampedEnd = snappedEnd.coerceIn(minEnd, maxEnd)
+                begin = (clampedEnd - beats * beat).coerceAtLeast(minBegin)
+            }
+        }
         if (from.durMs > 0) {
             val room = from.durMs - 700f
             if (begin + beats * beat > room) beats = floor((room - begin) / beat / 4f) * 4f
@@ -1166,7 +1228,7 @@ class DjMixer(
             to.anchor = begin to entry
         }
         f.started = to.isPlaying
-        val swapVoices = auto && keysFit
+        val swapVoices = auto && (keysFit || mix == Mix.WORD_ECHO_OUT || mix == Mix.WASH_OUT)
         fun ofOld(b: Float) = mix?.old(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false, stemVocal = 1f) } ?: DjRide(cut = Mix.fade(b / beats))
         fun ofNew(b: Float) = mix?.new(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false, stemVocal = 1f) } ?: DjRide(cut = Mix.fade(1f - b / beats))
         val turns = mix?.turns(beats).orEmpty()
@@ -1197,7 +1259,7 @@ class DjMixer(
         ) { ms -> ofNew((ms - entry) / step) }
         fade = f
         played++
-        Log.i("KlipzuDj", "mix ${mix ?: "plain"} at ${begin.toLong()} ms for ${beats.toInt()} beats, ${from.liveBpm} to ${to.bpm} bpm, ${from.style} to ${to.style}")
+        Log.i("KlipzuDj", "${if (auto) brain.lastTransitionTrace + " | " else ""}mix ${mix ?: "plain"} at ${begin.toLong()} ms for ${beats.toInt()} beats, ${from.liveBpm} to ${to.bpm} bpm, ${from.style} to ${to.style}")
     }
 
     private fun stepFade() {
@@ -1277,14 +1339,17 @@ class DjMixer(
         val start = parts.drop + phrase * SongParts.PHRASE * parts.beat
         if (at < 8f && phrase != fillPhrase && untilMix > (24 - at) * parts.beat) {
             fillPhrase = phrase
-            val t = brain.fill(parts, phrase, d.style)
+            val t = brain.fill(parts, phrase, d.style, now())
+            brain.lastTrace?.let { Log.i("KlipzuDj", it.format()) }
             if (t != null && at + d.ahead() / parts.beat < 16 - t.beats) return startTrick(d, t, start + 16 * parts.beat, parts.beat, auto = true)
         }
         if (phrase == trickPhrase || at < 8f || at > 24f) return
         trickPhrase = phrase
         // The way out of a song is a trick of its own.
         if (untilMix < (SongParts.PHRASE - at + 8) * parts.beat) return
-        val idea = brain.idea(parts, phrase, d.style, now(), jokes) ?: return
+        val idea = brain.idea(parts, phrase, d.style, now(), jokes)
+        brain.lastTrace?.let { Log.i("KlipzuDj", it.format()) }
+        if (idea == null) return
         if (at + d.ahead() / parts.beat > idea.trick.from) return
         val to = start + SongParts.PHRASE * parts.beat
         startTrick(d, idea.trick, to, parts.beat, listOfNotNull(idea.shout?.let(pads::pcm)?.let { DjPlan.Hit(to, it, SHOUT) }), auto = true)

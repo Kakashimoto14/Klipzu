@@ -505,4 +505,111 @@ class DjSoundTest {
         val peak = slamSlice.maxOf { abs(it) }
         assertTrue("PeakLimiter must bound Beat-1 slam cleanly (peak=$peak)", peak <= 1.0f && peak > 0.3f)
     }
+
+    @Test fun stereoFeedProtectsWideDoubleTrackedChorusAsMidVocal() {
+        val sr = 44_100
+        val seconds = 12
+        val frames = sr * seconds
+        val interleaved = FloatArray(frames * 2)
+        // First 6s: bass + hi-hat instrumental only (no 300-3000 Hz vocals).
+        // Last 6s: wide double-tracked stereo vocal chorus (1 kHz + 1.4 kHz panned wide L/R with phase offset).
+        for (f in 0 until frames) {
+            val t = f.toDouble() / sr
+            val kick = (sin(2.0 * PI * 60.0 * t) * exp(-16.0 * (t.mod(0.5))) * 0.45).toFloat()
+            val vL = if (f >= frames / 2) (0.45 * sin(2.0 * PI * 1000.0 * t) + 0.30 * sin(2.0 * PI * 1400.0 * t + 1.2)).toFloat() else 0f
+            val vR = if (f >= frames / 2) (0.45 * sin(2.0 * PI * 1000.0 * t + 2.4) + 0.30 * sin(2.0 * PI * 1400.0 * t - 1.1)).toFloat() else 0f
+            interleaved[f * 2] = kick + vL
+            interleaved[f * 2 + 1] = kick + vR
+        }
+        val info = TrackAnalyzer(sr).apply { feedStereo(interleaved, frames, 2) }.finish()
+        assertTrue("mids profile must be populated", info.mids.size >= seconds * TrackInfo.PEAKS_PER_SECOND - 4)
+        val instMid = info.mids.take(info.mids.size / 2).map { it.toInt() and 0xFF }.average()
+        val chorusMid = info.mids.drop(info.mids.size / 2 + 10).map { it.toInt() and 0xFF }.average()
+        assertTrue("Wide double-tracked stereo chorus must stay clearly above instrumental mids ($chorusMid vs $instMid)", chorusMid > instMid * 2.5 && chorusMid > 40.0)
+
+        // Mono track path (channels = 1) also detects vocal mids cleanly.
+        val mono = FloatArray(frames) { f ->
+            val t = f.toDouble() / sr
+            val kick = (sin(2.0 * PI * 60.0 * t) * exp(-16.0 * (t.mod(0.5))) * 0.45).toFloat()
+            val v = if (f >= frames / 2) (0.45 * sin(2.0 * PI * 1000.0 * t)).toFloat() else 0f
+            kick + v
+        }
+        val monoInfo = TrackAnalyzer(sr).apply { feedStereo(mono, frames, 1) }.finish()
+        val monoChorusMid = monoInfo.mids.drop(monoInfo.mids.size / 2 + 10).map { it.toInt() and 0xFF }.average()
+        assertTrue("Mono vocal chorus must remain protected ($monoChorusMid)", monoChorusMid > 40.0)
+    }
+
+    @Test fun beatSureSeparatesRealisticSwungReverberantBeatFromDriftingAmbient() {
+        val sr = 44_100
+        val seconds = 40
+        val frames = sr * seconds
+        val rnd = Random(31)
+        val bpm = 94.0
+        val beatSec = 60.0 / bpm
+        // Realistic swung/reverberant R&B-HipHop beat: humanized micro-timing, kick/snare/hat + lush reverb tail + warm pad.
+        val swung = FloatArray(frames)
+        var rev = 0.0
+        for (i in 0 until frames) {
+            val t = i.toDouble() / sr
+            val beatIdx = (t / beatSec).toInt()
+            // Realistic subtle groove swing (±10 ms on offbeats)
+            val swingSec = if (beatIdx % 2 == 1) 0.010 else 0.0
+            val sinceBeat = (t - swingSec).mod(beatSec)
+            val sinceHalf = (t - beatSec * 0.54).mod(beatSec)
+            val kick = sin(2.0 * PI * (55.0 + 45.0 * exp(-25.0 * sinceBeat)) * sinceBeat) * exp(-14.0 * sinceBeat) * 0.65
+            val snare = if (beatIdx % 2 == 1) ((rnd.nextDouble() * 2 - 1) * 0.35 + sin(2.0 * PI * 180.0 * sinceBeat) * 0.25) * exp(-22.0 * sinceBeat) else 0.0
+            val hat = (rnd.nextDouble() * 2 - 1) * exp(-55.0 * sinceHalf) * 0.14
+            val pad = (sin(2.0 * PI * 220.0 * t) + sin(2.0 * PI * 330.0 * t)) * 0.12
+            val dry = kick + snare + hat + pad
+            rev = rev * 0.996 + dry * 0.08
+            swung[i] = (dry + rev).toFloat().coerceIn(-1f, 1f)
+        }
+        val swungInfo = TrackAnalyzer(sr).apply { feed(swung) }.finish()
+        assertTrue("Realistic swung/reverberant track must pass beatSure gate (${swungInfo.beatSure})", swungInfo.beatSure >= 0.65f)
+
+        // Drifting/beatless ambient wash: slow LFO chord swells with no periodic drum grid.
+        val ambient = FloatArray(frames) { i ->
+            val t = i.toDouble() / sr
+            val swell = 0.5 + 0.45 * sin(2.0 * PI * 0.11 * t) * sin(2.0 * PI * 0.07 * t)
+            val chord = sin(2.0 * PI * 196.0 * t) * 0.35 + sin(2.0 * PI * 246.9 * t) * 0.30 + sin(2.0 * PI * 293.7 * t) * 0.25
+            (chord * swell + (rnd.nextDouble() * 2 - 1) * 0.02).toFloat()
+        }
+        val ambientInfo = TrackAnalyzer(sr).apply { feed(ambient) }.finish()
+        assertTrue("Drifting/beatless ambient audio must fail beatSure gate (${ambientInfo.beatSure})", ambientInfo.beatSure < 0.45f)
+    }
+
+    @Test fun trackStoreV5PersistsBeatSureAndFlagsLegacyV4CachesForUpgrade() {
+        val dir = kotlin.io.path.createTempDirectory("klipzu-dj-store-v5").toFile()
+        try {
+            val store = TrackStore(dir)
+            val peaks = ByteArray(80) { (it * 2).toByte() }
+            val bass = ByteArray(80) { it.toByte() }
+            val highs = ByteArray(80) { (200 - it).toByte() }
+            val mids = ByteArray(80) { 90.toByte() }
+            val cues = listOf(1_200L, null, 9_500L, null)
+            val info = TrackInfo(124f, 80f, peaks, bass, 12, -10.5f, -3.5f, highs, mids, beatSure = 0.78f)
+            store.save("content://test/v5", TrackStore.Saved(info, cues))
+            val loadedV5 = store.load("content://test/v5")!!
+            assertEquals(cues, loadedV5.cues)
+            assertEquals(0.78f, loadedV5.info!!.beatSure, 0.001f)
+            assertTrue("v5 cache does not need upgrade", !loadedV5.needsUpgrade)
+
+            // Write a synthetic legacy v4 entry and verify it loads non-blockingly, preserves cues, and flags needsUpgrade = true.
+            val v4Key = "content://test/v4legacy"
+            store.save(v4Key, TrackStore.Saved(info, cues))
+            // Re-save v4Key as exact v4 binary format by patching version int to 4 (v4 omits trailing beatSure float).
+            val v5File = dir.listFiles()!!.maxBy { it.lastModified() }
+            val v5Bytes = v5File.readBytes()
+            val v4Bytes = v5Bytes.copyOf(v5Bytes.size - 4)
+            v4Bytes[0] = 0; v4Bytes[1] = 0; v4Bytes[2] = 0; v4Bytes[3] = 4
+            v5File.writeBytes(v4Bytes)
+
+            val loadedV4 = store.load(v4Key)!!
+            assertEquals("v4 cues preserved", cues, loadedV4.cues)
+            assertEquals("v4 bpm loaded non-blockingly", 124f, loadedV4.info!!.bpm, 0.01f)
+            assertTrue("v4 cache must be flagged for background upgrade", loadedV4.needsUpgrade)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

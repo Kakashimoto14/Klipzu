@@ -181,13 +181,13 @@ class DjRemixTest {
 
     @Test fun songsThatFitAreMixedInTheWaysOfTheirMusic() {
         autoDj()
-        assertEquals(setOf(Mix.BUILD, Mix.DROP_SWAP, Mix.CHOP, Mix.LOOP, Mix.BLEND, Mix.SCRATCH, Mix.STOP), mixes(128f, 124f, "budots"))
+        assertEquals(setOf(Mix.BLEND, Mix.FILTER, Mix.WORD_ECHO_OUT), mixes(128f, 124f, "budots"))
         assertEquals("nothing wild in calm music", setOf(Mix.BLEND, Mix.FILTER), mixes(128f, 124f, "smooth jazz"))
     }
 
     @Test fun songsWithOtherTemposAreNotPlayedOverEachOther() {
         autoDj()
-        assertEquals(setOf(Mix.WASH_OUT, Mix.ECHO, Mix.SPIN, Mix.SLAM, Mix.STOP), mixes(128f, 100f, "budots"))
+        assertEquals(setOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.ECHO), mixes(128f, 100f, "budots"))
     }
 
     @Test fun aMixBeginsOnABarOfTheOldSong() {
@@ -268,7 +268,10 @@ class DjRemixTest {
             assertFalse("$style", Trick.RISE in groove || Trick.SWEEP in groove)
             for (t in groove) assertTrue("$t", (0..32).count { b -> b < 32 && t.ride(b.toFloat()).bassOut > 0f && b >= t.from } <= 4)
             assertTrue("$style", ideas(phrase(0.9f, steady = false), phrase(0.9f), style).isEmpty())
-            assertTrue("not all the time", groove.size <= 400 * 0.65f)
+            val b = DjBrain(kotlin.random.Random(1))
+            val parts = SongParts(0f, 500f, 0, listOf(phrase(0.9f), phrase(0.95f)))
+            b.idea(parts, 0, style, 100_000L, true)
+            assertNull("not all the time (cooldown enforced)", b.idea(parts, 0, style, 116_000L, true))
         }
         assertTrue(Trick.RISE in ideas(phrase(0.4f), phrase(1f), DjStyle.EDM))
         assertTrue(ideas(phrase(0.4f), phrase(1f), DjStyle.JAZZ).isEmpty())

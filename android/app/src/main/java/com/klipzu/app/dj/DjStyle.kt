@@ -116,18 +116,51 @@ internal enum class DjStyle(
  * Pure logic, unit tested.
  */
 internal class DjBrain(var random: Random = Random.Default) {
-    /** What to do: a trick, and a sound right on the beat after it. */
-    class Idea(val trick: Trick, val shout: Pad?)
+    /** What to do: a trick, a sound right on the beat after it, and the verified event that triggered it. */
+    class Idea(val trick: Trick, val shout: Pad?, val event: MusicalEvent = MusicalEvent.NONE)
+
+    /** Structured debug trace for every Auto DJ mid-song decision (logged to KlipzuDj & unit-tested). */
+    data class DecisionTrace(
+        val mode: DjEnergy,
+        val event: MusicalEvent,
+        val action: String? = null,
+        val skipReason: String? = null,
+    ) {
+        fun format(): String = if (action != null) "MODE=$mode EVENT=$event -> $action" else "MODE=$mode EVENT=$event SKIP=$skipReason"
+    }
+
+    /** Full musical compatibility snapshot evaluated before choosing any transition playbook. */
+    data class TransitionContext(
+        val from: DjStyle,
+        val to: DjStyle,
+        val beatSureA: Float = 1f,
+        val beatSureB: Float = 1f,
+        val phraseSureA: Float = 1f,
+        val phraseSureB: Float = 1f,
+        val bpmDelta: Float = 0f,
+        val isHalfDouble: Boolean = false,
+        val keyCompat: Int = 0,
+        val deckAVocal: Boolean = false,
+        val deckBVocal: Boolean = false,
+        val phaseLocked: Boolean = true,
+        val together: Boolean = true,
+    )
 
     /** At most 1 build-up FX and at most 1 Beat-1 drop impact per transition (never stacked). */
     data class TransitionPads(val buildUp: Pad?, val dropImpact: Pad?)
 
     var energy = DjEnergy.SKILLED
     private val wild get() = energy == DjEnergy.AGGRESSIVE
+    private val smooth get() = energy == DjEnergy.SMOOTH
+
+    /** Most recent mid-song & transition traces for observability and deterministic tests. */
+    var lastTrace: DecisionTrace? = null
+        private set
+    var lastTransitionTrace: String = ""
+        private set
 
     private val recentTricks = ArrayDeque<Trick>()
     private val recentMixes = ArrayDeque<Mix>()
-    private var lastBusy = Int.MIN_VALUE
     private var shoutedAt = -1_000_000L
     private var jokedAt = -1_000_000L
     private var lastTrickAtMs = -1_000_000L
@@ -138,7 +171,6 @@ internal class DjBrain(var random: Random = Random.Default) {
     private val trickWeights = HashMap<Trick, Float>()
 
     fun newSong() {
-        lastBusy = Int.MIN_VALUE
         lastTrickAtMs = -1_000_000L
         lastAccentAtMs = -1_000_000L
     }
@@ -198,122 +230,135 @@ internal class DjBrain(var random: Random = Random.Default) {
         return options.last()
     }
 
+    private fun skip(event: MusicalEvent, reason: String): Idea? {
+        lastTrace = DecisionTrace(energy, event, action = null, skipReason = reason)
+        return null
+    }
+
     /**
-     * For phrase [n] of a song. Null: leave it alone, which is often best. [now] is a clock in ms, [jokes] allows
-     * the funny sounds. In Aggressive mode, plays WITH vocals via Acapella Flash & Vocal Tension Throws and uses
-     * time-capped cooldowns (<=12s tricks, <=20s hype accents) so slow R&B and 1-min sets stay hyped.
+     * Unified event-driven mid-song brain across Smooth, Skilled, and Aggressive modes.
+     * Golden Rule: if nothing musically meaningful happens ([MusicalEvent.NONE]), do nothing and let the groove breathe.
+     * Universal Hard Guard: [MusicalEvent.MID_VOCAL] strictly blocks abrasive tricks in ALL modes.
      */
     fun idea(parts: SongParts, n: Int, style: DjStyle, now: Long, jokes: Boolean): Idea? {
-        val here = parts.phrase(n) ?: return null
-        val next = parts.phrase(n + 1) ?: return null
-        // Without beats to count on, whatever is cut off would be cut off in the wrong place.
-        if (!here.steady || !next.steady) return null
+        val event = parts.eventAt(n)
+        if (style.tier == DjStyle.Tier.CALM) return skip(event, "CALM_STYLE")
+        if (event == MusicalEvent.NONE) return skip(event, "NO_MUSICAL_EVENT")
+        if (event == MusicalEvent.MID_VOCAL) return skip(event, "MID_VOCAL")
+
         val beatMs = parts.beat
-        val rise = next.energy - here.energy
-        val drop = next.energy > 0.72f && next.bass > 0.55f && (rise > 0.12f || next.bass - here.bass > 0.25f)
-        val groove = here.energy > 0.65f && next.energy > 0.65f && !drop
-        val leaving = here.energy > 0.7f && rise < -0.15f
-        // Time-capped cooldowns in Aggressive mode: tricks >= 4 bars (<= 12s), hype accents >= 8 bars (<= 20s).
-        val trickCooldownMs = minOf((16f * beatMs).toLong(), AGGRESSIVE_TRICK_CAP_MS)
+        val lowBeatSure = parts.beatSure < MIN_BEAT_SURE
+        if (lowBeatSure && event != MusicalEvent.VOCAL_END) {
+            return skip(event, "LOW_BEAT_CONFIDENCE")
+        }
+
+        // Disciplined per-mode cadence (no random dice-roll spam):
+        // - Smooth: pure & uninterrupted (at most a subtle warm VOCAL_END echo breath every >= 60s).
+        // - Skilled: sparse, well-earned club punctuation (~1 moment every 45-90s, 30s on verified PRE_DROP).
+        // - Aggressive: 1-2 standout moments per minute max (26s baseline, 14s on verified PRE_DROP).
+        val cooldownMs = when (energy) {
+            DjEnergy.SMOOTH -> SMOOTH_COOLDOWN_MS
+            DjEnergy.SKILLED -> if (event == MusicalEvent.PRE_DROP) SKILLED_DROP_COOLDOWN_MS else SKILLED_COOLDOWN_MS
+            DjEnergy.AGGRESSIVE -> if (event == MusicalEvent.PRE_DROP) AGGRESSIVE_DROP_COOLDOWN_MS else minOf((24f * beatMs).toLong(), AGGRESSIVE_COOLDOWN_MS)
+        }
+        if (now - lastTrickAtMs < cooldownMs) return skip(event, "COOLDOWN")
+
         val accentCooldownMs = minOf((32f * beatMs).toLong(), AGGRESSIVE_ACCENT_CAP_MS)
         val accentReady = !wild || now - lastAccentAtMs >= accentCooldownMs
-        if (wild && style.tier != DjStyle.Tier.CALM && now - lastTrickAtMs < trickCooldownMs && !drop) return null
 
-        // The big ones take the beat away, so they need a real drop to give it back.
-        var fits = when {
-            wild && here.vocal && style.tier != DjStyle.Tier.CALM -> {
-                // Play WITH the vocals instead of going silent: Acapella Flash, Vocal Tension Throw, Bass Drop, Filter Roll, Drum Flip!
-                if (drop) listOf(Trick.ACAPELLA_FLASH, Trick.RISE, Trick.FILTER_ROLL, Trick.SWEEP, Trick.BASS_DROP, Trick.DUB_ECHO, Trick.DRUMS)
-                else listOf(Trick.ACAPELLA_FLASH, Trick.SWEEP, Trick.DUB_ECHO, Trick.FILTER_ROLL, Trick.BASS_DROP, Trick.DRUMS)
+        var candidates = when (energy) {
+            DjEnergy.SMOOTH -> when (event) {
+                MusicalEvent.VOCAL_END -> listOf(Trick.ECHO)
+                else -> return skip(event, "SMOOTH_PURE")
             }
-            drop -> listOf(Trick.RISE, Trick.FILTER_ROLL, Trick.SWEEP, Trick.BASS_DROP, Trick.STUTTER, Trick.JET, Trick.DRUMS, Trick.STOP, Trick.REVERSE, Trick.SCRATCH, Trick.CUTS)
-            groove -> listOf(Trick.REPLAY, Trick.DUB_ECHO, Trick.ECHO, Trick.GATE, Trick.STUTTER, Trick.JET, Trick.BASS_DROP, Trick.SCRATCH, Trick.JUGGLE, Trick.CUTS, Trick.REVERSE) +
-                if (wild && style.groovy) listOf(Trick.DRUMS, Trick.ACAPELLA_FLASH) else emptyList()
-            leaving -> listOf(Trick.DUB_ECHO, Trick.ECHO)
-            here.bass < 0.5f && here.energy > 0.35f -> listOf(Trick.DRUMS, Trick.CUTS)
-            wild && style.tier != DjStyle.Tier.CALM && here.energy > 0.45f -> listOf(Trick.DRUMS, Trick.SWEEP, Trick.DUB_ECHO, Trick.ACAPELLA_FLASH)
-            else -> emptyList()
-        }.filter { can(it, style) }
-        // In non-Aggressive modes, keep abrasive scratch/cut/stutter out of active vocals.
-        if (!wild && here.vocal) {
-            fits = fits.filter { it !in vocalClashing }
+            DjEnergy.SKILLED -> when (event) {
+                MusicalEvent.VOCAL_END -> listOf(Trick.DUB_ECHO)
+                MusicalEvent.PRE_DROP -> listOf(Trick.SWEEP, Trick.RISE, Trick.BASS_DROP)
+                MusicalEvent.INSTRUMENTAL_POCKET -> {
+                    if (parts.beatSure < MIN_POCKET_BEAT_SURE) return skip(event, "LOW_BEAT_CONFIDENCE")
+                    listOf(Trick.DUB_ECHO, Trick.DRUMS, Trick.REPLAY)
+                }
+                else -> emptyList()
+            }
+            DjEnergy.AGGRESSIVE -> when (event) {
+                MusicalEvent.VOCAL_END -> listOf(Trick.DUB_ECHO)
+                MusicalEvent.PRE_DROP -> buildList {
+                    if (parts.hasCleanVocalBeforeBeat1(n)) add(Trick.ACAPELLA_FLASH)
+                    add(Trick.RISE)
+                    add(Trick.FILTER_ROLL)
+                    add(Trick.SWEEP)
+                    add(Trick.BASS_DROP)
+                }
+                MusicalEvent.INSTRUMENTAL_POCKET -> {
+                    if (parts.beatSure < MIN_POCKET_BEAT_SURE) return skip(event, "LOW_BEAT_CONFIDENCE")
+                    listOf(Trick.SCRATCH, Trick.CUTS, Trick.JUGGLE, Trick.STUTTER, Trick.DRUMS, Trick.REVERSE, Trick.GATE)
+                }
+                else -> emptyList()
+            }
         }
-        // Respect time-capped hype accent cooldown on vocal-cut scratches (cut_ahh / cut_yeah).
-        if (!accentReady) {
-            fits = fits.filter { it != Trick.CUTS }
-        }
-        val chance = when {
-            wild && style.loud -> if (drop) 0.95f else 0.86f
-            wild && style.groovy -> if (drop) 0.85f else 0.76f
-            drop -> 0.5f + style.busy
-            lastBusy == n - 1 -> 0f
-            else -> style.busy
-        } * if (energy == DjEnergy.SMOOTH) 0.6f else 1f
-        if (fits.isEmpty() || random.nextFloat() >= chance) return null
-        // 2-deep repetition prevention: avoid repeating either of the last 2 tricks when alternatives exist.
-        val pool = fits.filter { it !in recentTricks }
-            .ifEmpty { fits.filter { it != recentTricks.lastOrNull() } }
-            .ifEmpty { fits }
+        if (!accentReady) candidates = candidates.filter { it != Trick.CUTS }
+        if (candidates.isEmpty()) return skip(event, "NO_CANDIDATE")
+
+        // 2-deep repetition prevention: never repeat the last 2 tricks back-to-back.
+        val pool = candidates.filter { it !in recentTricks }
+            .ifEmpty { candidates.filter { it != recentTricks.lastOrNull() } }
+            .ifEmpty { candidates }
         val t = weightedPick(pool, ::trickWeight)
         rememberTrick(t)
-        lastBusy = n
         lastTrickAtMs = now
         if (t == Trick.CUTS) lastAccentAtMs = now
-        val pad = if (drop || (groove || (wild && t == Trick.ACAPELLA_FLASH)) && t != Trick.ECHO && t != Trick.DUB_ECHO) {
-            shout(style, now, jokes, drop || (wild && t == Trick.ACAPELLA_FLASH), beatMs)
+
+        // Only Aggressive adds a drop hype accent on verified PRE_DROP; Smooth & Skilled stay pad-clean mid-song.
+        val pad = if (wild && event == MusicalEvent.PRE_DROP && t != Trick.ECHO && t != Trick.DUB_ECHO) {
+            shout(style, now, jokes, drop = true, beatMs = beatMs)
         } else null
-        return Idea(t, pad)
+        lastTrace = DecisionTrace(energy, event, action = t.name)
+        return Idea(t, pad, event)
     }
 
-    private fun can(t: Trick, style: DjStyle) = when (energy) {
-        DjEnergy.SMOOTH -> t in style.tricks && t in gentle
-        DjEnergy.SKILLED -> t in style.tricks
-        // Calm music stays calm; CLUB & GROOVE unlock full Battle-DJ Aggressive repertoire.
-        DjEnergy.AGGRESSIVE -> when (style.tier) {
-            DjStyle.Tier.CLUB -> true
-            DjStyle.Tier.GROOVE -> t in grooveAggressiveTricks
-            DjStyle.Tier.CALM -> t in style.tricks
+    /**
+     * Mid-phrase fill: strictly Aggressive-only, strictly inside a verified [MusicalEvent.INSTRUMENTAL_POCKET]
+     * with high `beatSure >= 0.62f` and disciplined cooldown. Never fires on `MID_VOCAL`, `NONE`, or `CALM`.
+     */
+    fun fill(parts: SongParts, n: Int, style: DjStyle, now: Long = 0L): Trick? {
+        if (!wild || style.tier == DjStyle.Tier.CALM) return null
+        val event = parts.eventAt(n)
+        if (event != MusicalEvent.INSTRUMENTAL_POCKET || parts.beatSure < MIN_POCKET_BEAT_SURE) {
+            lastTrace = DecisionTrace(energy, event, skipReason = if (event == MusicalEvent.MID_VOCAL) "MID_VOCAL" else "NOT_INSTRUMENTAL_POCKET")
+            return null
         }
-    }
-
-    /** An aggressive DJ also fires a short mid-phrase hype move halfway through phrase [n] when music has room. */
-    fun fill(parts: SongParts, n: Int, style: DjStyle): Trick? {
-        val here = parts.phrase(n) ?: return null
-        if (!wild || !here.steady || here.energy < 0.55f) return null
-        if (style.tier == DjStyle.Tier.CALM) return null
-        // On vocal phrases, only allow vocal-safe fills (Acapella Flash / Dub Echo) — never abrasive scratch over singing.
-        val allowed = when {
-            here.vocal -> return null
-            style.tier == DjStyle.Tier.CLUB -> if (random.nextFloat() >= 0.65f) return null else fills
-            else -> if (random.nextFloat() >= 0.50f) return null else grooveFills
-        }
+        if (now > 0L && now - lastTrickAtMs < AGGRESSIVE_FILL_COOLDOWN_MS) return null
+        val allowed = if (style.tier == DjStyle.Tier.CLUB) fills else grooveFills
         val pool = allowed.filter { it !in recentTricks }
             .ifEmpty { allowed.filter { it != recentTricks.lastOrNull() } }
             .ifEmpty { allowed }
-        return weightedPick(pool, ::trickWeight).also(::rememberTrick)
+        val t = weightedPick(pool, ::trickWeight).also(::rememberTrick)
+        if (now > 0L) lastTrickAtMs = now
+        lastTrace = DecisionTrace(energy, event, action = "FILL_${t.name}")
+        return t
     }
 
     /**
-     * A sound for the first beat of a drop or turnaround.
+     * A sound for the first beat of a verified drop.
+     * - Smooth: never fires shouts/horns.
+     * - Skilled: sparse 16-bar / 40s cadence on club drops only.
      * - Aggressive: minimum 8 bars (32 beats), capped at <= 20s so slow R&B and 1-min sets stay hyped.
-     * - Skilled/Smooth: gentler 16-bar / 40-80s cadence.
      * - When [jokes] is false, ZERO meme/comedy pads can ever fire.
      */
     fun shout(style: DjStyle, now: Long, jokes: Boolean, drop: Boolean, beatMs: Float = 500f): Pad? {
-        if (style.tier == DjStyle.Tier.CALM) return null
+        if (smooth || style.tier == DjStyle.Tier.CALM) return null
         if (!style.loud && !wild) return null
         val minCooldownMs = if (wild) {
             minOf((32f * beatMs).toLong(), AGGRESSIVE_ACCENT_CAP_MS)
         } else {
-            val pause = if (energy == DjEnergy.SMOOTH) 2f else 1f
-            maxOf((SHOUT_EVERY_MS * pause).toLong(), (64f * beatMs).toLong())
+            maxOf(SHOUT_EVERY_MS, (64f * beatMs).toLong())
         }
-        val jokeCooldownMs = if (wild) 55_000L else (JOKE_EVERY_MS * if (energy == DjEnergy.SMOOTH) 2f else 1f).toLong()
+        val jokeCooldownMs = if (wild) 55_000L else JOKE_EVERY_MS
         if (jokes && style.loud && now - jokedAt > jokeCooldownMs && now - shoutedAt >= minCooldownMs && random.nextFloat() < 0.45f) {
             jokedAt = now; shoutedAt = now
             return funny.random(random)
         }
-        if (!drop || now - shoutedAt < minCooldownMs || random.nextFloat() < (if (wild) 0.22f else 0.30f)) return null
+        if (!drop || now - shoutedAt < minCooldownMs) return null
         shoutedAt = now
         val hypePool = if (style.shouts.isNotEmpty()) style.shouts + if (wild) listOf(Pad.LETS_GO) else emptyList()
         else listOf(Pad.LETS_GO, Pad.SUB_DROP, Pad.IMPACT)
@@ -321,73 +366,135 @@ internal class DjBrain(var random: Random = Random.Default) {
     }
 
     /**
-     * Curated transition pads for [mix]: guarantees at most 1 build-up FX (RISER / DRUM_ROLL / WHOOSH)
-     * and at most 1 Beat-1 drop impact (SUB_DROP / IMPACT / BIG_DROP or cooled-down shout).
-     * In Aggressive mode on CLUB or GROOVE, EVERY transition gets 1 build FX + 1 Beat-1 drop impact.
-     * Never fires meme pads when [jokes] is false, and stays silent on CALM styles.
+     * Curated transition pads for [mix]: guarantees at most 1 build-up FX and at most 1 Beat-1 drop impact.
+     * - Smooth: zero loud horn/impact pads (completely clean).
+     * - Skilled: minimal subtle build FX (`RISER`/`WHOOSH` only, no loud horn clutter).
+     * - Aggressive: 1 build FX + 1 Beat-1 impact (`SUB_DROP`/`IMPACT`/`BIG_DROP`), strictly meme-free when [jokes] is false.
      */
     fun transitionPads(style: DjStyle, mix: Mix?, now: Long, jokes: Boolean, beatMs: Float = 500f): TransitionPads {
-        if (mix == null || style.tier == DjStyle.Tier.CALM) return TransitionPads(null, null)
+        if (mix == null || smooth || style.tier == DjStyle.Tier.CALM) return TransitionPads(null, null)
         val buildUp = when {
             wild -> when (mix) {
                 Mix.BUILD -> if (random.nextFloat() < 0.50f) Pad.DRUM_ROLL else Pad.RISER
                 Mix.DROP_SWAP, Mix.MASHUP_DROP -> Pad.RISER
-                Mix.WASH_OUT, Mix.STOP, Mix.SPIN, Mix.ECHO, Mix.SLAM -> Pad.WHOOSH
-                else -> if (random.nextFloat() < 0.50f) Pad.WHOOSH else Pad.RISER
+                Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.STOP, Mix.SPIN, Mix.ECHO, Mix.SLAM -> Pad.WHOOSH
+                else -> Pad.WHOOSH
             }
+            // Skilled: subtle riser/whoosh only on builds and word-echo washes.
             mix == Mix.BUILD || mix == Mix.DROP_SWAP -> Pad.RISER
+            mix == Mix.WORD_ECHO_OUT || mix == Mix.WASH_OUT -> Pad.WHOOSH
             else -> null
         }
-        // At most 1 Beat-1 drop impact pad; Aggressive guarantees a crisp club impact on every CLUB/GROOVE drop.
         val impact = when {
-            wild -> {
-                val shoutPad = shout(style, now, jokes, drop = true, beatMs = beatMs)
-                shoutPad ?: clubImpacts.random(random)
-            }
-            style.loud -> shout(style, now, jokes, drop = true, beatMs = beatMs)
-            else -> null
+            wild -> shout(style, now, jokes, drop = true, beatMs = beatMs) ?: clubImpacts.random(random)
+            else -> null // Skilled keeps transitions clean without loud Beat-1 horn clutter.
         }
         return TransitionPads(buildUp, impact)
     }
 
     /**
-     * How to get from one song to the next, selecting from curated pro playbooks based on tempo compatibility,
-     * harmonic fit, style tier, and energy mode. Never repeats the last 2 playbooks back-to-back.
+     * Strict compatibility-gated transition selector shared by Smooth, Skilled, and Aggressive modes.
+     * Enforces all 5 `MASHUP_DROP` locks, `±6%` beatmatch gate, and universal `WORD_ECHO_OUT`/`WASH_OUT` fallback.
      */
-    fun mix(from: DjStyle, to: DjStyle, together: Boolean, keysFit: Boolean): Mix {
-        val calm = from.tier == DjStyle.Tier.CALM || to.tier == DjStyle.Tier.CALM
-        val all = when {
-            !together -> if (calm) listOf(Mix.WASH_OUT, Mix.ECHO)
-            else listOf(Mix.WASH_OUT, Mix.ECHO, Mix.SPIN, Mix.SLAM, Mix.STOP)
-            // Two melodies in keys that clash: the songs shouldn't be heard together for long.
-            !keysFit -> if (wild && !calm) {
-                listOf(Mix.DROP_SWAP, Mix.BUILD, Mix.SCRATCH, Mix.CHOP, Mix.STOP, Mix.WASH_OUT)
-            } else {
-                to.mixes.filter { it in listOf(Mix.CHOP, Mix.BUILD, Mix.DROP_SWAP, Mix.SCRATCH) || it.apart }.ifEmpty { listOf(Mix.FILTER) }
+    fun mix(ctx: TransitionContext): Mix {
+        val calm = ctx.from.tier == DjStyle.Tier.CALM || ctx.to.tier == DjStyle.Tier.CALM
+        val minBeatSure = minOf(ctx.beatSureA, ctx.beatSureB)
+        val minPhraseSure = minOf(ctx.phraseSureA, ctx.phraseSureB)
+        val bpmAbs = abs(ctx.bpmDelta)
+
+        // All 5 strict locks required for MASHUP_DROP:
+        val canMashup = !calm &&
+            minBeatSure >= MIN_MASHUP_BEAT_SURE &&
+            minPhraseSure >= MIN_MASHUP_PHRASE_SURE &&
+            ctx.keyCompat <= 1 &&
+            bpmAbs <= (if (ctx.isHalfDouble) 0.04f else 0.05f) &&
+            ctx.deckAVocal && !ctx.deckBVocal &&
+            ctx.phaseLocked && ctx.together
+
+        val canBeatmatch = ctx.together && minBeatSure >= MIN_BEAT_SURE && bpmAbs <= 0.06f
+        val keysClash = ctx.keyCompat >= 3
+        val canScratchCut = !calm && !ctx.deckAVocal && minBeatSure >= MIN_MASHUP_BEAT_SURE && canBeatmatch
+
+        val (candidates, reason) = when {
+            calm -> {
+                if (canBeatmatch && !keysClash) listOf(Mix.BLEND, Mix.FILTER) to "CALM_MATCHED"
+                else listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT) to "CALM_ECHO_FALLBACK"
             }
-            // Aggressive on CLUB or GROOVE: guaranteed high-impact showstopper playbooks (never plain quiet BLEND).
-            wild && !calm -> listOf(Mix.MASHUP_DROP, Mix.DROP_SWAP, Mix.BUILD, Mix.SCRATCH, Mix.CHOP, Mix.WASH_OUT, Mix.STOP, Mix.SPIN, Mix.SLAM)
-            else -> to.mixes
-        }.filter { !(calm || energy == DjEnergy.SMOOTH) || it !in listOf(Mix.CHOP, Mix.BUILD, Mix.DROP_SWAP, Mix.MASHUP_DROP, Mix.SPIN, Mix.SLAM, Mix.SCRATCH, Mix.STOP) }
-            .ifEmpty { listOf(if (together) Mix.FILTER else Mix.WASH_OUT) }
-        val pool = all.filter { it !in recentMixes }
-            .ifEmpty { all.filter { it != recentMixes.lastOrNull() } }
-            .ifEmpty { all }
-        return weightedPick(pool, ::mixWeight).also(::rememberMix)
+            minBeatSure < MIN_BEAT_SURE -> {
+                listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT) to "LOW_BEAT_CONFIDENCE"
+            }
+            !canBeatmatch -> {
+                val r = "BPM_GAP"
+                when (energy) {
+                    DjEnergy.SMOOTH -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT) to r
+                    DjEnergy.SKILLED -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.ECHO) to r
+                    DjEnergy.AGGRESSIVE -> listOf(Mix.WORD_ECHO_OUT, Mix.STOP, Mix.SPIN, Mix.WASH_OUT) to r
+                }
+            }
+            keysClash -> {
+                val r = "KEY_CLASH"
+                when (energy) {
+                    DjEnergy.SMOOTH -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT) to r
+                    DjEnergy.SKILLED -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT) to r
+                    DjEnergy.AGGRESSIVE -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.SLAM, Mix.STOP) to r
+                }
+            }
+            else -> when (energy) {
+                DjEnergy.SMOOTH -> listOf(Mix.BLEND, Mix.FILTER) to "SMOOTH_LOCKED"
+                DjEnergy.SKILLED -> buildList {
+                    add(Mix.BLEND)
+                    add(Mix.FILTER)
+                    add(Mix.WORD_ECHO_OUT)
+                    if (canMashup) add(Mix.MASHUP_DROP)
+                } to if (canMashup) "SKILLED_MASHUP_READY" else "SKILLED_LOCKED"
+                DjEnergy.AGGRESSIVE -> buildList {
+                    if (canMashup) add(Mix.MASHUP_DROP)
+                    add(Mix.BUILD)
+                    add(Mix.DROP_SWAP)
+                    if (canScratchCut) {
+                        add(Mix.SCRATCH)
+                        add(Mix.CHOP)
+                    }
+                    add(Mix.WORD_ECHO_OUT)
+                } to if (canMashup) "ALL_5_GATES_PASS" else if (canScratchCut) "INSTRUMENTAL_CUT_READY" else "AGGRESSIVE_LOCKED"
+            }
+        }
+
+        val pool = candidates.filter { it !in recentMixes }
+            .ifEmpty { candidates.filter { it != recentMixes.lastOrNull() } }
+            .ifEmpty { candidates }
+        val chosen = weightedPick(pool, ::mixWeight).also(::rememberMix)
+        lastTransitionTrace = "TRANSITION=$chosen (mode=$energy reason=$reason)"
+        return chosen
     }
+
+    /** Convenience overload for callers/tests passing basic compatibility flags. */
+    fun mix(from: DjStyle, to: DjStyle, together: Boolean, keysFit: Boolean): Mix = mix(
+        TransitionContext(
+            from = from,
+            to = to,
+            bpmDelta = if (together) 0.02f else 0.15f,
+            keyCompat = if (keysFit) 1 else 3,
+            together = together,
+        )
+    )
 
     companion object {
         private const val MIN_WEIGHT = 0.35f
         private const val MAX_WEIGHT = 3.0f
-        /** Time-capped Aggressive cooldowns so slow BPMs (60-75 BPM) and 1-min sets stay exciting. */
-        private const val AGGRESSIVE_TRICK_CAP_MS = 12_000L
+        /** Beatgrid & structural confidence thresholds shared across all 3 modes. */
+        internal const val MIN_BEAT_SURE = 0.55f
+        internal const val MIN_POCKET_BEAT_SURE = 0.62f
+        internal const val MIN_MASHUP_BEAT_SURE = 0.65f
+        internal const val MIN_MASHUP_PHRASE_SURE = 0.55f
+        /** Disciplined per-mode mid-song cadences. */
+        private const val SMOOTH_COOLDOWN_MS = 60_000L
+        private const val SKILLED_COOLDOWN_MS = 50_000L
+        private const val SKILLED_DROP_COOLDOWN_MS = 30_000L
+        private const val AGGRESSIVE_COOLDOWN_MS = 26_000L
+        private const val AGGRESSIVE_DROP_COOLDOWN_MS = 14_000L
+        private const val AGGRESSIVE_FILL_COOLDOWN_MS = 18_000L
         private const val AGGRESSIVE_ACCENT_CAP_MS = 20_000L
-        private val gentle = listOf(Trick.DUB_ECHO, Trick.ECHO, Trick.SWEEP, Trick.BASS_DROP, Trick.JET, Trick.DRUMS)
-        private val grooveAggressiveTricks = listOf(
-            Trick.ACAPELLA_FLASH, Trick.DRUMS, Trick.FILTER_ROLL, Trick.DUB_ECHO, Trick.ECHO,
-            Trick.SWEEP, Trick.BASS_DROP, Trick.RISE, Trick.STUTTER, Trick.REPLAY, Trick.SCRATCH, Trick.JUGGLE, Trick.CUTS,
-        )
-        private val vocalClashing = setOf(Trick.SCRATCH, Trick.CUTS, Trick.JUGGLE, Trick.STUTTER, Trick.GATE)
         private val fills = listOf(Trick.SCRATCH, Trick.JUGGLE, Trick.STUTTER, Trick.REVERSE, Trick.GATE, Trick.DUB_ECHO)
         private val grooveFills = listOf(Trick.DUB_ECHO, Trick.SWEEP, Trick.STUTTER, Trick.JUGGLE, Trick.SCRATCH)
         private const val SHOUT_EVERY_MS = 40_000L
