@@ -306,14 +306,15 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
         }
         DeckNumbers(d, mixer)
         if (size == DeckSize.NORMAL) SongOverview(d, mixer, stringResource(R.string.dj_deck, d.id), Modifier.fillMaxWidth().height(26.dp))
+        val deckHaptic = LocalHapticFeedback.current
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            DjButton({ mixer.cue(d) }, Modifier.weight(1f), stringResource(R.string.dj_cue), enabled = d.track != null)
+            DjButton({ deckHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); mixer.cue(d) }, Modifier.weight(1f), stringResource(R.string.dj_cue), enabled = d.track != null)
             DjButton(
                 { if (d.track == null) actions.pick(d) else mixer.togglePlay(d) }, Modifier.weight(1.1f),
                 icon = if (d.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 description = stringResource(if (d.isPlaying) R.string.pause else R.string.music_play), on = d.isPlaying, accent = d.accent,
             )
-            DjButton({ if (!mixer.sync(d)) actions.say(R.string.dj_sync_unknown) }, Modifier.weight(1f), stringResource(R.string.dj_sync), on = d.synced, accent = d.accent, enabled = d.track != null)
+            DjButton({ deckHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); if (!mixer.sync(d)) actions.say(R.string.dj_sync_unknown) }, Modifier.weight(1f), stringResource(R.string.dj_sync), on = d.synced, accent = d.accent, enabled = d.track != null)
         }
     }
 }
@@ -600,6 +601,8 @@ private val PadColors = listOf(
 @Composable
 private fun PadsPanel(mixer: DjMixer, actions: DjActions) {
     val pads = mixer.pads
+    val haptic = LocalHapticFeedback.current
+    fun tick() = haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     var group by rememberSaveable { mutableStateOf(PartySfxBoard.Group.HYPE) }
     var changing by remember { mutableStateOf<MySound?>(null) }
     val accent = MaterialTheme.colorScheme.primary
@@ -608,16 +611,16 @@ private fun PadsPanel(mixer: DjMixer, actions: DjActions) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PartySfxBoard.Group.entries.forEach { g -> Chip(stringResource(g.label), group == g, accent) { group = g } }
         }
-        if (pads.anyOn) DjButton(pads::stopAll, Modifier.fillMaxWidth(), stringResource(R.string.dj_pads_stop), icon = Icons.Rounded.Stop, on = true, accent = Color(0xFFFF7B72))
+        if (pads.anyOn) DjButton({ tick(); pads.stopAll() }, Modifier.fillMaxWidth(), stringResource(R.string.dj_pads_stop), icon = Icons.Rounded.Stop, on = true, accent = Color(0xFFFF7B72))
         if (group == PartySfxBoard.Group.MOMENT) Text(stringResource(R.string.dj_pads_moment_desc), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
         if (group == PartySfxBoard.Group.MINE) {
             Text(stringResource(if (pads.mine.all.isEmpty()) R.string.dj_mine_none else R.string.dj_mine_desc), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
             DjButton(actions.bringSounds, Modifier.fillMaxWidth(), stringResource(if (actions.bringing) R.string.dj_mine_adding else R.string.dj_mine_add), icon = Icons.Rounded.Add)
         }
         if (group == PartySfxBoard.Group.MINE) PadGrid(pads.mine.all) { i, s, m ->
-            PadButton({ pads.trigger(s) }, m, s.name, if (s.loops) "\uD83D\uDD01" else "\uD83C\uDFB5", PadColors[i % PadColors.size], pads.isOn(s), stringResource(R.string.dj_mine_change)) { changing = s }
+            PadButton({ tick(); pads.trigger(s) }, m, s.name, if (s.loops) "\uD83D\uDD01" else "\uD83C\uDFB5", PadColors[i % PadColors.size], pads.isOn(s), stringResource(R.string.dj_mine_change)) { changing = s }
         } else PadGrid(PartySfxBoard.Pad.entries.filter { it.group == group }) { i, pad, m ->
-            PadButton({ pads.trigger(pad) }, m, pad.label, pad.icon, PadColors[i % PadColors.size], pads.isOn(pad))
+            PadButton({ tick(); pads.trigger(pad) }, m, pad.label, pad.icon, PadColors[i % PadColors.size], pads.isOn(pad))
         }
         if (group == PartySfxBoard.Group.MOMENT || group == PartySfxBoard.Group.MINE)
             SwitchRow(stringResource(R.string.dj_pads_lower), stringResource(R.string.dj_pads_lower_desc), pads.lowerMusic) { pads.lowerMusic = it }

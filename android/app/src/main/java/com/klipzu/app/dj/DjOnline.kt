@@ -628,13 +628,31 @@ class DjOnline(
     /** Whether the DJ is still busy getting the next song while nothing is left to play. */
     val waiting: Boolean get() = playing != null && !starting && mixer.queue.isEmpty() && mixer.decks.none { it.isPlaying }
 
-    /** Searches that find more of the same, for as long as the party lasts. */
-    private fun ideas(wish: String): List<String> =
-        if (wish.startsWith("http", true)) listOf(wish) else listOf(PLAYLISTS + wish, wish) + listOf("songs", "hits", "remix", "party", "best of", "club mix", "viral", "new").filter { !wish.contains(it, true) }.map { "$wish $it" }
+    /** Rotating multi-seed searches per genre so launching the same genre consecutively hits fresh queries. */
+    private fun ideas(wish: String, seedIdx: Int): List<String> {
+        if (wish.startsWith("http", true)) return listOf(wish)
+        val sub = DjVibes.subSeeds(wish)
+        val rotated = if (sub.size > 1) sub.drop(seedIdx % sub.size) + sub.take(seedIdx % sub.size) else sub
+        val primary = rotated.firstOrNull() ?: wish
+        val rest = rotated.drop(1)
+        val generic = listOf("songs", "hits", "remix", "party", "best of", "club mix", "viral", "new")
+            .filter { !wish.contains(it, true) }
+            .map { "$wish $it" }
+        // First session starts on the canonical vibe query; subsequent launches lead with a rotated sub-seed to bypass 3h search cache.
+        val head = if (seedIdx == 0) {
+            listOf(PLAYLISTS + wish, wish, PLAYLISTS + primary, primary)
+        } else {
+            listOf(PLAYLISTS + primary, primary, PLAYLISTS + wish, wish)
+        }
+        return (head + rest + generic).distinctBy { it.lowercase() }
+    }
 
     /** Keeps songs coming until you stop it. Returns why it couldn't. */
     private suspend fun keepGoing(wish: String, video: Boolean): String = coroutineScope {
         val began = SystemClock.elapsedRealtime()
+        val history = mixer.playHistory
+        val seeds = DjVibes.subSeeds(wish)
+        val seedIdx = history.nextSeedIndex(wish, seeds.size)
         val seen = ArrayList<DjSong>()
         val pool = ArrayList<DjSong>()
         /** Songs that played, the longest ago first. */
@@ -642,7 +660,7 @@ class DjOnline(
         /** What is known about those, by their address. */
         val played = HashMap<String, DjTrack>()
         val asked = HashSet<String>()
-        val all = ideas(wish)
+        val all = ideas(wish, seedIdx)
         val words = ArrayDeque(all)
         /** Songs known by name that couldn't be had, since the last one that could. */
         var unnamed = 0
@@ -655,17 +673,59 @@ class DjOnline(
         fun add(found: List<DjSong>) {
             found.forEach { s ->
                 if (star?.let { DjChoice.sameName(it, s) } == true) return@forEach
-                if (s.site == DjSong.Site.LINK || DjChoice.fitsSet(s, wish) && DjChoice.quality(s, wish) >= 0f && seen.none { DjChoice.same(it, s) }) { pool += s; seen += s }
+                if (s.site == DjSong.Site.LINK || DjChoice.fitsSet(s, wish) && DjChoice.quality(s, wish) >= 0f && seen.none { DjChoice.same(it, s) }) {
+                    pool += s; seen += s
+                }
             }
-            // The best recordings first, otherwise the way the sites put them.
-            pool.sortByDescending { DjChoice.rank(it, wish) }
+            // Partition into fresh/unplayed (shuffled for cross-session variety), timeless older favorites, and 6h hard-skipped.
+            val hardSkipped = ArrayList<DjSong>()
+            val olderFavorites = ArrayList<DjSong>()
+            val fresh = ArrayList<DjSong>()
+            for (s in pool) {
+                if (star != null && s.url == star?.url) {
+                    fresh.add(0, s)
+                } else if (history.isHardSkipped(s.title, s.artist, s.url)) {
+                    hardSkipped += s
+                } else if (history.recencyPenalty(s.title, s.artist, s.url) > 0f) {
+                    olderFavorites += s
+                } else {
+                    fresh += s
+                }
+            }
+            // On repeat sessions or once history exists, shuffle fresh candidates within quality tiers for cross-session variety.
+            val shuffleFresh = seedIdx > 0 || history.size > 0
+            val freshOrdered = if (shuffleFresh) {
+                val freshTop = fresh.filter { DjChoice.rank(it, wish) >= 7 }.shuffled()
+                val freshMid = fresh.filter { DjChoice.rank(it, wish) < 7 }.shuffled()
+                freshTop + freshMid
+            } else {
+                fresh.sortedByDescending { DjChoice.rank(it, wish) }
+            }
+            val favOrdered = olderFavorites.sortedBy { history.recencyPenalty(it.title, it.artist, it.url) }
+            val blended = ArrayList<DjSong>(pool.size)
+            var fi = 0; var ti = 0
+            while (fi < freshOrdered.size || ti < favOrdered.size) {
+                repeat(3) { if (fi < freshOrdered.size) blended += freshOrdered[fi++] }
+                if (ti < favOrdered.size) blended += favOrdered[ti++]
+            }
+            // Hard-skipped (<6h) songs sit at the very back, used ONLY if zero fresh alternatives exist.
+            blended += if (shuffleFresh) hardSkipped.shuffled() else hardSkipped
+            pool.clear()
+            pool.addAll(blended)
         }
-        // Not in the same order every time, though the best known ones still come early.
+        // Cached starters: exclude 6h hard-skipped songs and the previous session's opener so consecutive launches stay fresh.
         val before = starters.of(wish, video)
-        val cachedBefore = withContext(Dispatchers.IO) { before.filter { (it.url != lastFirst || open) && savedFile(it, video) != null } }
+        val cachedBefore = withContext(Dispatchers.IO) {
+            before.filter { s ->
+                (open || (!history.isLastOpener(wish, s.title, s.artist) && !history.isHardSkipped(s.title, s.artist, s.url))) &&
+                    savedFile(s, video) != null
+            }
+        }
         add(cachedBefore)
         val known = source.suggest(wish)
-        add(known.take(KNOWN_BEST).shuffled() + known.drop(KNOWN_BEST).shuffled())
+        val freshKnown = known.filter { !history.isHardSkipped(it.title, it.artist, it.url) && !history.isLastOpener(wish, it.title, it.artist) }.shuffled()
+        val olderKnown = known.filter { it !in freshKnown }.shuffled()
+        add(freshKnown + olderKnown)
         val liked = HashSet<String>()
         val looking = ArrayList<Job>()
         /** Plays [song] first, and then what goes well with it instead of more songs that are called the same. */
@@ -700,8 +760,8 @@ class DjOnline(
                 if (what == wish) decide(found, last)
                 if (what != wish || star == null) add(DjChoice.fitted(found, wish))
             }
-            val known = searches[what to video]?.takeIf { SystemClock.elapsedRealtime() - it.first < KEEP_SEARCH_MS }?.second
-            if (known != null) return came(known, true)
+            val knownSearch = searches[what to video]?.takeIf { SystemClock.elapsedRealtime() - it.first < KEEP_SEARCH_MS }?.second
+            if (knownSearch != null) return came(knownSearch, true)
             try {
                 val found = source.searchForSet(what, video, 30) { came(it, false) }
                 if (found.isNotEmpty()) searches[what to video] = SystemClock.elapsedRealtime() to found
@@ -742,17 +802,23 @@ class DjOnline(
             if (starting && looking.isNotEmpty() && now - began < MEANING_MS && pool.none { it.fit > 0 }) { delay(50); continue }
             if (starting && !chosen && pool.isNotEmpty()) {
                 chosen = true
-                Log.i("KlipzuDj", "songs found after ${now - began} ms")
-                // A song that's still on the phone starts at once. Not the same one twice in a row, though.
-                val here = pool.toList().let { all -> withContext(Dispatchers.IO) { all.filter { savedFile(it, video) != null } } }
-                if (star == null) here.filter { it.url != lastFirst }.randomOrNull()?.let { pool.remove(it); pool.add(0, it) }
+                Log.i("KlipzuDj", "songs found after ${now - began} ms (seed=$seedIdx)")
+                // Prefer a fresh (non-hard-skipped, non-repeat-opener) cached song for instant start when available.
+                val here = pool.toList().let { allSongs -> withContext(Dispatchers.IO) { allSongs.filter { savedFile(it, video) != null } } }
+                if (star == null) {
+                    here.filter { s ->
+                        s.url != lastFirst &&
+                            !history.isLastOpener(wish, s.title, s.artist) &&
+                            !history.isHardSkipped(s.title, s.artist, s.url)
+                    }.randomOrNull()?.let { pool.remove(it); pool.add(0, it) }
+                }
             }
             // The next song won't come in time: rather one again that is still on the phone than silence.
             if (!starting && mixer.runningOut) {
-                val now = mixer.leading().track?.uri?.path
+                val nowPath = mixer.leading().track?.uri?.path
                 val waiting = mixer.decks.mapNotNull { it.track?.uri?.path }
-                val here = (good + starters.of(wish, video)).distinctBy { it.url }.let { all ->
-                    withContext(Dispatchers.IO) { all.mapNotNull { s -> savedFile(s, video)?.path?.takeIf { it != now }?.let { s to it } } }
+                val here = (good + starters.of(wish, video)).distinctBy { it.url }.let { allSongs ->
+                    withContext(Dispatchers.IO) { allSongs.mapNotNull { s -> savedFile(s, video)?.path?.takeIf { it != nowPath }?.let { s to it } } }
                 }
                 // The one that played just before only when there's no other.
                 val again = (here.firstOrNull { it.second !in waiting } ?: here.firstOrNull())?.first
@@ -775,17 +841,18 @@ class DjOnline(
                     coming.mapNotNull { it.song.artist?.trim()?.lowercase() }.forEach { add(it) }
                 }
                 fun freshArtist(s: DjSong) = s.artist.isNullOrBlank() || s.artist.trim().lowercase() !in busyArtists
+                fun freshOpener(s: DjSong) = !starting || star != null || !history.isLastOpener(wish, s.title, s.artist)
                 // Not all from one site: it may be slow today, or refuse.
                 val next = if (source.youTubeRests && !video && star == null && pool.any { it.site == DjSong.Site.SOUNDCLOUD }) {
-                    pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD && freshArtist(it) }
+                    pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD && freshArtist(it) && freshOpener(it) }
                         .takeIf { it >= 0 } ?: pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD }
                 } else if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) {
-                    pool.indexOfFirst { it.site != DjSong.Site.NAMED && freshArtist(it) }
+                    pool.indexOfFirst { it.site != DjSong.Site.NAMED && freshArtist(it) && freshOpener(it) }
                         .takeIf { it >= 0 } ?: pool.indexOfFirst { it.site != DjSong.Site.NAMED }
                 } else if (!starting) {
                     pool.indexOfFirst(::freshArtist).takeIf { it >= 0 } ?: 0
                 } else {
-                    pool.indexOfFirst { s -> (s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2) && freshArtist(s) }
+                    pool.indexOfFirst { s -> (s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2) && freshArtist(s) && freshOpener(s) }
                         .takeIf { it >= 0 }
                         ?: pool.indexOfFirst { s -> s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2 }
                 }
@@ -806,6 +873,7 @@ class DjOnline(
                         if (starting) {
                             starting = false
                             lastFirst = c.song.url
+                            history.recordOpener(wish, c.song.title, c.song.artist)
                             mixer.startSet()
                             Log.i("KlipzuDj", "first song after ${SystemClock.elapsedRealtime() - began} ms")
                         }

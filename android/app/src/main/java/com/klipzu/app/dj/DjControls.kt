@@ -532,6 +532,14 @@ internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier:
         } else {
             drawLine(DjColors.line, Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx())
         }
+        // Subtle Auto DJ cue markers (emerald = Mix-In, amber = Drop, coral = Mix-Out) beneath white hot cues.
+        val parts = deck.parts
+        val script = deck.script
+        if (parts != null) {
+            cuePip(x(script?.mixInMs ?: parts.mixInMs), Color(0xFF34D399))
+            cuePip(x(parts.drop), Color(0xFFFBBF24))
+            script?.mixOutMs?.let { cuePip(x(it), Color(0xFFFB7185)) }
+        }
         deck.hotCues.forEach { c -> if (c != null) marker(x(c.toFloat()), Color.White) }
         drawLine(Color.White, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), 2.dp.toPx())
     }
@@ -541,6 +549,12 @@ private fun DrawScope.marker(x: Float, color: Color) {
     if (x < 0 || x > size.width) return
     drawLine(color, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
     drawCircle(color, 3.5.dp.toPx(), Offset(x, 3.5.dp.toPx()))
+}
+
+private fun DrawScope.cuePip(x: Float, color: Color) {
+    if (x < 0 || x > size.width) return
+    drawLine(color.copy(alpha = 0.72f), Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
+    drawCircle(color, 2.2.dp.toPx(), Offset(x, size.height - 2.5.dp.toPx()))
 }
 
 /** The whole song, small. Tap to jump. */
@@ -588,6 +602,13 @@ internal fun SongOverview(deck: Deck, mixer: DjMixer, description: String, modif
                 val h = bars[idx] * mid * 0.85f + 0.5f
                 drawLine(if (x <= here) deck.accent else quietColor, Offset(x, mid - h), Offset(x, mid + h), stroke)
             }
+        }
+        val parts = deck.parts
+        val script = deck.script
+        if (parts != null && durMs > 0) {
+            cuePip((script?.mixInMs ?: parts.mixInMs) / durMs * size.width, Color(0xFF34D399))
+            cuePip(parts.drop / durMs * size.width, Color(0xFFFBBF24))
+            script?.mixOutMs?.let { cuePip(it / durMs * size.width, Color(0xFFFB7185)) }
         }
         deck.hotCues.forEach { c -> if (c != null && durMs > 0) marker(c.toFloat() / durMs * size.width, Color.White) }
         if (durMs > 0) drawLine(Color.White, Offset(here, 0f), Offset(here, size.height), 2.dp.toPx())

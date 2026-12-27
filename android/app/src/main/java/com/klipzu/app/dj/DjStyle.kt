@@ -680,6 +680,7 @@ internal class DjBrain(var random: Random = Random.Default) {
             keyCompat: Int = if (keyFits) 1 else 3,
             camelotDist: Int = if (keyCompat <= 1) 1 else if (keyCompat == 2) 2 else 5,
             artistRecency: Int = if (sameArtist) 1 else 0,
+            recencyPenalty: Float = 0f,
         ): Float {
             val tempoCost = tempo?.let { if (abs(it) > 0.08f) 0.30f + abs(it) else abs(it) } ?: 0.35f
             val keyCost = when (keyCompat) {
@@ -689,12 +690,12 @@ internal class DjBrain(var random: Random = Random.Default) {
                 else -> 0.090f + 0.020f * (camelotDist - 2).coerceAtLeast(0)
             }
             val artistCost = when (artistRecency) {
-                1 -> 0.22f
-                2 -> 0.14f
-                3 -> 0.07f
+                1 -> 0.40f
+                2 -> 0.30f
+                3 -> 0.16f
                 else -> 0f
             }
-            return tempoCost + keyCost + style + artistCost +
+            return tempoCost + keyCost + style + artistCost + recencyPenalty +
                 (if (wantLift) -lift else lift).coerceIn(-0.5f, 0.5f) * 0.035f
         }
     }
@@ -702,7 +703,7 @@ internal class DjBrain(var random: Random = Random.Default) {
 
 /**
  * Lookahead Setlist Optimizer: orders unpinned Auto DJ / Live DJ candidate tracks into a smooth harmonic &
- * tempo-staircase chain with 3-track artist cooldown and energy-wave pacing. Pure, unit-tested.
+ * tempo-staircase chain with 3-track artist cooldown, cross-session freshness bias, and energy-wave pacing.
  */
 internal object SetlistOptimizer {
     data class Item<T>(
@@ -712,6 +713,7 @@ internal object SetlistOptimizer {
         val style: DjStyle,
         val artist: String?,
         val energy: Float,
+        val recencyPenalty: Float = 0f,
     )
 
     private fun recencyOf(artist: String?, history: List<String>): Int {
@@ -743,6 +745,7 @@ internal object SetlistOptimizer {
             keyCompat = compat,
             camelotDist = dist,
             artistRecency = recency,
+            recencyPenalty = to.recencyPenalty,
         )
     }
 

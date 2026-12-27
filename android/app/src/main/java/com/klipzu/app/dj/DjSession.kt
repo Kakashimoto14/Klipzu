@@ -1,8 +1,10 @@
 package com.klipzu.app.dj
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.SystemClock
 import android.widget.Toast
@@ -10,6 +12,7 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioFocusRequestCompat
@@ -58,6 +61,17 @@ class DjSession private constructor(context: Context) {
             .setOnAudioFocusChangeListener(::onFocusChange)
             .build()
     }
+    /** Bluetooth earbuds / wired headset disconnected: pause decks, pads, and mic cleanly so phone speaker never blasts. */
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                mixer.pads.stopAll()
+                mixer.decks.forEach { it.player.pause() }
+                mixer.mic.stopMic()
+            }
+        }
+    }
+    private var noisyRegistered = false
 
     val playing get() = mixer.a.isPlaying || mixer.b.isPlaying
     /** Something would be lost by stopping now. */
@@ -65,6 +79,10 @@ class DjSession private constructor(context: Context) {
 
     init {
         ScreenPlaybackService.attach(app, session)
+        runCatching {
+            ContextCompat.registerReceiver(app, noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+            noisyRegistered = true
+        }
         mixer.pads.warmup(scope)
         mixer.mic.startMonitoringDevices()
         online.prepare(Moods.map { it.words })
@@ -90,17 +108,21 @@ class DjSession private constructor(context: Context) {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasFocus = true
+                mixer.focusDuck = 1f
                 interrupted.toList().also { interrupted.clear() }.forEach { it.player.play() }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                mixer.focusDuck = 0.25f
             }
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 mixer.pads.stopAll()
                 hasFocus = false
+                mixer.focusDuck = 1f
                 interrupted.clear()
                 if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) interrupted += mixer.decks.filter { it.player.playWhenReady }
                 mixer.decks.forEach { it.player.pause() }
                 mixer.mic.stopMic()
             }
-            // For a short beep (AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) Android turns us down by itself.
         }
     }
 
@@ -108,6 +130,10 @@ class DjSession private constructor(context: Context) {
     fun close() {
         if (current !== this) return
         current = null
+        if (noisyRegistered) {
+            runCatching { app.unregisterReceiver(noisyReceiver) }
+            noisyRegistered = false
+        }
         AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest)
         ScreenPlaybackService.detach(session)
         session.release()

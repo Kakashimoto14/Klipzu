@@ -258,6 +258,28 @@ class SongParts(
         } else startBefore(16).toFloat()
     }
 
+    /**
+     * Mode-aware Smart Mix-In Cue:
+     * - `SHORT` (1 min): cues cleanly to the first energetic groove bar or 8-16 beats before the first strong
+     *   hook/drop, alternating verified strong bars when [variant] > 0.
+     * - `WHOLE`: cues to the first real rhythmic bar (skipping dead silence / ambient intro).
+     */
+    fun mixInFor(length: SongLength, variant: Int = 0): Float {
+        if (length == SongLength.WHOLE) return mixInMs
+        val leadBeats = if (length == SongLength.SHORT) 8 else 16
+        val hookLead = startBefore(leadBeats).toFloat()
+        if (bars.isNotEmpty() && barBass.size == bars.size && variant > 0) {
+            val strongBars = (0..min(dropBar, bars.lastIndex)).filter { n ->
+                bars[n] >= 0.48f && barBass[n] >= 0.40f
+            }
+            if (strongBars.size >= 2) {
+                val chosen = strongBars[variant.mod(strongBars.size)]
+                return barAt(chosen).coerceAtLeast(0f)
+            }
+        }
+        return if (length == SongLength.SHORT) max(mixInMs, hookLead) else mixInMs
+    }
+
     /** Smart Mix-Out Cue aligned to the strongest musical exit phrase inside the user's play budget. */
     fun mixOutMs(playBudgetMs: Long, songMs: Long, mixMs: Long): Long = end(playBudgetMs, songMs, mixMs)
 

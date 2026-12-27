@@ -815,4 +815,22 @@ class DjRemixTest {
         assertEquals("Mine", mixer.b.track?.title)
         assertEquals(124f, mixer.b.bpm, 0f)
     }
+
+    @Test fun playHistoryRecordsOnlyAfterOnAirPlaybackNeverOnSilentPrefetch() {
+        // Loading Deck B silently (pre-fetch) must NEVER burn it into the 6h cooldown history.
+        mixer.moveCrossfader(0f)
+        mixer.load(mixer.b, track("Prefetched Song", 120f))
+        repeat(10) { pass(200) }
+        assertFalse("Silent pre-fetched Deck B must not be recorded as played", mixer.playHistory.isHardSkipped("Prefetched Song", null))
+
+        // Playing Deck A for only 3s (below 8s on-air threshold) must NOT record it either.
+        mixer.a.play(track("Short Preview", 120f))
+        repeat(15) { pass(200) }
+        assertFalse("Track played < 8s must not be recorded in playHistory", mixer.playHistory.isHardSkipped("Short Preview", null))
+
+        // Playing Deck A on-air for >= 8s MUST record it in playHistory.
+        repeat(35) { pass(200) }
+        assertTrue("Track played >= 8s on-air must be recorded in playHistory", mixer.playHistory.isHardSkipped("Short Preview", null))
+    }
 }
+

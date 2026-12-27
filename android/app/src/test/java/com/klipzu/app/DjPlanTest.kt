@@ -615,4 +615,104 @@ class DjPlanTest {
             }
         }
     }
+
+    @Test fun crossSessionRnbFreshnessRotatesSubSeedsOpenersAndSkips6hPlayed() {
+        val dir = kotlin.io.path.createTempDirectory("klipzu-dj-history").toFile()
+        try {
+            val file = java.io.File(dir, "play_history.json")
+            var now = 1_700_000_000_000L
+            val seeds = com.klipzu.app.dj.DjVibes.subSeeds("R&B")
+            assertTrue("R&B must have >= 5 distinct era/mood sub-seeds (got ${seeds.size})", seeds.size >= 5)
+            assertEquals("All R&B sub-seeds must be distinct", seeds.size, seeds.map { it.lowercase() }.distinct().size)
+
+            val pool = (1..18).map { i -> "R&B Track $i" to "Artist $i" }
+            val sessionOpeners = ArrayList<String>()
+            val sessionQueues = ArrayList<List<String>>()
+            val seenSeeds = ArrayList<String>()
+
+            // Simulate 3 separate app launches of "R&B" spaced 30 minutes apart.
+            repeat(3) { session ->
+                now += 30L * 60_000L
+                val history = com.klipzu.app.dj.DjPlayHistory(file) { now }
+                val idx = history.nextSeedIndex("R&B", seeds.size)
+                seenSeeds += seeds[idx]
+
+                val fresh = pool.filter { (t, a) -> !history.isHardSkipped(t, a, nowMs = now) && !history.isLastOpener("R&B", t, a) }
+                assertTrue("Session $session must have fresh unplayed candidates", fresh.size >= 5)
+                val chosen = fresh.take(5)
+                val opener = chosen.first()
+                history.recordOpener("R&B", opener.first, opener.second)
+                chosen.forEachIndexed { i, (t, a) ->
+                    history.recordPlayed(t, a, "id-$t", vibeKey = "R&B", isOpener = i == 0, nowMs = now)
+                }
+                sessionOpeners += opener.first
+                sessionQueues += chosen.map { it.first }
+            }
+
+            assertEquals("3 consecutive R&B sessions must rotate 3 distinct sub-seeds", 3, seenSeeds.distinct().size)
+            assertEquals("3 consecutive R&B sessions must start with 3 distinct openers", 3, sessionOpeners.distinct().size)
+            val allPicked = sessionQueues.flatten()
+            assertEquals("Zero tracks repeated across 3 sessions within 6h cooldown", allPicked.size, allPicked.distinct().size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun canonicalTitleNormalizationDeduplicatesYoutubeAndSoundcloudUploads() {
+        val k1 = com.klipzu.app.dj.DjPlayHistory.canonicalKey("Weak (Official Music Video) [HD]", "SWV - Topic")
+        val k2 = com.klipzu.app.dj.DjPlayHistory.canonicalKey("SWV - Weak (Lyrics) [4K Remastered]", null)
+        val k3 = com.klipzu.app.dj.DjPlayHistory.canonicalKey("Weak (Official Audio)", "SWV")
+        assertEquals("Topic upload must match Lyrics upload", k1, k2)
+        assertEquals("Official Video must match Official Audio", k1, k3)
+
+        var now = 1_700_000_000_000L
+        val history = com.klipzu.app.dj.DjPlayHistory(null) { now }
+        history.recordPlayed("Weak (Official Video) [HD]", "SWV - Topic", "yt-1", vibeKey = "R&B", nowMs = now)
+        assertTrue("Alternate upload within 6h must be hard-skipped", history.isHardSkipped("SWV - Weak (Lyrics)", null, "yt-2", nowMs = now + 2 * 3_600_000L))
+        assertEquals("Between 6h and 48h must apply +0.55f penalty", 0.55f, history.recencyPenalty("Weak (Official Audio)", "SWV", "sc-9", nowMs = now + 12 * 3_600_000L), 0.001f)
+        assertEquals("Between 48h and 7d must apply +0.25f penalty", 0.25f, history.recencyPenalty("Weak", "SWV", "sc-9", nowMs = now + 72 * 3_600_000L), 0.001f)
+        assertEquals("After 7d penalty must return to 0f", 0f, history.recencyPenalty("Weak", "SWV", "sc-9", nowMs = now + 8 * 24 * 3_600_000L), 0.001f)
+    }
+
+    @Test fun setlistOptimizerRecencyPenaltyPreservesHarmonicFlowAnd3TrackArtistCooldown() {
+        val k8A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "8A" }
+        val k9A = (0..23).first { com.klipzu.app.dj.DjKey.name(it) == "9A" }
+        val anchor = com.klipzu.app.dj.SetlistOptimizer.Item("Now", 120f, k8A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistA", 0.65f)
+        val candidates = listOf(
+            com.klipzu.app.dj.SetlistOptimizer.Item("Recent48h", 120f, k8A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistB", 0.68f, recencyPenalty = 0.55f),
+            com.klipzu.app.dj.SetlistOptimizer.Item("FreshHarmonic", 122f, k9A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistC", 0.70f, recencyPenalty = 0f),
+            com.klipzu.app.dj.SetlistOptimizer.Item("SameArtistFresh", 121f, k8A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistA", 0.66f, recencyPenalty = 0f),
+            com.klipzu.app.dj.SetlistOptimizer.Item("Older7d", 123f, k9A, com.klipzu.app.dj.DjStyle.HOUSE, "ArtistD", 0.72f, recencyPenalty = 0.25f),
+        )
+        val ordered = com.klipzu.app.dj.SetlistOptimizer.order(anchor, candidates, recentArtists = listOf("ArtistA"), playedCount = 0)
+        assertEquals("Fresh harmonic track must beat 48h-penalized and same-artist tracks", "FreshHarmonic", ordered[0])
+        assertTrue("7d-old track must beat 48h-recent track ($ordered)", ordered.indexOf("Older7d") < ordered.indexOf("Recent48h"))
+        assertTrue("Same-artist track must stay pushed back by cooldown ($ordered)", ordered.indexOf("SameArtistFresh") >= 2)
+    }
+
+    @Test fun songPartsMixInForCuesHookOnShortSetAndRhythmicStartOnWholeSong() {
+        // 120 BPM (500ms beat, 2000ms bar): 4 bars dead silent intro, 12 bars light groove, drop at bar 20.
+        val bars = FloatArray(48) { b ->
+            when {
+                b < 4 -> 0.04f
+                b < 20 -> 0.55f
+                else -> 0.92f
+            }
+        }
+        val barBass = FloatArray(48) { b ->
+            when {
+                b < 4 -> 0.02f
+                b < 20 -> 0.50f
+                else -> 0.90f
+            }
+        }
+        val phrases = List(6) { p -> SongParts.Phrase(if (p >= 2) 0.9f else 0.55f, if (p >= 2) 0.88f else 0.5f, true) }
+        val parts = SongParts(40_000f, 500f, 20, phrases, bars = bars, barBass = barBass, beatSure = 0.85f)
+        val wholeCue = parts.mixInFor(com.klipzu.app.dj.SongLength.WHOLE)
+        val shortCue = parts.mixInFor(com.klipzu.app.dj.SongLength.SHORT)
+        assertTrue("Whole-song cue must skip dead silence (got $wholeCue ms)", wholeCue >= 7_500f)
+        assertTrue("1-min cue must cue closer to the drop than Whole-song cue ($shortCue vs $wholeCue)", shortCue > wholeCue)
+        assertTrue("Early Deck B pre-fetch window must be >= 25s", com.klipzu.app.dj.DjMixer.PREFETCH_MS >= 25_000f)
+    }
 }
+

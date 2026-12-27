@@ -684,4 +684,33 @@ class DjSoundTest {
         val diffDb = abs(rmsDb(outA) - rmsDb(outB))
         assertTrue("Auto-Gain must match -14 dBFS and -6 dBFS tracks within <= 2.5 dB (diff=$diffDb dB)", diffDb <= 2.5)
     }
+
+    @Test fun mixTimelinePeakLimiterStaysFiniteAndClipFreeUnderHotDualDeckAndPads() {
+        val sr = 48_000
+        val timeline = com.klipzu.app.dj.MixTimeline(sr)
+        val deckA = com.klipzu.app.dj.MixTimeline.Source()
+        val deckB = com.klipzu.app.dj.MixTimeline.Source()
+        val pad = com.klipzu.app.dj.MixTimeline.Source()
+        val frames = sr / 2 // 0.5s stereo burst
+        val hotA = FloatArray(frames * 2) { i -> (0.95 * sin(2.0 * PI * 60.0 * (i / 2) / sr)).toFloat() }
+        val hotB = FloatArray(frames * 2) { i -> (0.95 * sin(2.0 * PI * 110.0 * (i / 2) / sr)).toFloat() }
+        val impact = FloatArray(frames * 2) { i -> (0.90 * sin(2.0 * PI * 45.0 * (i / 2) / sr)).toFloat() }
+
+        timeline.place(deckA, 0L)
+        timeline.place(deckB, 0L)
+        timeline.place(pad, 0L)
+        timeline.write(deckA, hotA, frames, 2, sr, 1f, 0L)
+        timeline.write(deckB, hotB, frames, 2, sr, 1f, 0L)
+        timeline.write(pad, impact, frames, 2, sr, 1f, 0L)
+
+        val mixed = timeline.take(frames.toLong())
+        assertEquals(frames * 2, mixed.size)
+        val peak = mixed.maxOf { abs(it.toInt()) }
+        assertTrue("MixTimeline must produce strong audible signal (peak=$peak)", peak > 20_000)
+        assertTrue("MixTimeline must stay bounded within 16-bit PCM without wraparound (peak=$peak)", peak <= 32_767)
+        // Verify steady-state tail is cleanly peak-limited below hard full-scale clipping.
+        val tailClipped = (sr / 4 until frames).count { f -> abs(mixed[f * 2].toInt()) >= 32_767 }
+        assertTrue("PeakLimiter must prevent sustained hard clipping (clipped=$tailClipped)", tailClipped < 32)
+    }
 }
+

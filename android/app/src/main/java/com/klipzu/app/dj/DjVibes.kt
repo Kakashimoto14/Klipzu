@@ -95,25 +95,45 @@ object DjVibes {
             U Remind Me | Usher
             U Got It Bad | Usher
             My Boo | Usher
+            Burn | Usher
             So Sick | Ne-Yo
             Because of You | Ne-Yo
+            Miss Independent | Ne-Yo
             We Belong Together | Mariah Carey
+            Always Be My Baby | Mariah Carey
             Let Me Love You | Mario
             If I Ain't Got You | Alicia Keys
             No One | Alicia Keys
-            Ignition (Remix) | R. Kelly
+            Fallin' | Alicia Keys
+            Weak | SWV
+            Right Here | SWV
             End of the Road | Boyz II Men
             On Bended Knee | Boyz II Men
+            I'll Make Love to You | Boyz II Men
             Best Part | Daniel Caesar
             Get You | Daniel Caesar
             Kill Bill | SZA
             Snooze | SZA
+            Good Days | SZA
             Pony | Ginuwine
             Differences | Ginuwine
             Leave the Door Open | Silk Sonic
             Die For You | The Weeknd
+            Out of Time | The Weeknd
             Creep | TLC
+            Waterfalls | TLC
             Dilemma | Nelly
+            Confessions Part II | Usher
+            Foolish | Ashanti
+            Return of the Mack | Mark Morrison
+            No Diggity | Blackstreet
+            Adorn | Miguel
+            Sure Thing | Miguel
+            Thinkin Bout You | Frank Ocean
+            Come Through | H.E.R.
+            Higa | Arthur Nery
+            Pagsamo | Arthur Nery
+            Binibini | Zack Tabudlo
         """),
         Mood("fiesta|pinoy (party|dance|disco)|sayaw|barangay|pista\\b|novelty", """
             Otso Otso | Bayani Agbayani
@@ -780,4 +800,95 @@ object DjVibes {
 
     /** Music that does carry its name in the titles, and changes too fast for a list. */
     private val literal = Regex("budots|bomb ?tek|tekno pinoy", RegexOption.IGNORE_CASE)
+
+    /**
+     * Rotating era & mood sub-seed search queries per genre so launching the same genre consecutively
+     * hits fresh search queries and distinct discovery offsets instead of repeating page 1.
+     */
+    fun subSeeds(wish: String): List<String> {
+        val w = wish.trim()
+        if (w.isEmpty() || w.startsWith("http", true)) return listOf(w)
+        val lower = w.lowercase()
+        val matched = when {
+            Regex("r ?& ?b\\b|rnb\\b|r and b|slow ?jam|soul\\b").containsMatchIn(lower) -> listOf(
+                "90s r&b classics",
+                "2000s r&b throwbacks",
+                "modern r&b hits",
+                "r&b slow jams neo soul",
+                "r&b club remixes",
+                "pinoy opm r&b chill",
+            )
+            Regex("budots|bomb ?tek|tekno pinoy").containsMatchIn(lower) -> listOf(
+                "budots remix 2025",
+                "budots viral dance remix",
+                "budots club disco remix",
+                "budots classic fiesta remix",
+                "tekno pinoy budots",
+            )
+            Regex("opm|pinoy|filipino|tagalog|fiesta").containsMatchIn(lower) -> listOf(
+                "opm hits 2024 2025",
+                "opm classic band hits",
+                "opm pop dance hits",
+                "opm chill r&b hugot",
+                "pinoy party hits",
+            )
+            Regex("k-?pop").containsMatchIn(lower) -> listOf(
+                "kpop dance hits 2024 2025",
+                "kpop 3rd gen classics",
+                "kpop girl group hits",
+                "kpop club bangers",
+                "kpop boy group hits",
+            )
+            Regex("80s|80'?s|eighties|new wave").containsMatchIn(lower) -> listOf(
+                "80s pop dance hits",
+                "80s new wave classics",
+                "80s disco funk anthems",
+                "80s rock classics",
+                "80s synthpop hits",
+            )
+            Regex("rock\\b|metal|punk|grunge").containsMatchIn(lower) -> listOf(
+                "classic rock anthems",
+                "2000s alt rock hits",
+                "90s grunge rock hits",
+                "opm rock classics",
+                "pop punk party rock",
+            )
+            Regex("reggae|dancehall|dub").containsMatchIn(lower) -> listOf(
+                "roots reggae classics",
+                "dancehall party hits",
+                "island reggae chill",
+                "pinoy reggae tropical",
+                "modern reggae pop",
+            )
+            Regex("sexy|sensual|seductive|twerk|naughty").containsMatchIn(lower) -> listOf(
+                "2000s sexy r&b club hits",
+                "sensual r&b slow jams",
+                "reggaeton dancehall party",
+                "pop club dance bangers",
+                "hip hop sexy club classics",
+            )
+            Regex("hip[- ]?hop|rap\\b|trap").containsMatchIn(lower) -> listOf(
+                "2000s hip hop club hits",
+                "90s golden era hip hop",
+                "modern hip hop bangers",
+                "pinoy hip hop rap hits",
+                "hip hop party classics",
+            )
+            Regex("house|edm|techno|trance|club|party|dance").containsMatchIn(lower) -> listOf(
+                "$w club anthems",
+                "$w 2010s throwback hits",
+                "$w 2024 2025 dance hits",
+                "$w festival remixes",
+                "$w house party grooves",
+            )
+            else -> listOf(
+                "$w top hits",
+                "$w classics",
+                "$w club remix",
+                "$w viral songs",
+                "$w fresh new music",
+            )
+        }
+        return matched.distinctBy { it.lowercase() }
+    }
 }

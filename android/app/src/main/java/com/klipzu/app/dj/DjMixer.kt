@@ -172,6 +172,9 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal var script: DjBrain.PerformanceScript? = null
     /** Bars already executed or skipped in [script] (seek-safe duplicate guard). */
     internal val executedScriptBars = HashSet<Int>()
+    /** True once this track has been audible on-air long enough to record in [DjPlayHistory]. */
+    internal var onAirRecorded = false
+    internal var onAirMs = 0L
     /** An online song on its way to this deck. */
     var coming by mutableStateOf<Coming?>(null)
         internal set
@@ -420,6 +423,10 @@ class DjMixer(
     /** The crossfader only fades at its very ends, for quick cuts and scratching. */
     var sharpFader by mutableStateOf(false)
     private var duck = 1f
+    /** Transient audio-focus ducking (e.g. 0.25f on AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, 1f on GAIN). */
+    internal var focusDuck = 1f
+    /** Persistent cross-session play history & per-vibe seed rotation store. */
+    internal val playHistory = DjPlayHistory(File(app.filesDir, "dj/play_history.json"))
     /** The sound comes out of the phone itself. */
     private var small = false
 
@@ -640,7 +647,7 @@ class DjMixer(
         val songMs = d.durMs.takeIf { it > 0L } ?: (d.peaks?.size?.let { it * 1_000L / TrackInfo.PEAKS_PER_SECOND } ?: 180_000L)
         val playBudget = if (songLength.ms > 0L) songLength.ms else songMs
         val mixMsVal = mixMs(d).toLong()
-        val mixIn = parts.mixInMs
+        val mixIn = parts.mixInFor(songLength)
         val mixOut = parts.mixOutMs(playBudget, songMs, mixMsVal).toFloat().coerceAtLeast(mixIn + 8f * parts.beat)
         val built = brain.buildScript(parts, d.style, mixIn, mixOut, energy, jokes)
         d.script = built
@@ -696,6 +703,8 @@ class DjMixer(
         d.parts = null
         d.script = null
         d.executedScriptBars.clear()
+        d.onAirRecorded = false
+        d.onAirMs = 0L
         d.ride = DjRide()
         d.unit = null
         for (i in d.hotCues.indices) d.hotCues[i] = null
@@ -1648,7 +1657,17 @@ class DjMixer(
         }
         if (onlyQueue) return null
         val songs = library.filter { it.kind == LocalMedia.Kind.AUDIO && (it.durationMs == 0L || it.durationMs in 45_000..900_000) }
-        val some = songs.filter { it.uri !in recent }.ifEmpty { songs }.shuffled(random)
+        if (songs.isEmpty()) return null
+        // Offline / local fallback: skip 6h hard-skipped & recent tracks when fresh local songs exist,
+        // and prefer local tracks matching the active vibe or leading deck's style.
+        val unplayed = songs.filter { it.uri !in recent && !playHistory.isHardSkipped(it.title, it.artist, it.uri.toString()) }
+            .ifEmpty { songs.filter { it.uri !in recent } }
+            .ifEmpty { songs }
+        val targetStyle = wish?.let { DjStyle.of("", null, it, null) } ?: leading().takeIf { it.track != null }?.style
+        val vibeMatched = if (targetStyle != null) {
+            unplayed.filter { m -> DjStyle.of(m.title, m.artist, null, heard[m.uri]) == targetStyle }.ifEmpty { unplayed }
+        } else unplayed
+        val some = vibeMatched.shuffled(random)
         // Those it knows already compete; the rest waits its turn.
         val known = some.filter { it.uri in heard }.take(20).map(::DjTrack)
         scout(some.filter { it.uri !in heard }.take(3).map { it.uri })
@@ -1667,7 +1686,8 @@ class DjMixer(
 
     /**
      * Reorders unpinned (`free == true`) songs in [queue] via [SetlistOptimizer] (Camelot harmonic flow,
-     * BPM staircase, 3-track artist cooldown, and energy wave) without touching user-pinned/dragged tracks.
+     * BPM staircase, 3-track artist cooldown, cross-session freshness, and energy wave) without touching
+     * user-pinned/dragged tracks.
      */
     internal fun optimizeQueue() {
         val freeTracks = queue.filter { it.free }
@@ -1693,7 +1713,10 @@ class DjMixer(
                 energy = lively(it.info()),
             )
         }
-        val items = songs.map { t ->
+        // Shuffle fresh unplayed candidates before lookahead optimization so ties stay varied across sessions.
+        val (freshSongs, olderSongs) = songs.partition { playHistory.recencyPenalty(it.title, it.artist, it.uri.toString()) == 0f }
+        val poolOrdered = freshSongs.shuffled(random) + olderSongs
+        val items = poolOrdered.map { t ->
             val i = info(t)
             SetlistOptimizer.Item(
                 value = t,
@@ -1702,6 +1725,7 @@ class DjMixer(
                 style = DjStyle.of(t.title, t.artist, wish.takeIf { t.fromSet }, null),
                 artist = t.artist,
                 energy = lively(i),
+                recencyPenalty = playHistory.recencyPenalty(t.title, t.artist, t.uri.toString()),
             )
         }
         val history = buildList {
@@ -1743,8 +1767,8 @@ class DjMixer(
         val at = live.player.currentPosition.toFloat()
         val untilMix = leaveAt(live) - at
         if (!next.isPlaying && !next.fresh && next.coming == null) {
-            // While more songs are on their way, a better one may still come.
-            val wait = onlyQueue && queue.all { it.free } && queue.size < 3 && live.durMs > 0 && untilMix > 40_000f
+            // Early Deck B pre-fetch: guarantee Deck B loads & analyzes at least 30s before mixOutMs.
+            val wait = onlyQueue && queue.all { it.free } && queue.size < 3 && live.durMs > 0 && untilMix > PREFETCH_MS
             if (!wait) nextSong()?.let { load(next, it) }
         }
         // Post-transition tempo recovery: smoothly glide back toward native 1.0x BPM (<= 0.5% per bar over 8-16 bars).
@@ -1820,6 +1844,19 @@ class DjMixer(
                 d.loopBase = back - done
             }
         }
+        // Record into persistent DjPlayHistory ONLY once a track is actually audible on-air (>= 8s),
+        // never on silent pre-fetch load(), so switching genres early never burns unplayed songs.
+        val leadDeck = leading()
+        if (leadDeck.isPlaying && leadDeck.gain > 0.1f && !leadDeck.onAirRecorded) {
+            val t = leadDeck.track
+            if (t != null) {
+                leadDeck.onAirMs += 50L
+                if (leadDeck.onAirMs >= ON_AIR_RECORD_MS) {
+                    leadDeck.onAirRecorded = true
+                    playHistory.recordPlayed(t.title, t.artist, t.uri.toString(), wish.orEmpty())
+                }
+            }
+        }
         hold.keep(sentTo?.takeIf { decks.any { it.player.playWhenReady } })
         decks.forEach(::keepBeat)
         decks.forEach(::stepEnding)
@@ -1832,7 +1869,8 @@ class DjMixer(
         if (beatLayer) syncBeatLayer()
         mic.beatMs = leading().let { if (it.isPlaying && it.bpm > 0f) it.beatLength / it.speed else 0f }
         val bed = pads.bedOn && pads.lowerMusic
-        val loud = if (bed) UNDER_BED else if (autoDuck && mic.active.value && mic.speaking.value) 0.3f else 1f
+        val baseLoud = if (bed) UNDER_BED else if (autoDuck && mic.active.value && mic.speaking.value) 0.3f else 1f
+        val loud = (baseLoud * focusDuck).coerceIn(0f, 1f)
         // Music makes room for other music gently; for a voice it has to be quick.
         duck += (loud - duck) * if (bed || duck < 0.25f) 0.08f else 0.35f
         applyVolumes()
@@ -1861,6 +1899,10 @@ class DjMixer(
         /** How long the next song plays along without a sound to get in time, ms. The shorter one is for when you tap Auto-Mix. */
         private const val CUE_MS = 6_000f
         private const val CUE_SOON_MS = 5_000f
+        /** Guarantee Deck B pre-fetch & analysis starts at least 30 seconds before mixOutMs. */
+        internal const val PREFETCH_MS = 30_000f
+        /** Minimum audible on-air playback before a track is persisted into DjPlayHistory. */
+        internal const val ON_AIR_RECORD_MS = 8_000L
         private const val TAIL_BEATS = 4f
         /** How loud the DJ's own effects are. */
         private const val SHOUT = 0.5f
