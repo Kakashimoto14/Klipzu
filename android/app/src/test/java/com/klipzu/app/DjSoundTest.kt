@@ -594,20 +594,26 @@ class DjSoundTest {
             assertEquals(0.78f, loadedV5.info!!.beatSure, 0.001f)
             assertTrue("v5 cache does not need upgrade", !loadedV5.needsUpgrade)
 
-            // Write a synthetic legacy v4 entry and verify it loads non-blockingly, preserves cues, and flags needsUpgrade = true.
-            val v4Key = "content://test/v4legacy"
-            store.save(v4Key, TrackStore.Saved(info, cues))
-            // Re-save v4Key as exact v4 binary format by patching version int to 4 (v4 omits trailing beatSure float).
-            val v5File = dir.listFiles()!!.maxBy { it.lastModified() }
-            val v5Bytes = v5File.readBytes()
-            val v4Bytes = v5Bytes.copyOf(v5Bytes.size - 4)
-            v4Bytes[0] = 0; v4Bytes[1] = 0; v4Bytes[2] = 0; v4Bytes[3] = 4
-            v5File.writeBytes(v4Bytes)
+            // Write a synthetic legacy v4 entry in its own dir so file lookup is 100% deterministic.
+            val v4Dir = kotlin.io.path.createTempDirectory("klipzu-dj-store-v4").toFile()
+            try {
+                val v4Store = TrackStore(v4Dir)
+                val v4Key = "content://test/v4legacy"
+                v4Store.save(v4Key, TrackStore.Saved(info, cues))
+                // Patch version int to 4 and strip trailing beatSure float to match exact v4 binary format.
+                val v4File = v4Dir.listFiles()!!.single()
+                val v5Bytes = v4File.readBytes()
+                val v4Bytes = v5Bytes.copyOf(v5Bytes.size - 4)
+                v4Bytes[0] = 0; v4Bytes[1] = 0; v4Bytes[2] = 0; v4Bytes[3] = 4
+                v4File.writeBytes(v4Bytes)
 
-            val loadedV4 = store.load(v4Key)!!
-            assertEquals("v4 cues preserved", cues, loadedV4.cues)
-            assertEquals("v4 bpm loaded non-blockingly", 124f, loadedV4.info!!.bpm, 0.01f)
-            assertTrue("v4 cache must be flagged for background upgrade", loadedV4.needsUpgrade)
+                val loadedV4 = v4Store.load(v4Key)!!
+                assertEquals("v4 cues preserved", cues, loadedV4.cues)
+                assertEquals("v4 bpm loaded non-blockingly", 124f, loadedV4.info!!.bpm, 0.01f)
+                assertTrue("v4 cache must be flagged for background upgrade", loadedV4.needsUpgrade)
+            } finally {
+                v4Dir.deleteRecursively()
+            }
         } finally {
             dir.deleteRecursively()
         }
