@@ -276,12 +276,12 @@ private enum class DeckSize { NORMAL, SMALL, FILL }
 private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Modifier, size: DeckSize) {
     val fill = size == DeckSize.FILL
     Column(
-        modifier.panel(d.accent.takeIf { d.isPlaying }).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(if (size == DeckSize.NORMAL) 8.dp else 5.dp),
+        modifier.panel(d.accent.takeIf { d.isPlaying }).padding(7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(
             Modifier.fillMaxWidth().clip(ControlShape).clickable(role = Role.Button) { actions.pick(d) }.background(DjColors.control)
-                .heightIn(min = if (fill) 34.dp else 42.dp).padding(horizontal = 8.dp),
+                .heightIn(min = if (fill) 34.dp else 38.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(d.id, style = MaterialTheme.typography.titleSmall, color = d.accent, fontWeight = FontWeight.Black)
@@ -304,7 +304,7 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
             ChannelFader(d.volume, { d.volume = it }, { d.meter }, d.accent, stringResource(R.string.dj_volume, d.id), Modifier.width(44.dp).fillMaxHeight())
         }
         Row(
-            Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else Modifier.height(if (size == DeckSize.SMALL) 84.dp else 112.dp)),
+            Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else Modifier.height(if (size == DeckSize.SMALL) 72.dp else 88.dp)),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             // Both faders on the inside, next to each other like on a mixer.
@@ -312,7 +312,7 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
         }
         DeckNumbers(d, mixer)
         StemPflRow(d, mixer)
-        if (size == DeckSize.NORMAL) SongOverview(d, mixer, stringResource(R.string.dj_deck, d.id), Modifier.fillMaxWidth().height(26.dp))
+        if (size == DeckSize.NORMAL) SongOverview(d, mixer, stringResource(R.string.dj_deck, d.id), Modifier.fillMaxWidth().height(20.dp))
         val deckHaptic = LocalHapticFeedback.current
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             DjButton({ deckHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); mixer.cue(d) }, Modifier.weight(1f), stringResource(R.string.dj_cue), enabled = d.track != null)
@@ -330,7 +330,7 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
 private fun StemPflRow(d: Deck, mixer: DjMixer) {
     val haptic = LocalHapticFeedback.current
     val enabled = d.track != null
-    Row(Modifier.fillMaxWidth().height(25.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(22.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         val pills = listOf(
             Triple(0, "VOC", Pair(d.stemVocal > 0.5f, Color(0xFF10B981))),
             Triple(1, "DRM", Pair(d.stemDrum > 0.5f, Color(0xFFFF6B35))),
@@ -1011,6 +1011,21 @@ private fun AutoDjPanel(mixer: DjMixer, online: DjOnline, actions: DjActions) {
         PanelLabel(stringResource(R.string.dj_mix_length))
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             listOf(8, 16, 32, 64).forEach { n -> DjButton({ mixer.mixBeats = n }, Modifier.weight(1f), "$n", on = mixer.mixBeats == n, accent = MaterialTheme.colorScheme.primary) }
+        }
+        if (mixer.remix) {
+            PanelLabel(stringResource(R.string.dj_persona_title))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DjPersona.entries.forEach { p ->
+                    val label = when (p) {
+                        DjPersona.CLUB_RESIDENT -> stringResource(R.string.dj_persona_club)
+                        DjPersona.BATTLE_3STYLE -> stringResource(R.string.dj_persona_battle)
+                        DjPersona.RNB_SELECTOR -> stringResource(R.string.dj_persona_rnb)
+                        DjPersona.PINOY_FIESTA -> stringResource(R.string.dj_persona_fiesta)
+                        DjPersona.WORKOUT_ESCALATOR -> stringResource(R.string.dj_persona_workout)
+                    }
+                    Chip(label, mixer.persona == p, MaterialTheme.colorScheme.primary) { mixer.changePersona(p) }
+                }
+            }
         }
     }
 }
