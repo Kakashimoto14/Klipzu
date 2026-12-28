@@ -173,6 +173,7 @@ internal class DjBrain(var random: Random = Random.Default) {
     data class TransitionPads(val buildUp: Pad?, val dropImpact: Pad?)
 
     var energy = DjEnergy.SKILLED
+    var persona = DjPersona.CLUB_RESIDENT
     private val wild get() = energy == DjEnergy.AGGRESSIVE
     private val smooth get() = energy == DjEnergy.SMOOTH
 
@@ -623,6 +624,7 @@ internal class DjBrain(var random: Random = Random.Default) {
                         if (ctx.deckBDropReady) add(Mix.RUNNING_DROP_SWAP)
                         if (canAcapellaEcho) add(Mix.ACAPELLA_ECHO_OUT)
                         if (ctx.deckBEarlyVocal) add(Mix.INTRO_LOOP_BLEND)
+                        if (persona == DjPersona.BATTLE_3STYLE || (ctx.deckBDropReady && !ctx.deckAVocal)) add(Mix.TONE_PLAY)
                         add(Mix.BUILD)
                         add(Mix.DROP_SWAP)
                         if (canScratchCut) {
@@ -636,11 +638,20 @@ internal class DjBrain(var random: Random = Random.Default) {
             }
         }
 
-        val pool = candidates.filter { it !in recentMixes }
+        // Persona-tailored playbook preference (still strictly respecting Bank A/B compatibility gates).
+        val personaPreferred = when (persona) {
+            DjPersona.CLUB_RESIDENT -> candidates.filter { it in setOf(Mix.BLEND, Mix.FILTER, Mix.INTRO_LOOP_BLEND, Mix.RUNNING_DROP_SWAP, Mix.BUILD, Mix.WORD_ECHO_OUT) }
+            DjPersona.BATTLE_3STYLE -> candidates.filter { it in setOf(Mix.TONE_PLAY, Mix.SCRATCH, Mix.CHOP, Mix.DROP_SWAP, Mix.LOOP_ROLL_DROP, Mix.SPIN) }
+            DjPersona.RNB_SELECTOR -> candidates.filter { it in setOf(Mix.ACAPELLA_ECHO_OUT, Mix.WORD_ECHO_OUT, Mix.BLEND, Mix.INTRO_LOOP_BLEND, Mix.FILTER) }
+            DjPersona.PINOY_FIESTA -> candidates.filter { it in setOf(Mix.BUILD, Mix.DROP_SWAP, Mix.LOOP_ROLL_DROP, Mix.TEMPO_RAMP_BRIDGE, Mix.RUNNING_DROP_SWAP) }
+            DjPersona.WORKOUT_ESCALATOR -> candidates.filter { it in setOf(Mix.RUNNING_DROP_SWAP, Mix.BUILD, Mix.DROP_SWAP, Mix.TEMPO_RAMP_BRIDGE, Mix.BLEND) }
+        }.ifEmpty { candidates }
+        val pool = personaPreferred.filter { it !in recentMixes }
+            .ifEmpty { candidates.filter { it !in recentMixes } }
             .ifEmpty { candidates.filter { it != recentMixes.lastOrNull() } }
             .ifEmpty { candidates }
         val chosen = weightedPick(pool, ::mixWeight).also(::rememberMix)
-        val diag = "beatSureA=${"%.2f".format(ctx.beatSureA)} beatSureB=${"%.2f".format(ctx.beatSureB)} phaseErr=${"%.1f".format(ctx.phaseErrMs)}ms bpmDelta=${"%.1f".format(bpmAbs * 100f)}% keyCompat=${ctx.keyCompat}"
+        val diag = "beatSureA=${"%.2f".format(ctx.beatSureA)} beatSureB=${"%.2f".format(ctx.beatSureB)} phaseErr=${"%.1f".format(ctx.phaseErrMs)}ms bpmDelta=${"%.1f".format(bpmAbs * 100f)}% keyCompat=${ctx.keyCompat} persona=$persona"
         lastTransitionTrace = "TRANSITION bank=$bank playbook=$chosen mode=$energy reason=$reason $diag prev=$prevSnapshot"
         return chosen
     }
@@ -721,9 +732,49 @@ internal class DjBrain(var random: Random = Random.Default) {
     }
 }
 
+/** 5 selectable Auto DJ Personas shaping transition playbooks, trick density, and set energy arc. */
+enum class DjPersona(val title: String) {
+    CLUB_RESIDENT("Club Resident"),
+    BATTLE_3STYLE("3Style Battle"),
+    RNB_SELECTOR("90s/00s R&B"),
+    PINOY_FIESTA("Pinoy Fiesta"),
+    WORKOUT_ESCALATOR("Workout"),
+}
+
+/**
+ * Full-set Energy Arc pacing (`Warm-Up -> Build -> Peak Hour -> Groove Reset -> Finale`)
+ * guiding target energy and BPM direction across multi-song sessions.
+ */
+object EnergyArc {
+    enum class Stage(val targetEnergy: Float, val wantBpmClimb: Boolean) {
+        WARM_UP(0.55f, true),
+        BUILD(0.72f, true),
+        PEAK_HOUR(0.90f, false),
+        GROOVE_RESET(0.65f, false),
+        FINALE(0.94f, true),
+    }
+
+    fun stage(playedCount: Int, persona: DjPersona = DjPersona.CLUB_RESIDENT): Stage {
+        if (persona == DjPersona.WORKOUT_ESCALATOR) {
+            return when {
+                playedCount < 2 -> Stage.BUILD
+                playedCount < 6 -> Stage.PEAK_HOUR
+                else -> Stage.FINALE
+            }
+        }
+        return when (playedCount.coerceAtLeast(0) % 10) {
+            0, 1 -> Stage.WARM_UP
+            2, 3 -> Stage.BUILD
+            4, 5, 6 -> Stage.PEAK_HOUR
+            7 -> Stage.GROOVE_RESET
+            else -> Stage.FINALE
+        }
+    }
+}
+
 /**
  * Lookahead Setlist Optimizer: orders unpinned Auto DJ / Live DJ candidate tracks into a smooth harmonic &
- * tempo-staircase chain with 3-track artist cooldown, cross-session freshness bias, and energy-wave pacing.
+ * tempo-staircase chain with 3-track artist cooldown, cross-session freshness bias, and EnergyArc + Persona pacing.
  */
 internal object SetlistOptimizer {
     data class Item<T>(
@@ -749,12 +800,16 @@ internal object SetlistOptimizer {
         to: Item<*>,
         history: List<String>,
         wantLift: Boolean,
+        stage: EnergyArc.Stage,
+        persona: DjPersona,
     ): Float {
         val tempo = if (from.bpm > 0f && to.bpm > 0f) DjMath.syncSpeed(from.bpm, to.bpm) - 1f else null
         val compat = DjKey.compatibility(from.key, to.key)
         val dist = DjKey.camelotDistance(from.key, to.key)
         val recency = recencyOf(to.artist, history)
         val lift = to.energy - from.energy
+        val arcDelta = kotlin.math.abs(to.energy - stage.targetEnergy) * 0.04f
+        val workoutPenalty = if (persona == DjPersona.WORKOUT_ESCALATOR && from.bpm > 0f && to.bpm > 0f && to.bpm < from.bpm - 1f) 0.14f else 0f
         return DjBrain.step(
             tempo = tempo,
             keyFits = compat <= 1,
@@ -766,7 +821,7 @@ internal object SetlistOptimizer {
             camelotDist = dist,
             artistRecency = recency,
             recencyPenalty = to.recencyPenalty,
-        )
+        ) + arcDelta + workoutPenalty
     }
 
     /**
@@ -779,6 +834,7 @@ internal object SetlistOptimizer {
         recentArtists: List<String> = emptyList(),
         playedCount: Int = 0,
         lookahead: Int = 5,
+        persona: DjPersona = DjPersona.CLUB_RESIDENT,
     ): List<T> {
         if (candidates.size <= 1) return candidates.map { it.value }
         val remaining = candidates.toMutableList()
@@ -790,18 +846,20 @@ internal object SetlistOptimizer {
         }
         var stepIdx = playedCount
         while (remaining.isNotEmpty()) {
-            val wantLift = stepIdx % 5 != 4
-            val nextWantLift = (stepIdx + 1) % 5 != 4
+            val stage = EnergyArc.stage(stepIdx, persona)
+            val nextStage = EnergyArc.stage(stepIdx + 1, persona)
+            val wantLift = stage != EnergyArc.Stage.GROOVE_RESET
+            val nextWantLift = nextStage != EnergyArc.Stage.GROOVE_RESET
             val bestIdx = remaining.indices.minBy { i ->
                 val cand = remaining[i]
-                val c1 = pairCost(current, cand, artistHistory, wantLift)
+                val c1 = pairCost(current, cand, artistHistory, wantLift, stage, persona)
                 if (remaining.size == 1 || ordered.size >= lookahead) c1
                 else {
                     val nextHist = cand.artist?.trim()?.takeIf { it.isNotEmpty() }?.let { artistHistory + it } ?: artistHistory
                     var bestNext = Float.MAX_VALUE
                     for (j in remaining.indices) {
                         if (j == i) continue
-                        val c2 = pairCost(cand, remaining[j], nextHist, nextWantLift)
+                        val c2 = pairCost(cand, remaining[j], nextHist, nextWantLift, nextStage, persona)
                         if (c2 < bestNext) bestNext = c2
                     }
                     c1 + 0.45f * bestNext

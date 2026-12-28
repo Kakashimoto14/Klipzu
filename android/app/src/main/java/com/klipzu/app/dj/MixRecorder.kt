@@ -232,6 +232,7 @@ class MixRecorder(context: Context) {
     class Run(internal val timeline: MixTimeline, private val clock: () -> Long) {
         /** When the recording was stopped, or -1. */
         @Volatile internal var end = -1L
+        internal val chapters = ArrayList<TrackChapter>()
         /** Frames since the recording began. */
         fun now() = clock()
     }
@@ -243,6 +244,35 @@ class MixRecorder(context: Context) {
     val recording get() = run != null
     /** How far the recording is. */
     fun nowMs() = run?.let { it.now() * 1000 / it.timeline.rate } ?: 0L
+
+    @Volatile var lastChapters: List<TrackChapter> = emptyList()
+        private set
+
+    /** Logs a track change timestamp into the active recording's chapter list. */
+    fun recordChapter(title: String, artist: String = "", bpm: Int = 0, key: String = "") {
+        val r = run ?: return
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val atMs = (r.now() * 1000L / r.timeline.rate).coerceAtLeast(0L)
+        synchronized(r.chapters) {
+            val prev = r.chapters.lastOrNull()
+            if (prev != null && prev.title.equals(cleanTitle, ignoreCase = true) && prev.artist.equals(artist.trim(), ignoreCase = true)) {
+                return
+            }
+            r.chapters += TrackChapter(
+                title = cleanTitle,
+                artist = artist.trim(),
+                startedAtMs = if (r.chapters.isEmpty()) 0L else atMs,
+                bpm = bpm.toFloat(),
+                key = key,
+            )
+        }
+    }
+
+    fun chaptersSnapshot(): List<TrackChapter> {
+        val r = run ?: return lastChapters
+        return synchronized(r.chapters) { r.chapters.toList() }
+    }
 
     /** Adds sound to the recording, if there is one. Any thread. */
     fun write(source: MixTimeline.Source, pcm: FloatArray, frames: Int, channels: Int, rate: Int, gain: Float) {
@@ -266,7 +296,8 @@ class MixRecorder(context: Context) {
                 val dir = File(app.cacheDir, "dj_mix").apply { mkdirs() }
                 // Left behind if the phone stopped Klipzu while it was recording.
                 dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3_600_000 }?.forEach { it.delete() }
-                val name = "DJ Mix ${SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}.m4a"
+                val baseName = "DJ Mix ${SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}"
+                val name = "$baseName.m4a"
                 val file = File(dir, name)
                 val writer = AacWriter(file, r.timeline.rate)
                 try {
@@ -292,6 +323,17 @@ class MixRecorder(context: Context) {
                     throw t
                 }
                 writer.finish()
+                val recordedChapters = synchronized(r.chapters) { r.chapters.toList() }
+                lastChapters = recordedChapters
+                if (recordedChapters.isNotEmpty()) {
+                    runCatching {
+                        val chaptersDir = File(app.filesDir, "dj/chapters").apply { mkdirs() }
+                        File(chaptersDir, "$baseName.chapters.txt").writeText(
+                            YouTubeChapters.format(recordedChapters),
+                            Charsets.UTF_8,
+                        )
+                    }
+                }
                 MediaSaver.save(app, file, name).also { if (it == null) file.delete() }
             }.onFailure { Log.w("KlipzuDj", "couldn't record the mix", it) }.getOrNull()
             if (run === r) run = null

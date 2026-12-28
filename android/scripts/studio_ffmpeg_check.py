@@ -139,3 +139,29 @@ if editor_args_file and os.path.exists(editor_args_file):
     assert ea and ea[0]["channels"] == 2, f"editor output audio missing or not stereo: {ea}"
     print(f"ok   video-editor-mixed: {ev['width']}x{ev['height']}, {edur:.2f}s, {ev['codec_name']} + {ea[0]['codec_name']} stereo")
 
+# Optional DJ Set Video Visualizer verification (reactive waveform + timed PNG "Now Playing" card)
+dj_vis_file = os.path.join(sys.argv[3], "vis_args.txt") if len(sys.argv) > 3 else None
+if dj_vis_file and os.path.exists(dj_vis_file):
+    dmix = os.path.join(work, "dj_mix.m4a")
+    dcard = os.path.join(work, "card_0.png")
+    dout = os.path.join(work, "dj_vis_out.mp4")
+    run(FF + ["-f", "lavfi", "-i", "sine=frequency=110:sample_rate=48000:duration=4", "-c:a", "aac", "-ac", "2", dmix])
+    run(FF + ["-f", "lavfi", "-i", "color=c=white@0.85:size=1080x1920:d=1,format=rgba", "-frames:v", "1", dcard])
+    drepl = {
+        "/tmp/dj_mix.m4a": dmix,
+        "/tmp/card_0.png": dcard,
+        "/tmp/dj_vis_out.mp4": dout,
+    }
+    draw = [line for line in open(dj_vis_file).read().splitlines() if line]
+    dargs = [drepl.get(a, a) for a in draw]
+    run(FF + dargs)
+    dp = probe(dout)
+    dv = next(s for s in dp["streams"] if s["codec_type"] == "video")
+    da = [s for s in dp["streams"] if s["codec_type"] == "audio"]
+    ddur = float(dp["format"]["duration"])
+    assert (dv["width"], dv["height"]) == (1080, 1920), f"dj visualizer size {(dv['width'], dv['height'])}, expected (1080, 1920)"
+    assert 3.0 <= ddur <= 5.0, f"dj visualizer duration {ddur:.2f}s out of expected range (~4.0s)"
+    assert da and da[0]["channels"] == 2, f"dj visualizer audio missing or not stereo: {da}"
+    print(f"ok   dj-set-visualizer: {dv['width']}x{dv['height']}, {ddur:.2f}s, {dv['codec_name']} + {da[0]['codec_name']} stereo")
+
+

@@ -11,10 +11,12 @@ internal data class DjRide(
     /** Pro club FX unit driven by Auto DJ / Tricks on top of manual unit selection. */
     val unit: DjUnit? = null,
     val unitAmount: Float = 0f,
-    /** Smooth Auto DJ stem multipliers (1f = untouched; e.g. 0.28f smoothly ducks outgoing vocals). */
+    /** Smooth Auto DJ 4-stem multipliers (1f = untouched; stemMusic aliases melody for backward compatibility). */
     val stemVocal: Float = 1f,
     val stemDrum: Float = 1f,
     val stemMusic: Float = 1f,
+    val stemBass: Float = 1f,
+    val stemMelody: Float = 1f,
     /** Auto DJ 3-band EQ carving offsets in dB (0f = untouched; e.g. -4f mid carve, -5f high roll-off). */
     val midCutDb: Float = 0f,
     val highCutDb: Float = 0f,
@@ -28,6 +30,8 @@ internal data class DjRide(
         stemVocal = (fx.stemVocal * stemVocal).coerceIn(0f, 1.25f),
         stemDrum = (fx.stemDrum * stemDrum).coerceIn(0f, 1.25f),
         stemMusic = (fx.stemMusic * stemMusic).coerceIn(0f, 1.25f),
+        stemBass = (fx.stemBass * stemBass).coerceIn(0f, 1.25f),
+        stemMelody = (fx.stemMelody * stemMelody * stemMusic).coerceIn(0f, 1.25f),
         midCutDb = midCutDb,
         highCutDb = highCutDb,
     )

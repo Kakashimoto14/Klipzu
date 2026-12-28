@@ -27,13 +27,31 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.klipzu.app.R
 import com.klipzu.app.data.ThemeMode
+import com.klipzu.app.dj.midi.DjMidiManager
+import com.klipzu.app.dj.midi.MidiControl
 import com.klipzu.app.library.LocalMedia
 import com.klipzu.app.library.MediaRepo
 import com.klipzu.app.music.MusicPlayer
 import com.klipzu.app.ui.theme.KlipzuTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The screen of Klipzu DJ Party Studio: [DjConsole], permissions and picking files. The music itself belongs to
@@ -41,11 +59,16 @@ import kotlinx.coroutines.launch
  */
 class DjStudioActivity : ComponentActivity() {
     private lateinit var dj: DjSession
+    private lateinit var midi: DjMidiManager
     private val mixer get() = dj.mixer
     private val online get() = dj.online
 
     private var stage by mutableStateOf(false)
     private var library by mutableStateOf<List<LocalMedia>>(emptyList())
+    private var showMixExport by mutableStateOf(false)
+    private var exportingVideo by mutableStateOf(false)
+    private var exportProgress by mutableStateOf(0f)
+    private var midiLearnActive by mutableStateOf(false)
 
     /** The open song picker: for a deck, or for Up next when [deck] is null. */
     private class Picking(val deck: Deck?)
@@ -92,6 +115,11 @@ class DjStudioActivity : ComponentActivity() {
 
         dj = DjSession.open(this)
         dj.screens++
+        midi = DjMidiManager(
+            context = applicationContext,
+            mapper = com.klipzu.app.dj.midi.MidiMapper(java.io.File(filesDir, "dj/midi_map.tsv")),
+            onAction = { action -> runOnUiThread { mixer.applyMidiAction(action) } },
+        ).also { it.start() }
         com.klipzu.app.engine.Engine.warmUpSongs()
 
         // Not again when Android only makes the screen anew.
@@ -120,6 +148,7 @@ class DjStudioActivity : ComponentActivity() {
 
     @Composable
     private fun Screen() {
+        val midiDevice by midi.connectedDeviceName.collectAsState()
         BackHandler(stage) { stage(false) }
         if (stage) PartyStage(mixer, ::turn) { stage(false) }
         else DjConsole(
@@ -133,8 +162,54 @@ class DjStudioActivity : ComponentActivity() {
                 say = ::say,
                 bringSounds = { bringSounds.launch(arrayOf("audio/*", "video/*", "application/ogg")) },
                 bringing = dj.bringing > 0,
+                exportMixVideo = { showMixExport = true },
+                midiDevice = midiDevice,
+                midiLearn = midiLearnActive,
+                toggleMidiLearn = {
+                    midiLearnActive = !midiLearnActive
+                    if (midiLearnActive) midi.mapper.startLearn(MidiControl.CROSSFADER) else midi.mapper.cancelLearn()
+                },
             ),
         ) { stage(true) }
+
+        if (showMixExport) {
+            val savedMix = mixer.lastRecordedMix
+            val chapters = mixer.lastRecordedChapters
+            val chaptersText = YouTubeChapters.format(chapters)
+            AlertDialog(
+                onDismissRequest = { if (!exportingVideo) showMixExport = false },
+                title = { Text(stringResource(R.string.dj_export_mix_video)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(stringResource(R.string.dj_export_mix_desc))
+                        if (chaptersText.isNotEmpty()) {
+                            Text(chaptersText)
+                            TextButton(onClick = {
+                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("YouTube Chapters", chaptersText))
+                                Toast.makeText(this@DjStudioActivity, R.string.dj_chapters_copied, Toast.LENGTH_SHORT).show()
+                            }) { Text(stringResource(R.string.dj_copy_chapters)) }
+                        }
+                        if (exportingVideo) {
+                            LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(enabled = !exportingVideo && savedMix != null, onClick = {
+                            savedMix?.let { startMixVideoExport(Uri.parse(it.file.uri), chapters, aspect9x16 = true) }
+                        }) { Text("9:16") }
+                        TextButton(enabled = !exportingVideo && savedMix != null, onClick = {
+                            savedMix?.let { startMixVideoExport(Uri.parse(it.file.uri), chapters, aspect9x16 = false) }
+                        }) { Text("16:9") }
+                    }
+                },
+                dismissButton = {
+                    TextButton(enabled = !exportingVideo, onClick = { showMixExport = false }) { Text(stringResource(R.string.cancel)) }
+                },
+            )
+        }
 
         picking?.let { p ->
             DjSongPicker(
@@ -154,6 +229,30 @@ class DjStudioActivity : ComponentActivity() {
                 },
                 onDismiss = { picking = null },
             )
+        }
+    }
+
+    private fun startMixVideoExport(audioUri: Uri, chapters: List<TrackChapter>, aspect9x16: Boolean) {
+        exportingVideo = true
+        exportProgress = 0f
+        val app = applicationContext
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                DjVideoExporter.exportMixVideo(
+                    context = app,
+                    audioUri = audioUri,
+                    chapters = chapters,
+                    aspect9x16 = aspect9x16,
+                    onProgress = { pct -> runOnUiThread { exportProgress = pct } },
+                )
+            }
+            exportingVideo = false
+            showMixExport = false
+            Toast.makeText(
+                app,
+                if (saved != null) R.string.dj_export_mix_done else R.string.dj_export_mix_failed,
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 
@@ -223,6 +322,7 @@ class DjStudioActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::midi.isInitialized) midi.stop()
         dj.screens--
         // The music goes on while you use the rest of Klipzu; its bar there brings you back, or stops it.
         if (isFinishing && !dj.busy) dj.close()

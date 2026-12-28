@@ -532,6 +532,8 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     RUNNING_DROP_SWAP(R.string.dj_now_running_drop),
     /** Isolates Deck A's vocal stem into a single clean 3/4-beat dotted echo while Deck B's clean beat rolls underneath. */
     ACAPELLA_ECHO_OUT(R.string.dj_now_acapella_echo),
+    /** Battle-DJ Tone Play Intro: 4-step quantized Deck B Beat-1 hook stab (1 -> 1 -> 1/2 -> 1/2) leading straight into full drop. */
+    TONE_PLAY(R.string.dj_now_tone_play),
     /** The old song stutters faster and faster, then the new one drops. */
     BUILD(R.string.dj_now_build),
     /** The last bar of the old song goes round and round under the new one. */
@@ -564,7 +566,7 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     /** How long it takes at most, in beats. Half a minute of quick cuts would be tiring. */
     val beats get() = when (this) {
         SLAM, ECHO, SPIN, STOP, WASH_OUT, WORD_ECHO_OUT, LOOP_ROLL_DROP -> 8
-        BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP, TEMPO_RAMP_BRIDGE, INTRO_LOOP_BLEND, RUNNING_DROP_SWAP, ACAPELLA_ECHO_OUT -> 16
+        BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP, TEMPO_RAMP_BRIDGE, INTRO_LOOP_BLEND, RUNNING_DROP_SWAP, ACAPELLA_ECHO_OUT, TONE_PLAY -> 16
         else -> 64
     }
 
@@ -638,6 +640,16 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
                     reverb = 0.28f,
                     ringOut = left <= 2f,
                     cut = if (left <= 2f) 0.88f else fade(late) * 0.45f,
+                )
+            }
+            TONE_PLAY -> {
+                // Duck Deck A cleanly during the final 3 beats while Deck B taps its 4-step Tone Play rhythm (1 -> 1 -> 1/2 -> 1/2).
+                val left = len - b
+                DjRide(
+                    bassOut = if (left <= 3f) 1f else 0f,
+                    midCutDb = if (left <= 3f) -6f else 0f,
+                    echo = if (left <= 1f) 0.45f else 0f,
+                    cut = if (left <= 3f) 0.88f else 0f,
                 )
             }
             MASHUP_DROP -> {
@@ -789,6 +801,11 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
                 stemDrum = 1f,
                 stemMusic = 1f,
             )
+            TONE_PLAY -> {
+                // Silent until final 3 beats, then punchy 4-step cue-tap stabs (1 -> 1 -> 1/2 -> 1/2) directly into full Beat-1 drop.
+                val left = len - b
+                if (left <= 3f) DjRide(cut = 0f, bassOut = 0f) else DjRide(cut = 1f)
+            }
             MASHUP_DROP -> DjRide(
                 // Incoming beat/bass/music enters at full groove while Deck B vocals stay tucked until the Beat-1 drop.
                 cut = fade(1f - (4f * x).coerceAtMost(1f)) * 0.65f,
@@ -825,13 +842,17 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         else -> emptyList()
     }
 
-    /** What repeats of the incoming song (e.g. quantized 4/8-beat Intro Loop released cleanly on Beat 1 midpoint). */
+    /** What repeats of the incoming song (Intro Loop Blend or 4-step Tone Play 1 -> 1 -> 1/2 -> 1/2 cue-tap). */
     fun newLoops(len: Float): List<Triple<Float, Float, Float>> = when (this) {
         INTRO_LOOP_BLEND -> {
             val half = (len * 0.5f).coerceAtLeast(4f)
             val loopLen = if (half >= 8f) 8f else 4f
             listOf(Triple(0f, half, loopLen))
         }
+        TONE_PLAY -> if (len >= 4f) listOf(
+            Triple(len - 3f, len - 1f, 1f),    // 1 -> 1 beat stabs
+            Triple(len - 1f, len, 0.5f),       // 1/2 -> 1/2 beat stabs into full Beat-1 drop
+        ) else emptyList()
         else -> emptyList()
     }
 

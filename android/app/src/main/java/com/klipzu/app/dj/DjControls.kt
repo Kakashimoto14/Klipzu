@@ -726,3 +726,102 @@ internal fun Modifier.panel(accent: Color? = null, radius: Dp = 16.dp) = this
     .clip(RoundedCornerShape(radius))
     .background(DjColors.panel)
     .border(1.dp, accent?.copy(alpha = 0.55f) ?: DjColors.line.copy(alpha = 0.6f), RoundedCornerShape(radius))
+
+/** Distinct vibrant palette for the 8 Hot Cue performance pads and waveform ticks. */
+internal val HotCueColors = listOf(
+    Color(0xFFEF4444), Color(0xFF38BDF8), Color(0xFFF59E0B), Color(0xFFC084FC),
+    Color(0xFF22C55E), Color(0xFFEC4899), Color(0xFF6366F1), Color(0xFFEAB308),
+)
+
+/**
+ * Kaoss-style XY Touch FX Pad: drag X to sweep filter/rate, Y to sweep wet/depth.
+ * Smoothly releases on finger-up unless [latched] is enabled.
+ */
+@Composable
+internal fun XyFxPad(
+    mode: DjMixer.XyFxMode,
+    latched: Boolean,
+    accent: Color,
+    onTouch: (x: Float, y: Float, active: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var finger by remember { mutableStateOf<Offset?>(null) }
+    val latestTouch by rememberUpdatedState(onTouch)
+    val latestLatched by rememberUpdatedState(latched)
+    val xLabel = when (mode) {
+        DjMixer.XyFxMode.FILTER_REVERB -> "LPF  ◀  FILTER  ▶  HPF"
+        DjMixer.XyFxMode.DOTTED_ECHO_HPF -> "DRY  ◀  HPF CUT  ▶  HIGH"
+        DjMixer.XyFxMode.FLANGER_SWEEP -> "DEEP  ◀  JET SWEEP  ▶  BRIGHT"
+    }
+    val yLabel = when (mode) {
+        DjMixer.XyFxMode.FILTER_REVERB -> "REVERB"
+        DjMixer.XyFxMode.DOTTED_ECHO_HPF -> "3/4 ECHO"
+        DjMixer.XyFxMode.FLANGER_SWEEP -> "FLANGER"
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF0A0E14))
+            .border(1.dp, if (finger != null) accent else DjColors.line, RoundedCornerShape(12.dp))
+            .pointerInput(mode) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    fun report(pos: Offset) {
+                        val nx = (pos.x / w).coerceIn(0f, 1f)
+                        val ny = (1f - pos.y / h).coerceIn(0f, 1f)
+                        finger = Offset(nx, 1f - ny)
+                        latestTouch(nx, ny, true)
+                    }
+                    report(down.position)
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val change = ev.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            if (!latestLatched) {
+                                finger = null
+                                latestTouch(0.5f, 0f, false)
+                            }
+                            break
+                        }
+                        change.consume()
+                        report(change.position)
+                    }
+                }
+            },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val grid = Color.White.copy(alpha = 0.08f)
+            for (i in 1..3) {
+                val x = size.width * i / 4f
+                val y = size.height * i / 4f
+                drawLine(grid, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                drawLine(grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+            }
+            finger?.let { pt ->
+                val cx = pt.x * size.width
+                val cy = pt.y * size.height
+                drawLine(accent.copy(alpha = 0.35f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1.5f)
+                drawLine(accent.copy(alpha = 0.35f), Offset(0f, cy), Offset(size.width, cy), strokeWidth = 1.5f)
+                drawCircle(accent.copy(alpha = 0.22f), radius = 26.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(accent, radius = 9.dp.toPx(), center = Offset(cx, cy))
+            }
+        }
+        Text(
+            yLabel,
+            Modifier.align(Alignment.TopStart).padding(8.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = accent.copy(alpha = 0.85f),
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            xLabel,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = DjColors.quiet,
+        )
+    }
+}
+
