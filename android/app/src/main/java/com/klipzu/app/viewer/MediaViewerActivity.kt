@@ -135,6 +135,7 @@ import java.util.Collections
  * - Inline Video playback (MP4, WebM, MKV, MOV) inside the swipeable pager, plus pop-out to full PlayerActivity
  * - File metadata sheet, Share, Set Wallpaper, Watermark Studio, and Open With fallback.
  */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class MediaViewerActivity : ComponentActivity() {
 
     private data class ViewerItem(

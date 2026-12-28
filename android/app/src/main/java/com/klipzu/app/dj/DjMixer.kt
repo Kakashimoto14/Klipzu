@@ -1293,10 +1293,9 @@ class DjMixer(
                 if (to.bpm > 0f) to.beatMs + ceil((first - to.beatMs) / to.beatLength - 0.001f) * to.beatLength else first
             }
         }
-        // Preserve 2-beat kick-vs-snare polarity on Deck B start offset so Deck B's red kick aligns with Deck A's kick (<= 15 ms).
-        val entry = if (!to.isPlaying && to.bpm > 0f && mix != Mix.RUNNING_DROP_SWAP) {
-            val twoBeat = 2f * to.beatLength
-            val snapped = to.beatMs + kotlin.math.round((rawEntry - to.beatMs) / twoBeat) * twoBeat
+        // Snap beatmatched Bank A Deck B entry cleanly to the kick beatgrid (<= 15 ms) without shifting Bank B apart mixes off drop.
+        val entry = if (!to.isPlaying && together && mix?.apart != true && to.bpm > 0f && mix != Mix.RUNNING_DROP_SWAP) {
+            val snapped = to.beatMs + kotlin.math.round((rawEntry - to.beatMs) / to.beatLength) * to.beatLength
             snapped.coerceAtLeast(0f)
         } else rawEntry
         val f = Fade(from, to, mix, begin, beat, beats, entry, begin - min(cue * to.speed, entry) / rate, to.cueMs, crossfader, rampFrom, rampTo)
