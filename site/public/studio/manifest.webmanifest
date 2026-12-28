@@ -1,0 +1,24 @@
+{
+  "name": "Klipzu Web Studio",
+  "short_name": "Klipzu Studio",
+  "description": "PC Browser Pro DJ Studio & Beat-Synced Video Editor with 4-Stem Separation, Web MIDI, and Offline Export.",
+  "start_url": "/studio/",
+  "scope": "/studio/",
+  "display": "standalone",
+  "background_color": "#090B0E",
+  "theme_color": "#090B0E",
+  "icons": [
+    {
+      "src": "/studio/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/studio/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
