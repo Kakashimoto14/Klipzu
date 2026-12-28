@@ -61,6 +61,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.stringResource
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -96,6 +98,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -106,6 +109,9 @@ import coil3.gif.GifDecoder
 import coil3.request.ImageRequest
 import coil3.video.VideoFrameDecoder
 import com.klipzu.app.R
+import com.klipzu.app.music.MusicPlayer
+import com.klipzu.app.playback.PlaybackControl
+import com.klipzu.app.playback.PlaybackUri
 import com.klipzu.app.player.PlayerActivity
 import com.klipzu.app.studio.ImageOps
 import com.klipzu.app.studio.StudioActivity
@@ -383,6 +389,9 @@ class MediaViewerActivity : ComponentActivity() {
                             rotationDeg = (rotationDeg + 90f) % 360f
                         }
                     }
+                    ViewerAction(Icons.Rounded.AutoFixHigh, getString(R.string.editor_edit_video)) {
+                        com.klipzu.app.editor.VideoEditorActivity.start(context, listOf(current.uri), listOf(current.mime), listOfNotNull(current.title ?: meta?.name))
+                    }
                     ViewerAction(Icons.Rounded.AutoFixHigh, getString(R.string.studio)) {
                         StudioActivity.start(context, current.uri, current.mime, current.title ?: meta?.name)
                     }
@@ -511,7 +520,7 @@ class MediaViewerActivity : ComponentActivity() {
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         val player = remember(videoFile.absolutePath) {
-            ExoPlayer.Builder(context)
+            ExoPlayer.Builder(context, PlaybackControl.renderersFactory(context))
                 .setAudioAttributes(
                     AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                     true,
@@ -536,6 +545,7 @@ class MediaViewerActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(active, player) {
+            if (active) MusicPlayer.pause()
             player.playWhenReady = active
         }
         Box(
@@ -577,7 +587,7 @@ class MediaViewerActivity : ComponentActivity() {
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         val player = remember(uri) {
-            ExoPlayer.Builder(context)
+            ExoPlayer.Builder(context, PlaybackControl.renderersFactory(context))
                 .setAudioAttributes(
                     AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                     true,
@@ -594,12 +604,26 @@ class MediaViewerActivity : ComponentActivity() {
         var posMs by remember(uri) { mutableLongStateOf(0L) }
         var durMs by remember(uri) { mutableLongStateOf(0L) }
         var draggingFrac by remember(uri) { mutableStateOf<Float?>(null) }
+        var videoError by remember(uri) { mutableStateOf<String?>(null) }
 
         DisposableEffect(lifecycleOwner, player) {
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (!playWhenReady && player.playbackState != Player.STATE_BUFFERING) playing = false
+                }
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    durMs = player.duration.coerceAtLeast(0L)
+                    if (playbackState == Player.STATE_READY) {
+                        videoError = null
+                        durMs = player.duration.coerceAtLeast(0L)
+                    } else if (playbackState == Player.STATE_ENDED) {
+                        playing = false
+                    }
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    PlaybackUri.logPlayFailure(uri, player.playbackState, error)
+                    playing = false
+                    videoError = error.localizedMessage ?: context.getString(R.string.player_err_title)
                 }
             }
             val observer = LifecycleEventObserver { _, event ->
@@ -617,6 +641,13 @@ class MediaViewerActivity : ComponentActivity() {
         }
 
         LaunchedEffect(active, player) {
+            if (active) {
+                MusicPlayer.pause()
+                if (player.playbackState == Player.STATE_IDLE || player.playerError != null) {
+                    player.setMediaItem(MediaItem.fromUri(uri))
+                    player.prepare()
+                }
+            }
             player.playWhenReady = active
         }
         LaunchedEffect(active, playing) {
@@ -643,6 +674,32 @@ class MediaViewerActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxSize(),
             )
 
+            if (videoError != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.78f),
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                ) {
+                    Column(
+                        Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(videoError.orEmpty(), color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = {
+                            PlaybackControl.togglePlay(
+                                player = player,
+                                onBeforePlay = { MusicPlayer.pause() },
+                                onClearError = { videoError = null },
+                                onRecover = { player.setMediaItem(MediaItem.fromUri(uri)) },
+                            )
+                        }) {
+                            Text(stringResource(R.string.retry), color = Color(0xFFC6FF00))
+                        }
+                    }
+                }
+            }
+
             // Compact inline play/mute/scrubber + Full Player button above the bottom dock
             AnimatedVisibility(
                 visible = chromeVisible,
@@ -664,7 +721,12 @@ class MediaViewerActivity : ComponentActivity() {
                             shape = CircleShape,
                             color = Color.Black.copy(alpha = 0.58f),
                             modifier = Modifier.size(40.dp).clickable {
-                                if (player.isPlaying) player.pause() else player.play()
+                                PlaybackControl.togglePlay(
+                                    player = player,
+                                    onBeforePlay = { MusicPlayer.pause() },
+                                    onClearError = { videoError = null },
+                                    onRecover = { player.setMediaItem(MediaItem.fromUri(uri)) },
+                                )
                             },
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -972,9 +1034,9 @@ class MediaViewerActivity : ComponentActivity() {
                     putStringArrayListExtra(EXTRA_SIBLING_URIS, ArrayList(siblings.map { it.first.toString() }))
                     putStringArrayListExtra(EXTRA_SIBLING_MIMES, ArrayList(siblings.map { it.second }))
                 }
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            PlaybackUri.attachReadGrant(intent, listOf(uri) + siblings.map { it.first })
             context.startActivity(intent)
         }
     }

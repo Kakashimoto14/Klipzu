@@ -1041,4 +1041,9 @@
     <string name="dj_now_acapella_echo">Acapella echo out</string>
     <string name="dj_beat_layer">Live DJ Beat</string>
     <string name="dj_beat_layer_desc">Magdagdag ng tugmang drum beat na sabay sa tempo at genre ng tugtog.</string>
+    <string name="player_fix_reencode">Ayusin (H.264)</string>
+    <string name="player_fixing_codec">Inaayos ang video sa H.264 para maplay…</string>
+    <string name="editor_edit_video">I-edit</string>
+    <string name="editor_combine_auto_edit">Pagsamahin / Auto Edit</string>
+    <string name="editor_watch_download_first">I-download muna ang video na ito para ma-edit sa Video Editor.</string>
 </resources>

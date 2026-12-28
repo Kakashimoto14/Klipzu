@@ -101,3 +101,41 @@ for name, ew, eh, joined in sorted(cases, key=lambda c: c[0] != "frame"):
 if fails:
     sys.exit(f"{len(fails)} Watermark Studio case(s) failed: {', '.join(fails)}")
 print(f"All {len(cases)} Watermark Studio ffmpeg cases passed")
+
+# Optional Video Editor mixed-resolution + photo + xfade + PNG text + BGM verification
+editor_args_file = os.path.join(sys.argv[2], "mixed_args.txt") if len(sys.argv) > 2 else None
+if editor_args_file and os.path.exists(editor_args_file):
+    ev1 = os.path.join(work, "vid1.mp4")
+    ev2 = os.path.join(work, "vid2.mp4")
+    eimg = os.path.join(work, "img1.jpg")
+    ebgm = os.path.join(work, "bgm.mp3")
+    etxt = os.path.join(work, "text_0.png")
+    eout = os.path.join(work, "editor_out.mp4")
+    # Different resolutions/orientations + different sample rates (44.1 kHz vs 48 kHz)
+    run(FF + ["-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30:duration=8", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=8",
+              "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", ev1])
+    run(FF + ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=6", "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=6",
+              "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", ev2])
+    run(FF + ["-f", "lavfi", "-i", "color=blue:size=800x600", "-frames:v", "1", eimg])
+    run(FF + ["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100:duration=12", "-c:a", "libmp3lame", ebgm])
+    run(FF + ["-f", "lavfi", "-i", "color=c=white@0.4:size=1080x1920:d=1,format=rgba", "-frames:v", "1", etxt])
+    repl = {
+        "/tmp/vid1.mp4": ev1,
+        "/tmp/img1.jpg": eimg,
+        "/tmp/vid2.mp4": ev2,
+        "/tmp/bgm.mp3": ebgm,
+        "/tmp/text_0.png": etxt,
+        "/tmp/out.mp4": eout,
+    }
+    raw_args = [line for line in open(editor_args_file).read().splitlines() if line]
+    editor_args = [repl.get(a, a) for a in raw_args]
+    run(FF + editor_args)
+    ep = probe(eout)
+    ev = next(s for s in ep["streams"] if s["codec_type"] == "video")
+    ea = [s for s in ep["streams"] if s["codec_type"] == "audio"]
+    edur = float(ep["format"]["duration"])
+    assert (ev["width"], ev["height"]) == (1080, 1920), f"editor output size {(ev['width'], ev['height'])}, expected (1080, 1920)"
+    assert 6.5 <= edur <= 8.5, f"editor output duration {edur:.2f}s out of expected range (~7.6s)"
+    assert ea and ea[0]["channels"] == 2, f"editor output audio missing or not stereo: {ea}"
+    print(f"ok   video-editor-mixed: {ev['width']}x{ev['height']}, {edur:.2f}s, {ev['codec_name']} + {ea[0]['codec_name']} stereo")
+

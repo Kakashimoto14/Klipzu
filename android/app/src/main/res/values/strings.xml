@@ -1042,4 +1042,9 @@
     <string name="dj_now_acapella_echo">Acapella echo out</string>
     <string name="dj_beat_layer">Live DJ Beat</string>
     <string name="dj_beat_layer_desc">Layer a tempo-locked, genre-matched drum groove over the playing song.</string>
+    <string name="player_fix_reencode">Fix (H.264)</string>
+    <string name="player_fixing_codec">Re-encoding video to H.264 for playback…</string>
+    <string name="editor_edit_video">Edit</string>
+    <string name="editor_combine_auto_edit">Combine / Auto Edit</string>
+    <string name="editor_watch_download_first">Download this video first to edit it in the Video Editor.</string>
 </resources>

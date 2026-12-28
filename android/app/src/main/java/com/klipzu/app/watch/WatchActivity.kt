@@ -1153,6 +1153,15 @@ class WatchActivity : ComponentActivity() {
                         onClick = { showDownloadSheet = true },
                     )
                     ToolPill(
+                        icon = Icons.Rounded.Movie,
+                        label = getString(R.string.editor_edit_video),
+                        enabled = data != null,
+                        onClick = {
+                            Toast.makeText(this@WatchActivity, R.string.editor_watch_download_first, Toast.LENGTH_SHORT).show()
+                            showDownloadSheet = true
+                        },
+                    )
+                    ToolPill(
                         icon = Icons.Rounded.MusicNote,
                         label = getString(R.string.watch_save_mp3),
                         enabled = data != null,
