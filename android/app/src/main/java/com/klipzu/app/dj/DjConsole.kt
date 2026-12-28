@@ -172,12 +172,13 @@ fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () 
                 // small window (split screen) the whole console scrolls instead.
                 val small = maxHeight < 700.dp
                 val tiny = maxHeight < 560.dp
+                val hasCoPilot = mixer.coPilot != null
                 Column(
                     Modifier.fillMaxSize().then(if (tiny) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = Space.m),
-                    verticalArrangement = Arrangement.spacedBy(Space.s),
+                    verticalArrangement = Arrangement.spacedBy(if (hasCoPilot) 6.dp else Space.s),
                 ) {
                     Header(mixer, actions, onStage, compact = false) { tab = DjTab.MIC }
-                    Waves(mixer, if (small) 40 else 54)
+                    Waves(mixer, when { small -> 38; hasCoPilot -> 42; else -> 54 })
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                         val size = if (small) DeckSize.SMALL else DeckSize.NORMAL
                         DeckPanel(mixer.a, mixer, actions, Modifier.weight(1f), size)
@@ -380,7 +381,7 @@ private fun CoPilotBar(mixer: DjMixer) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(35.dp)
+            .height(32.dp)
             .clip(ControlShape)
             .background(DjColors.panel.copy(alpha = 0.92f))
             .padding(horizontal = 8.dp),

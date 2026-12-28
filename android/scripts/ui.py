@@ -59,7 +59,7 @@ def main():
                 adb("shell", "input", "tap", str(n[1]), str(n[2]))
                 print(f"tapped {n[0]!r}")
                 return
-            adb("shell", "input", "swipe", "540", "1700", "540", "900", "300")
+            adb("shell", "input", "swipe", "540", "1850", "540", "1050", "300")
             time.sleep(1)
         print(f"not found: {sys.argv[2]!r}")
         sys.exit(1)
