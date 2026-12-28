@@ -64,12 +64,48 @@ internal class DjHall(rate: Int) {
         l = a; r = b
     }
 
+    private val sampleRate = rate
+    private val dottedMax = (rate * 1.5).toInt().coerceAtLeast(4096)
+    private val dottedL = FloatArray(dottedMax)
+    private val dottedR = FloatArray(dottedMax)
+    private var dottedIdx = 0
+    private var dottedSoftL = 0f
+    private var dottedSoftR = 0f
+    private val dottedDamp = (1.0 - kotlin.math.exp(-2 * Math.PI * 4_800 / rate)).toFloat()
+
+    /** Exact sample delay for a tempo-synced 3/4-beat (0.75 * beatMs) dotted echo. */
+    fun dottedDelaySamples(beatMs: Float): Int =
+        ((beatMs.coerceIn(250f, 1500f) * 0.75 * sampleRate) / 1000.0).toInt().coerceIn(256, dottedMax - 1)
+
+    /** Tempo-synced 3/4-beat dotted stereo echo (HPF'd > 200 Hz, damped ping-pong feedback). */
+    fun dottedNext(inL: Float, inR: Float, beatMs: Float, wet: Float, feedback: Float = 0.56f) {
+        deepL += (inL - deepL) * low
+        deepR += (inR - deepR) * low
+        val cleanL = inL - deepL
+        val cleanR = inR - deepR
+        val delay = dottedDelaySamples(beatMs)
+        var read = dottedIdx - delay
+        if (read < 0) read += dottedMax
+        val tapL = dottedL[read]
+        val tapR = dottedR[read]
+        dottedSoftL += (tapL - dottedSoftL) * dottedDamp
+        dottedSoftR += (tapR - dottedSoftR) * dottedDamp
+        val fb = feedback.coerceIn(0f, 0.78f)
+        dottedL[dottedIdx] = kotlin.math.tanh((cleanL + dottedSoftR * fb).toDouble()).toFloat()
+        dottedR[dottedIdx] = kotlin.math.tanh((cleanR + dottedSoftL * fb).toDouble()).toFloat()
+        if (++dottedIdx == dottedMax) dottedIdx = 0
+        val g = wet.coerceIn(0f, 1f)
+        l = tapL * g
+        r = tapR * g
+    }
+
     fun reset() {
         for (c in left) { c.buf.fill(0f); c.soft = 0f }
         for (c in right) { c.buf.fill(0f); c.soft = 0f }
         for (c in leftBlur) c.buf.fill(0f)
         for (c in rightBlur) c.buf.fill(0f)
         waitL.fill(0f); waitR.fill(0f); deepL = 0f; deepR = 0f; l = 0f; r = 0f
+        dottedL.fill(0f); dottedR.fill(0f); dottedIdx = 0; dottedSoftL = 0f; dottedSoftR = 0f
     }
 
     private companion object {

@@ -712,5 +712,83 @@ class DjSoundTest {
         val tailClipped = (sr / 4 until frames).count { f -> abs(mixed[f * 2].toInt()) >= 32_767 }
         assertTrue("PeakLimiter must prevent sustained hard clipping (clipped=$tailClipped)", tailClipped < 32)
     }
+
+    @Test fun kickVsSnarePolarityLocksOntoSubKickWithin15MsAndCalibratesSwungRnbBeatSure() {
+        val sr = 44_100
+        val seconds = 32
+        val frames = sr * seconds
+        val rnd = Random(7984)
+
+        // 1. Kick-vs-snare polarity test at 84 BPM: Beat 0/2 has < 120 Hz sub-kick (55 Hz), Beat 1/3 has loud 200Hz-3kHz snare.
+        // Start track with snare on beat 0 (t=0.05s) and sub-kick on beat 1 (t=0.05s + beat) to force a polarity flip!
+        val bpm84 = 84.0
+        val beat84 = 60.0 / bpm84
+        val kickOffsetMs = 50.0 + beat84 * 1000.0
+        val polarityTrack = FloatArray(frames) { i ->
+            val t = i.toDouble() / sr - 0.05
+            if (t < 0.0) return@FloatArray 0f
+            val beatIdx = (t / beat84).toInt()
+            val dt = t - beatIdx * beat84
+            val isKick = (beatIdx % 2 == 1)
+            val sample = if (isKick) {
+                sin(2.0 * PI * 56.0 * dt) * exp(-13.0 * dt) * 0.80
+            } else {
+                // Loud snare/clap in 200 Hz - 3 kHz with zero < 120 Hz sub-kick
+                ((rnd.nextDouble() * 2.0 - 1.0) * 0.55 + sin(2.0 * PI * 240.0 * dt) * 0.45) * exp(-18.0 * dt)
+            }
+            sample.toFloat().coerceIn(-1f, 1f)
+        }
+        val info84 = TrackAnalyzer(sr).apply { feed(polarityTrack) }.finish()
+        assertTrue("84 BPM track must detect ~84 BPM (got ${info84.bpm})", info84.bpm in 82f..86f)
+        assertTrue("Swung/R&B 84 BPM track must pass calibrated beatSure >= 0.62 (got ${info84.beatSure})", info84.beatSure >= 0.62f)
+        val period2 = (2.0 * beat84 * 1000.0)
+        val errRaw = ((info84.beatMs - kickOffsetMs) % period2 + period2) % period2
+        val kickErrMs = minOf(errRaw, period2 - errRaw)
+        assertTrue("Beat 1 must lock onto <120Hz sub-kick (<= 15ms, not inverted onto snare; err=${"%.1f".format(kickErrMs)}ms)", kickErrMs <= 15.0)
+
+        // 2. Warm/swung 79 BPM 90s R&B groove (Always Be My Baby model): micro-timing swing + warm keys.
+        val bpm79 = 79.0
+        val beat79 = 60.0 / bpm79
+        val swung79 = FloatArray(frames) { i ->
+            val t = i.toDouble() / sr
+            val beatIdx = (t / beat79).toInt()
+            val swing = if (beatIdx % 2 == 1) 0.012 else 0.0
+            val dt = (t - (beatIdx * beat79 + swing)).coerceAtLeast(0.0)
+            val drum = if (beatIdx % 2 == 0) {
+                sin(2.0 * PI * 58.0 * dt) * exp(-12.0 * dt) * 0.72
+            } else {
+                ((rnd.nextDouble() * 2.0 - 1.0) * 0.35 + sin(2.0 * PI * 220.0 * dt) * 0.25) * exp(-16.0 * dt)
+            }
+            val rhodes = (sin(2.0 * PI * 293.7 * t) + 0.6 * sin(2.0 * PI * 440.0 * t)) * 0.14
+            (drum + rhodes).toFloat().coerceIn(-1f, 1f)
+        }
+        val info79 = TrackAnalyzer(sr).apply { feed(swung79) }.finish()
+        assertTrue("Swung 79 BPM R&B must resolve to ~79 BPM (got ${info79.bpm})", info79.bpm in 77f..81f)
+        assertTrue("Swung 79 BPM R&B must pass calibrated beatSure >= 0.62 (got ${info79.beatSure})", info79.beatSure >= 0.62f)
+    }
+
+    @Test fun djHallDottedEchoTimingAndThreeBandEqCarvingAreExactAndClickFree() {
+        val sr = 48_000
+        val hall = com.klipzu.app.dj.DjHall(sr)
+        val beatMs = 500f // 120 BPM -> 3/4 dotted = 375 ms = 18,000 samples
+        assertEquals(18_000, hall.dottedDelaySamples(beatMs))
+        // Impulse enters at sample 0 and should emerge at sample 18,000.
+        hall.dottedNext(1f, 0.5f, beatMs, wet = 0.8f, feedback = 0.5f)
+        var peakAt = -1
+        var peakVal = 0f
+        for (i in 1..20_000) {
+            hall.dottedNext(0f, 0f, beatMs, wet = 0.8f, feedback = 0.5f)
+            if (abs(hall.l) > peakVal) { peakVal = abs(hall.l); peakAt = i }
+        }
+        assertTrue("3/4-beat dotted echo impulse must arrive at 18,000 samples (got $peakAt)", abs(peakAt - 18_000) <= 2)
+        assertTrue("3/4-beat dotted echo must produce audible tail ($peakVal)", peakVal > 0.3f)
+
+        // 3-band EQ carving via midCutDb/highCutDb must stay finite and click-free.
+        val dsp = DjDsp(sr, 2)
+        val buf = FloatArray(sr / 2) { i -> (0.5 * sin(2.0 * PI * 1100.0 * (i / 2) / sr)).toFloat() }
+        dsp.process(buf, sr / 4, DjFxParams(midCutDb = -4f, highCutDb = -5f, bassOut = 1f))
+        assertTrue("3-band EQ carved output must be finite and bounded", buf.all { it.isFinite() && abs(it) <= 1.0f })
+    }
 }
+
 

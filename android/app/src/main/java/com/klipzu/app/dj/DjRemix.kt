@@ -283,6 +283,12 @@ class SongParts(
     /** Smart Mix-Out Cue aligned to the strongest musical exit phrase inside the user's play budget. */
     fun mixOutMs(playBudgetMs: Long, songMs: Long, mixMs: Long): Long = end(playBudgetMs, songMs, mixMs)
 
+    /** True when Deck B starts singing within 12 beats of [entryMs] so a 4/8-beat Intro Loop is needed for a clean blend. */
+    fun hasEarlyVocalIntro(entryMs: Float): Boolean {
+        if (beat <= 0f) return false
+        return isVocalAt(entryMs + 4f * beat, 4) || isVocalAt(entryMs + 8f * beat, 4)
+    }
+
     /**
      * Ranks 16-beat or 32-beat bar boundaries inside `[fromMs, toMs]` by composite Turnaround Score
      * (`bassBandDelta + spectralFluxChange + drumOnsetChange + vocalDipBonus`) so brick-walled party tracks
@@ -520,6 +526,12 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     BLEND(R.string.dj_now_blend),
     /** The old song thins out while the new one opens up. */
     FILTER(R.string.dj_now_filter),
+    /** Locks a quantized 4/8-beat low-vocal Intro Loop on Deck B, swaps bass on Beat 1, and releases cleanly as Deck A exits. */
+    INTRO_LOOP_BLEND(R.string.dj_now_intro_loop),
+    /** Cues Deck B 8-16 beats before its verified drop, teases in sync underneath Deck A, then snaps full bass + vocals on Beat 1. */
+    RUNNING_DROP_SWAP(R.string.dj_now_running_drop),
+    /** Isolates Deck A's vocal stem into a single clean 3/4-beat dotted echo while Deck B's clean beat rolls underneath. */
+    ACAPELLA_ECHO_OUT(R.string.dj_now_acapella_echo),
     /** The old song stutters faster and faster, then the new one drops. */
     BUILD(R.string.dj_now_build),
     /** The last bar of the old song goes round and round under the new one. */
@@ -552,7 +564,7 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     /** How long it takes at most, in beats. Half a minute of quick cuts would be tiring. */
     val beats get() = when (this) {
         SLAM, ECHO, SPIN, STOP, WASH_OUT, WORD_ECHO_OUT, LOOP_ROLL_DROP -> 8
-        BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP, TEMPO_RAMP_BRIDGE -> 16
+        BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP, TEMPO_RAMP_BRIDGE, INTRO_LOOP_BLEND, RUNNING_DROP_SWAP, ACAPELLA_ECHO_OUT -> 16
         else -> 64
     }
 
@@ -563,19 +575,71 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         if (b >= len) return when (this) {
             WASH_OUT -> DjRide(cut = 1f, echo = 0.65f, reverb = 0.72f, unit = DjUnit.SPACE, unitAmount = 0.75f, ringOut = true)
             WORD_ECHO_OUT -> DjRide(cut = 1f, echo = 0.68f, reverb = 0.48f, unit = DjUnit.DUB_ECHO, unitAmount = 0.62f, ringOut = true)
+            // Single clean 3/4-beat dotted echo path (no double-echo stacking with DjUnit.DUB_ECHO).
+            ACAPELLA_ECHO_OUT -> DjRide(cut = 1f, echo = 0.72f, reverb = 0.35f, stemVocal = 1f, stemDrum = 0.12f, stemMusic = 0.22f, ringOut = true)
             DROP_SWAP, MASHUP_DROP, LOOP_ROLL_DROP -> DjRide(cut = 1f, echo = 0.55f, unit = DjUnit.DUB_ECHO, unitAmount = 0.50f, ringOut = true)
             else -> DjRide(cut = 1f, echo = if (this == SLAM || this == ECHO || this == BUILD) 0.6f else 0f, ringOut = true)
         }
         return when (this) {
-            BLEND -> DjRide(bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.42f) 0.28f else 1f, cut = fade(late))
-            FILTER -> DjRide(filter = 0.1f + 0.7f * x, bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.45f) 0.28f else 1f, cut = fade(late))
-            LOOP -> DjRide(filter = 0.05f + 0.55f * x, bassOut = if (x >= 0.5f) 1f else 0f, stemVocal = if (x >= 0.45f) 0.28f else 1f, cut = fade(late))
-            TEMPO_RAMP_BRIDGE -> DjRide(
-                filter = 0.04f + 0.40f * x,
+            BLEND, INTRO_LOOP_BLEND -> DjRide(
                 bassOut = if (x >= 0.5f) 1f else 0f,
+                midCutDb = if (x >= 0.5f) -4f else 0f,
+                highCutDb = if (x >= 0.5f) -5f else 0f,
+                stemVocal = if (x >= 0.42f) 0.28f else 1f,
+                cut = fade(late),
+            )
+            FILTER -> DjRide(
+                filter = 0.1f + 0.7f * x,
+                bassOut = if (x >= 0.5f) 1f else 0f,
+                midCutDb = if (x >= 0.5f) -4f else 0f,
+                highCutDb = if (x >= 0.5f) -5f else 0f,
                 stemVocal = if (x >= 0.45f) 0.28f else 1f,
                 cut = fade(late),
             )
+            LOOP -> DjRide(
+                filter = 0.05f + 0.55f * x,
+                bassOut = if (x >= 0.5f) 1f else 0f,
+                midCutDb = if (x >= 0.5f) -4f else 0f,
+                highCutDb = if (x >= 0.5f) -5f else 0f,
+                stemVocal = if (x >= 0.45f) 0.28f else 1f,
+                cut = fade(late),
+            )
+            TEMPO_RAMP_BRIDGE -> DjRide(
+                filter = 0.04f + 0.40f * x,
+                bassOut = if (x >= 0.5f) 1f else 0f,
+                midCutDb = if (x >= 0.5f) -4f else 0f,
+                highCutDb = if (x >= 0.5f) -5f else 0f,
+                stemVocal = if (x >= 0.45f) 0.28f else 1f,
+                cut = fade(late),
+            )
+            RUNNING_DROP_SWAP -> {
+                // Hold Deck A's groove steady while Deck B teases underneath, then carve & pull out decisively into Deck B's drop Beat 1.
+                val left = len - b
+                DjRide(
+                    filter = if (left <= 4f) 0.12f + 0.48f * ((4f - left) / 4f) else 0f,
+                    bassOut = if (left <= 2f) 1f else 0f,
+                    midCutDb = if (left <= 4f) -4f else 0f,
+                    highCutDb = if (left <= 4f) -5f else 0f,
+                    echo = if (left <= 1f) 0.45f else 0f,
+                    cut = if (left <= 0.25f) 0.85f else fade(((b - len + 4f) / 4f).coerceIn(0f, 1f)) * 0.55f,
+                )
+            }
+            ACAPELLA_ECHO_OUT -> {
+                // Isolate Deck A vocal stem into a single clean 3/4-beat dotted echo while Deck B's beat rolls cleanly underneath.
+                val left = len - b
+                DjRide(
+                    bassOut = 1f,
+                    midCutDb = if (left <= 4f) -2f else 0f,
+                    highCutDb = if (left <= 4f) -3f else 0f,
+                    stemVocal = 1f,
+                    stemDrum = 0.12f,
+                    stemMusic = 0.22f,
+                    echo = if (left <= 6f) 0.72f else 0.48f * (x / 0.625f).coerceIn(0f, 1f),
+                    reverb = 0.28f,
+                    ringOut = left <= 2f,
+                    cut = if (left <= 2f) 0.88f else fade(late) * 0.45f,
+                )
+            }
             MASHUP_DROP -> {
                 // Ride Deck A's isolated vocal cleanly over Deck B's incoming drums/music, then throw echo on final beat.
                 val left = len - b
@@ -678,15 +742,53 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         if (b >= len) return DjRide()
         val open = fade(1f - (2f * x).coerceAtMost(1f))
         return when (this) {
-            BLEND -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
-            LOOP -> DjRide(cut = open, bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
+            BLEND, INTRO_LOOP_BLEND -> DjRide(
+                cut = open,
+                bassOut = if (x < 0.5f) 1f else 0f,
+                midCutDb = if (x < 0.5f) -4f else 0f,
+                highCutDb = if (x < 0.5f) -2f else 0f,
+                stemVocal = if (x < 0.5f) 0.28f else 1f,
+            )
+            LOOP -> DjRide(
+                cut = open,
+                bassOut = if (x < 0.5f) 1f else 0f,
+                midCutDb = if (x < 0.5f) -4f else 0f,
+                highCutDb = if (x < 0.5f) -2f else 0f,
+                stemVocal = if (x < 0.5f) 0.28f else 1f,
+            )
             TEMPO_RAMP_BRIDGE -> DjRide(
                 // Wait cleanly while Deck A's 4-beat loop finishes ramping (first half), then enter cleanly with Beat-1 bass swap!
                 cut = if (x < 0.5f) 1f else fade(1f - ((x - 0.5f) * 2.5f).coerceIn(0f, 1f)),
                 bassOut = if (x < 0.5f) 1f else 0f,
+                midCutDb = if (x < 0.5f) -4f else 0f,
+                highCutDb = if (x < 0.5f) -2f else 0f,
                 stemVocal = if (x < 0.65f) 0.25f else 1f,
             )
-            FILTER -> DjRide(cut = open, filter = -0.8f * (1f - x / 0.5f).coerceAtLeast(0f), bassOut = if (x < 0.5f) 1f else 0f, stemVocal = if (x < 0.5f) 0.28f else 1f)
+            FILTER -> DjRide(
+                cut = open,
+                filter = -0.8f * (1f - x / 0.5f).coerceAtLeast(0f),
+                bassOut = if (x < 0.5f) 1f else 0f,
+                midCutDb = if (x < 0.5f) -4f else 0f,
+                highCutDb = if (x < 0.5f) -2f else 0f,
+                stemVocal = if (x < 0.5f) 0.28f else 1f,
+            )
+            RUNNING_DROP_SWAP -> DjRide(
+                // Tease Deck B cleanly underneath Deck A with bass cut & vocals tucked, then snap 100% open on exact Beat 1 of the drop (b >= len).
+                cut = fade(1f - (2.2f * x).coerceAtMost(1f)) * 0.55f,
+                bassOut = 1f,
+                midCutDb = -3f,
+                highCutDb = -2f,
+                stemVocal = 0.20f,
+            )
+            ACAPELLA_ECHO_OUT -> DjRide(
+                // Clean beat/bass rolls underneath Deck A's echoing vocal stem, opening vocals fully once Deck A clears.
+                cut = fade(1f - (3f * x).coerceAtMost(1f)) * 0.50f,
+                bassOut = 0f,
+                midCutDb = if (x < 0.65f) -3f else 0f,
+                stemVocal = if (x < 0.75f) 0.20f else 1f,
+                stemDrum = 1f,
+                stemMusic = 1f,
+            )
             MASHUP_DROP -> DjRide(
                 // Incoming beat/bass/music enters at full groove while Deck B vocals stay tucked until the Beat-1 drop.
                 cut = fade(1f - (4f * x).coerceAtMost(1f)) * 0.65f,
@@ -720,6 +822,16 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         else listOf(Triple(len - 4, len - 2, 1f), Triple(len - 2, len - 0.5f, 0.5f))
         TEMPO_RAMP_BRIDGE -> listOf(Triple(0f, (len * 0.5f).coerceAtLeast(4f), 4f))
         LOOP -> listOf(Triple(0f, len, 4f))
+        else -> emptyList()
+    }
+
+    /** What repeats of the incoming song (e.g. quantized 4/8-beat Intro Loop released cleanly on Beat 1 midpoint). */
+    fun newLoops(len: Float): List<Triple<Float, Float, Float>> = when (this) {
+        INTRO_LOOP_BLEND -> {
+            val half = (len * 0.5f).coerceAtLeast(4f)
+            val loopLen = if (half >= 8f) 8f else 4f
+            listOf(Triple(0f, half, loopLen))
+        }
         else -> emptyList()
     }
 
@@ -775,6 +887,17 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         /** For the buttons: keeps existing user-facing Tricks intact (ACAPELLA_FLASH and BASS_CUT are Auto DJ moves). */
         val shown = listOf(FILTER_ROLL, DUB_ECHO, CUTS, SCRATCH, JUGGLE, STOP, REVERSE, REPLAY)
             .let { it + (entries - it.toSet() - ACAPELLA_FLASH - BASS_CUT) }
+
+        /**
+         * Syncopated rhythmic loop cutting across a 4-beat turnaround bar (`beatInBar` in `0f..4f`):
+         * `1 -> 1/2 -> 1 -> 1/4` beats (Beats 0..1 = 1f, 1..2 = 0.5f, 2..3 = 1f, 3..4 = 0.25f).
+         */
+        fun rhythmicCutFraction(beatInBar: Float): Float = when {
+            beatInBar < 1f -> 1f
+            beatInBar < 2f -> 0.5f
+            beatInBar < 3f -> 1f
+            else -> 0.25f
+        }
     }
 
     /** Whether it has to be played from its very beginning to make sense. */
@@ -844,11 +967,13 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
     }
 
     /** Beats of the little loop that repeats at [beat] of the phrase, or 0. */
-    fun roll(beat: Float): Float {
+    fun roll(beat: Float, aggressive: Boolean = false): Float {
         val left = SongParts.PHRASE - beat
         return when (this) {
             STUTTER -> if (left > 1f) 0.5f else 0.25f
-            RISE -> if (left > 4f) 0f else if (left > 2f) 1f else if (left > 1f) 0.5f else 0.25f
+            RISE -> if (left > 4f) 0f
+                else if (aggressive) rhythmicCutFraction(4f - left)
+                else if (left > 2f) 1f else if (left > 1f) 0.5f else 0.25f
             REPLAY -> 4f
             else -> 0f
         }
@@ -877,8 +1002,8 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         val steps = (beats * 4).toInt()
         var since = 0
         for (i in 1..steps) {
-            val now = roll(from + since / 4f)
-            if (i < steps && roll(from + i / 4f) == now) continue
+            val now = roll(from + since / 4f, aggressive)
+            if (i < steps && roll(from + i / 4f, aggressive) == now) continue
             if (now > 0f) rolls += DjPlan.Roll(start + since / 4f * beat, start + i / 4f * beat, now * beat)
             since = i
         }

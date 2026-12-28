@@ -1037,6 +1037,9 @@
     <string name="dj_now_bass_cut">Bass cut</string>
     <string name="dj_now_loop_roll_drop">Loop roll drop</string>
     <string name="dj_now_tempo_ramp_bridge">Tempo ramp</string>
+    <string name="dj_now_intro_loop">Intro loop blend</string>
+    <string name="dj_now_running_drop">Running drop swap</string>
+    <string name="dj_now_acapella_echo">Acapella echo out</string>
     <string name="dj_beat_layer">Live DJ Beat</string>
     <string name="dj_beat_layer_desc">Layer a tempo-locked, genre-matched drum groove over the playing song.</string>
 </resources>

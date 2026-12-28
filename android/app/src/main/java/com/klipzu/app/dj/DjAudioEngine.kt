@@ -154,11 +154,15 @@ data class DjFxParams(
     val stemMusic: Float = 1f,
     /** Split-cue headphone routing: 0 = stereo normal, 1 = mono Master on Left, 2 = mono Cue/PFL on Right. */
     val cueChannel: Int = 0,
+    /** Auto DJ 3-band EQ carving offsets in dB (smoothed via 22 ms eqStepAlpha). */
+    val midCutDb: Float = 0f,
+    val highCutDb: Float = 0f,
 ) {
     val isBypass: Boolean
         get() = unit == null && !noVoice && !orbit && !killLow && !killMid && !killHigh &&
             cueChannel == 0 && stemVocal >= 0.99f && stemDrum >= 0.99f && stemMusic >= 0.99f &&
             abs(low) < 0.01f && abs(mid) < 0.01f && abs(high) < 0.01f &&
+            abs(midCutDb) < 0.05f && abs(highCutDb) < 0.05f &&
             bassBoost < 0.01f && spatialWidth < 0.01f && abs(filterSweep) < 0.02f &&
             echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f && cut < 0.01f && abs(trim) < 0.05f
 }
@@ -251,8 +255,8 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         if (p == applied) return
         val lowSet = if (p.killLow) -28.0 else (p.low.coerceIn(-1f, 1f) * 12.0)
         targetLowDb = lowSet + (-28.0 - lowSet) * p.bassOut.coerceIn(0f, 1f)
-        targetMidDb = if (p.killMid) -28.0 else (p.mid.coerceIn(-1f, 1f) * 12.0)
-        targetHighDb = if (p.killHigh) -28.0 else (p.high.coerceIn(-1f, 1f) * 12.0)
+        targetMidDb = if (p.killMid) -28.0 else (p.mid.coerceIn(-1f, 1f) * 12.0 + p.midCutDb.coerceIn(-18f, 6f)).coerceIn(-28.0, 12.0)
+        targetHighDb = if (p.killHigh) -28.0 else (p.high.coerceIn(-1f, 1f) * 12.0 + p.highCutDb.coerceIn(-18f, 6f)).coerceIn(-28.0, 12.0)
         if (!eqInit) {
             curLowDb = targetLowDb; curMidDb = targetMidDb; curHighDb = targetHighDb
             applyEqCoefs()

@@ -714,5 +714,76 @@ class DjPlanTest {
         assertTrue("1-min cue must cue closer to the drop than Whole-song cue ($shortCue vs $wholeCue)", shortCue > wholeCue)
         assertTrue("Early Deck B pre-fetch window must be >= 25s", com.klipzu.app.dj.DjMixer.PREFETCH_MS >= 25_000f)
     }
+
+    @Test fun swung79Bpm7BTo84Bpm8BStaysInBankAWithKeyLockAndLogsDiagnostics() {
+        val brain = com.klipzu.app.dj.DjBrain(kotlin.random.Random(7984)).apply { energy = com.klipzu.app.dj.DjEnergy.SKILLED }
+        val bpmDelta = kotlin.math.abs(84f / 79f - 1f) // ~6.33%
+        val ctx = com.klipzu.app.dj.DjBrain.TransitionContext(
+            from = com.klipzu.app.dj.DjStyle.RNB,
+            to = com.klipzu.app.dj.DjStyle.RNB,
+            beatSureA = 0.68f,
+            beatSureB = 0.72f,
+            bpmDelta = bpmDelta,
+            keyCompat = 1, // 7B -> 8B adjacent
+            together = true,
+            keyLock = true,
+            phaseErrMs = 8.5f,
+        )
+        repeat(10) {
+            val chosen = brain.mix(ctx)
+            assertTrue("79 BPM 7B -> 84 BPM 8B with Key Lock ON must stay in Bank A (got $chosen)", chosen != com.klipzu.app.dj.Mix.WASH_OUT)
+            assertTrue("Trace must log BEATMATCHED bank", brain.lastTransitionTrace.contains("bank=BEATMATCHED"))
+            assertTrue("Trace must include beatSureA/beatSureB/phaseErr/bpmDelta/keyCompat",
+                brain.lastTransitionTrace.contains("beatSureA=0.68") &&
+                    brain.lastTransitionTrace.contains("beatSureB=0.72") &&
+                    brain.lastTransitionTrace.contains("phaseErr=8.5ms") &&
+                    brain.lastTransitionTrace.contains("keyCompat=1"))
+        }
+        // Without Key Lock, 6.33% exceeds the 6% pitch-bend cap and cleanly routes to OPEN_FORMAT.
+        val noKeyLock = brain.mix(ctx.copy(keyLock = false))
+        assertTrue("Without Key Lock, 6.33% must route to OPEN_FORMAT ($noKeyLock)", brain.lastTransitionTrace.contains("bank=OPEN_FORMAT"))
+    }
+
+    @Test fun threeBandEqCarvingIntroLoopRunningDropAcapellaEchoAndRhythmicCutsWorkExactly() {
+        // 1. True 3-Band EQ Carving on BLEND: incoming Low cut + Mid -4 dB + High -2 dB in first half; Beat-1 midpoint swap + outgoing Mid -4 dB / High -5 dB.
+        val inFirst = com.klipzu.app.dj.Mix.BLEND.new(4f, 16f)
+        assertEquals(1f, inFirst.bassOut, 0.001f)
+        assertEquals(-4f, inFirst.midCutDb, 0.001f)
+        assertEquals(-2f, inFirst.highCutDb, 0.001f)
+        val inSecond = com.klipzu.app.dj.Mix.BLEND.new(8f, 16f)
+        assertEquals(0f, inSecond.bassOut, 0.001f)
+        assertEquals(0f, inSecond.midCutDb, 0.001f)
+        assertEquals(0f, inSecond.highCutDb, 0.001f)
+        val outSecond = com.klipzu.app.dj.Mix.BLEND.old(8f, 16f)
+        assertEquals(1f, outSecond.bassOut, 0.001f)
+        assertEquals(-4f, outSecond.midCutDb, 0.001f)
+        assertEquals(-5f, outSecond.highCutDb, 0.001f)
+
+        // 2. INTRO_LOOP_BLEND locks a quantized 8-beat loop on Deck B in the first half and releases cleanly at midpoint Beat 1.
+        val introLoops = com.klipzu.app.dj.Mix.INTRO_LOOP_BLEND.newLoops(16f)
+        assertEquals(1, introLoops.size)
+        assertEquals(Triple(0f, 8f, 8f), introLoops[0])
+
+        // 3. RUNNING_DROP_SWAP teases Deck B (bassOut=1, stemVocal=0.20) then snaps full bass + vocals on Beat 1 of the drop (b >= len).
+        val tease = com.klipzu.app.dj.Mix.RUNNING_DROP_SWAP.new(8f, 16f)
+        assertEquals(1f, tease.bassOut, 0.001f)
+        assertEquals(0.20f, tease.stemVocal, 0.001f)
+        val dropLand = com.klipzu.app.dj.Mix.RUNNING_DROP_SWAP.new(16f, 16f)
+        assertEquals(0f, dropLand.bassOut, 0.001f)
+        assertEquals(1f, dropLand.stemVocal, 0.001f)
+
+        // 4. ACAPELLA_ECHO_OUT isolates Deck A vocal stem (1.0 / 0.12 / 0.22) into a single clean 3/4-beat dotted echo (no double-echo unit).
+        val acaMid = com.klipzu.app.dj.Mix.ACAPELLA_ECHO_OUT.old(12f, 16f)
+        assertEquals(1f, acaMid.stemVocal, 0.001f)
+        assertEquals(0.12f, acaMid.stemDrum, 0.001f)
+        assertEquals(0.22f, acaMid.stemMusic, 0.001f)
+        assertTrue("Acapella echo must have wet echo", acaMid.echo >= 0.70f)
+        assertTrue("Acapella echo must use single clean echo path (no double-echo unit)", acaMid.unit == null)
+
+        // 5. Rhythmic loop cutting: 1 -> 1/2 -> 1 -> 1/4 beats across a 4-beat turnaround.
+        val seq = listOf(0.25f, 1.25f, 2.25f, 3.25f).map { com.klipzu.app.dj.Trick.rhythmicCutFraction(it) }
+        assertEquals(listOf(1f, 0.5f, 1f, 0.25f), seq)
+    }
 }
+
 

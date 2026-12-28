@@ -164,6 +164,9 @@ internal class DjBrain(var random: Random = Random.Default) {
         val phaseLocked: Boolean = true,
         val together: Boolean = true,
         val keyLock: Boolean = true,
+        val deckBEarlyVocal: Boolean = false,
+        val deckBDropReady: Boolean = false,
+        val phaseErrMs: Float = 0f,
     )
 
     /** At most 1 build-up FX and at most 1 Beat-1 drop impact per transition (never stacked). */
@@ -548,11 +551,13 @@ internal class DjBrain(var random: Random = Random.Default) {
             ctx.deckAVocal && !ctx.deckBVocal &&
             ctx.phaseLocked && ctx.together
 
-        val canBeatmatch = ctx.together && minBeatSure >= MIN_BEAT_SURE && bpmAbs <= 0.06f
+        val bankAMaxBpm = if (ctx.keyLock) 0.08f else 0.06f
+        val canBeatmatch = ctx.together && minBeatSure >= MIN_BEAT_SURE && bpmAbs <= bankAMaxBpm
         val keysClash = ctx.keyCompat >= 3
         val canScratchCut = !calm && !ctx.deckAVocal && minBeatSure >= MIN_MASHUP_BEAT_SURE && canBeatmatch
-        // TEMPO_RAMP_BRIDGE is strictly gated on Key Lock ON + moderate 6%-14% BPM gap + confident beatgrid.
-        val canTempoRamp = !calm && ctx.keyLock && minBeatSure >= 0.60f && bpmAbs in 0.06f..0.14f && !keysClash
+        // TEMPO_RAMP_BRIDGE is strictly gated on Key Lock ON + moderate 8%-14% BPM gap + confident beatgrid.
+        val canTempoRamp = !calm && ctx.keyLock && minBeatSure >= 0.60f && bpmAbs in bankAMaxBpm..0.14f && !keysClash
+        val canAcapellaEcho = !calm && ctx.deckAVocal && !ctx.deckBVocal && canBeatmatch && !keysClash
 
         val prevSnapshot = recentMixes.toList()
         val (bank, candidates, reason) = when {
@@ -589,12 +594,23 @@ internal class DjBrain(var random: Random = Random.Default) {
                 Triple("OPEN_FORMAT", list, r)
             }
             else -> when (energy) {
-                DjEnergy.SMOOTH -> Triple("BEATMATCHED", listOf(Mix.BLEND, Mix.FILTER), "SMOOTH_LOCKED")
+                DjEnergy.SMOOTH -> Triple(
+                    "BEATMATCHED",
+                    buildList {
+                        add(Mix.BLEND)
+                        add(Mix.FILTER)
+                        if (ctx.deckBEarlyVocal) add(Mix.INTRO_LOOP_BLEND)
+                    },
+                    if (ctx.deckBEarlyVocal) "SMOOTH_INTRO_LOOP" else "SMOOTH_LOCKED",
+                )
                 DjEnergy.SKILLED -> Triple(
                     "BEATMATCHED",
                     buildList {
                         add(Mix.BLEND)
                         add(Mix.FILTER)
+                        if (ctx.deckBEarlyVocal) add(Mix.INTRO_LOOP_BLEND)
+                        if (ctx.deckBDropReady) add(Mix.RUNNING_DROP_SWAP)
+                        if (canAcapellaEcho) add(Mix.ACAPELLA_ECHO_OUT)
                         add(Mix.WORD_ECHO_OUT)
                         if (canMashup) add(Mix.MASHUP_DROP)
                     },
@@ -604,6 +620,9 @@ internal class DjBrain(var random: Random = Random.Default) {
                     "BEATMATCHED",
                     buildList {
                         if (canMashup) add(Mix.MASHUP_DROP)
+                        if (ctx.deckBDropReady) add(Mix.RUNNING_DROP_SWAP)
+                        if (canAcapellaEcho) add(Mix.ACAPELLA_ECHO_OUT)
+                        if (ctx.deckBEarlyVocal) add(Mix.INTRO_LOOP_BLEND)
                         add(Mix.BUILD)
                         add(Mix.DROP_SWAP)
                         if (canScratchCut) {
@@ -621,7 +640,8 @@ internal class DjBrain(var random: Random = Random.Default) {
             .ifEmpty { candidates.filter { it != recentMixes.lastOrNull() } }
             .ifEmpty { candidates }
         val chosen = weightedPick(pool, ::mixWeight).also(::rememberMix)
-        lastTransitionTrace = "TRANSITION bank=$bank playbook=$chosen mode=$energy reason=$reason prev=$prevSnapshot"
+        val diag = "beatSureA=${"%.2f".format(ctx.beatSureA)} beatSureB=${"%.2f".format(ctx.beatSureB)} phaseErr=${"%.1f".format(ctx.phaseErrMs)}ms bpmDelta=${"%.1f".format(bpmAbs * 100f)}% keyCompat=${ctx.keyCompat}"
+        lastTransitionTrace = "TRANSITION bank=$bank playbook=$chosen mode=$energy reason=$reason $diag prev=$prevSnapshot"
         return chosen
     }
 

@@ -181,7 +181,7 @@ class DjRemixTest {
 
     @Test fun songsThatFitAreMixedInTheWaysOfTheirMusic() {
         autoDj()
-        assertEquals(setOf(Mix.BLEND, Mix.FILTER, Mix.WORD_ECHO_OUT), mixes(128f, 124f, "budots"))
+        assertEquals(setOf(Mix.BLEND, Mix.FILTER, Mix.RUNNING_DROP_SWAP, Mix.WORD_ECHO_OUT), mixes(128f, 124f, "budots"))
         assertEquals("nothing wild in calm music", setOf(Mix.BLEND, Mix.FILTER), mixes(128f, 124f, "smooth jazz"))
     }
 

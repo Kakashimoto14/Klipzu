@@ -15,6 +15,9 @@ internal data class DjRide(
     val stemVocal: Float = 1f,
     val stemDrum: Float = 1f,
     val stemMusic: Float = 1f,
+    /** Auto DJ 3-band EQ carving offsets in dB (0f = untouched; e.g. -4f mid carve, -5f high roll-off). */
+    val midCutDb: Float = 0f,
+    val highCutDb: Float = 0f,
 ) {
     fun on(fx: DjFxParams) = fx.copy(
         filterSweep = if (filter != 0f) filter else fx.filterSweep,
@@ -25,6 +28,8 @@ internal data class DjRide(
         stemVocal = (fx.stemVocal * stemVocal).coerceIn(0f, 1.25f),
         stemDrum = (fx.stemDrum * stemDrum).coerceIn(0f, 1.25f),
         stemMusic = (fx.stemMusic * stemMusic).coerceIn(0f, 1.25f),
+        midCutDb = midCutDb,
+        highCutDb = highCutDb,
     )
 }
 

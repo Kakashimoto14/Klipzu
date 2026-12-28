@@ -1198,7 +1198,11 @@ class DjMixer(
             setSpeed(to, if (together) speedWith(from, to) else vibe.speed)
         }
         var keysFit = from.key == DjKey.UNKNOWN || to.key == DjKey.UNKNOWN || DjKey.fit(from.key, to.key)
-        if (auto && together && !keysFit) DjKey.bestShift(to.key, from.key, 1)?.let { setPitch(to, to.pitch + it); keysFit = true }
+        // Limit static pre-start ±1 semitone pitch shift to CLUB tracks; keep Key Lock pure (pitch = 1.0f) on GROOVE/CALM vocals
+        // so Media3 SonicAudioProcessor never introduces formant artifacts on R&B/vocal tracks.
+        if (auto && together && !keysFit && to.style.tier == DjStyle.Tier.CLUB) {
+            DjKey.bestShift(to.key, from.key, 1)?.let { setPitch(to, to.pitch + it); keysFit = true }
+        }
         val keyCompat = if (from.key == DjKey.UNKNOWN || to.key == DjKey.UNKNOWN) 1 else DjKey.compatibility(from.key, to.key)
 
         val pos = from.player.currentPosition.toFloat()
@@ -1206,17 +1210,20 @@ class DjMixer(
         // The new song plays along silently for this long (ms you hear).
         val cue = if (to.isPlaying) 0f else if (at != null) CUE_MS else CUE_SOON_MS
         var begin = at ?: barAfter(from, pos + max(cue * from.speed, from.ahead()))
+        val rate = to.speed / from.speed
+        val step = beat * rate // one beat of the mix, in ms of the new song
         val deckAVocal = from.parts?.isVocalAt(begin + 2f * beat) ?: false
         val toEntryHint = to.parts?.let { p -> p.entry(cue * to.speed + 8f * beat) - 8f * beat }?.coerceAtLeast(0f) ?: to.player.currentPosition.toFloat()
         val deckBVocal = to.parts?.isVocalAt(toEntryHint + 2f * to.beatLength) ?: false
-        val phaseLocked = together && from.bpm > 0f && to.bpm > 0f && (
-            !to.isPlaying || abs(
-                DjMath.beatError(
-                    from.player.currentPosition, from.beatMs, from.speed, from.liveBpm,
-                    to.player.currentPosition, to.beatMs, to.speed, to.liveBpm,
-                )
-            ) < 45f
-        )
+        val deckBEarlyVocal = to.parts?.hasEarlyVocalIntro(toEntryHint) ?: false
+        val deckBDropReady = to.parts != null && to.parts!!.drop >= 8f * step
+        val phaseErrMs = if (to.isPlaying && from.bpm > 0f && to.bpm > 0f) {
+            DjMath.beatError(
+                from.player.currentPosition, from.beatMs, from.speed, from.liveBpm,
+                to.player.currentPosition, to.beatMs, to.speed, to.liveBpm,
+            )
+        } else 0f
+        val phaseLocked = together && from.bpm > 0f && to.bpm > 0f && (!to.isPlaying || abs(phaseErrMs) < 45f)
         val mix = if (auto) {
             brain.mix(
                 DjBrain.TransitionContext(
@@ -1234,6 +1241,9 @@ class DjMixer(
                     phaseLocked = phaseLocked,
                     together = together,
                     keyLock = from.keyLock && to.keyLock,
+                    deckBEarlyVocal = deckBEarlyVocal,
+                    deckBDropReady = deckBDropReady,
+                    phaseErrMs = phaseErrMs,
                 )
             )
         } else if (together) Mix.BLEND else null
@@ -1246,6 +1256,11 @@ class DjMixer(
         } else from.speed
 
         var beats = floor(min(mixMs(from) / beat, (mix?.beats ?: 64).toFloat()) / 4f).coerceAtLeast(1f) * 4f
+        // RUNNING_DROP_SWAP: guarantee exact Beat-1 drop landing at f.end (use 8-beat tease if drop < 16 beats).
+        if (mix == Mix.RUNNING_DROP_SWAP && to.parts != null) {
+            val dropBeats = floor(to.parts!!.drop / step / 8f) * 8f
+            if (dropBeats in 8f..beats) beats = dropBeats
+        }
         if (mix == Mix.WORD_ECHO_OUT && from.parts != null) {
             val snappedEnd = from.parts!!.vocalDropWindow(begin + beats * beat, maxDeltaBeats = 8)
             val minBegin = pos + from.ahead()
@@ -1262,11 +1277,11 @@ class DjMixer(
             if (beats < 4f) { begin = pos + from.ahead(); beats = ((room - begin) / beat).coerceAtLeast(1f) }
         }
 
-        val rate = to.speed / from.speed
-        val step = beat * rate // one beat of the mix, in ms of the new song
         val here = to.player.currentPosition.toFloat()
-        val entry = when {
+        val rawEntry = when {
             to.isPlaying -> here + (begin - pos) * rate
+            mix == Mix.RUNNING_DROP_SWAP && to.parts != null && to.parts!!.drop >= beats * step ->
+                (to.parts!!.drop - beats * step).coerceAtLeast(0f)
             // The new song lifts off just when the old one is gone.
             auto && to.fresh && to.parts != null -> to.parts!!.let { p ->
                 val best = p.entry(cue * to.speed + beats * step)
@@ -1278,13 +1293,19 @@ class DjMixer(
                 if (to.bpm > 0f) to.beatMs + ceil((first - to.beatMs) / to.beatLength - 0.001f) * to.beatLength else first
             }
         }
+        // Preserve 2-beat kick-vs-snare polarity on Deck B start offset so Deck B's red kick aligns with Deck A's kick (<= 15 ms).
+        val entry = if (!to.isPlaying && to.bpm > 0f && mix != Mix.RUNNING_DROP_SWAP) {
+            val twoBeat = 2f * to.beatLength
+            val snapped = to.beatMs + kotlin.math.round((rawEntry - to.beatMs) / twoBeat) * twoBeat
+            snapped.coerceAtLeast(0f)
+        } else rawEntry
         val f = Fade(from, to, mix, begin, beat, beats, entry, begin - min(cue * to.speed, entry) / rate, to.cueMs, crossfader, rampFrom, rampTo)
         if (!to.isPlaying) {
             seek(to, (entry - cue * to.speed).coerceAtLeast(0f).toLong())
             to.anchor = begin to entry
         }
         f.started = to.isPlaying
-        val swapVoices = auto && (keysFit || mix == Mix.WORD_ECHO_OUT || mix == Mix.WASH_OUT || mix == Mix.TEMPO_RAMP_BRIDGE)
+        val swapVoices = auto && (keysFit || mix == Mix.WORD_ECHO_OUT || mix == Mix.WASH_OUT || mix == Mix.TEMPO_RAMP_BRIDGE || mix == Mix.ACAPELLA_ECHO_OUT)
         fun ofOld(b: Float) = mix?.old(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false, stemVocal = 1f) } ?: DjRide(cut = Mix.fade(b / beats))
         fun ofNew(b: Float) = mix?.new(b, beats)?.let { if (swapVoices) it else it.copy(noVoice = false, stemVocal = 1f) } ?: DjRide(cut = Mix.fade(1f - b / beats))
         val turns = mix?.turns(beats).orEmpty()
@@ -1312,7 +1333,9 @@ class DjMixer(
         ) { ms -> ofOld((ms - begin) / beat) }
         val dropImpactPcm = trPads.dropImpact?.let(pads::pcm)
         to.plan = DjPlan(
-            entry, entry + beats * step, hits = listOfNotNull(dropImpactPcm?.let { DjPlan.Hit(entry + beats * step, it, SHOUT) }),
+            entry, entry + beats * step,
+            rolls = mix?.newLoops(beats).orEmpty().map { (a, b, long) -> DjPlan.Roll(entry + a * step, entry + b * step, long * step) },
+            hits = listOfNotNull(dropImpactPcm?.let { DjPlan.Hit(entry + beats * step, it, SHOUT) }),
             moves = mix?.newMoves(entry, step, beats, random, to.style).orEmpty(),
             cuts = turns.map { entry + it * step }, before = if (to.isPlaying) DjRide() else DjRide(cut = 1f),
         ) { ms -> ofNew((ms - entry) / step) }
