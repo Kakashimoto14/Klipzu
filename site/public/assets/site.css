@@ -38,20 +38,31 @@ main:focus { outline: none; }
 .button svg { fill: var(--lime); flex: none; }
 .button:active { transform: scale(.98); }
 .button.small { min-height: 3.25rem; margin-top: 1.25rem; padding: .5rem 1.25rem; font-size: 1.125rem; border-radius: 16px; }
-@media (hover: hover) { .button:hover { background: #2a3038; } }
+.button.ghost { background: rgba(14, 16, 20, .09); color: var(--ink); border: 2px solid var(--ink); font-size: 1.125rem; padding: .75rem 1.35rem; }
+@media (hover: hover) {
+  .button:hover { background: #2a3038; }
+  .button.ghost:hover { background: var(--ink); color: #fff; }
+}
+
+.eyebrow { display: inline-block; padding: .28rem .8rem; background: rgba(14, 16, 20, .1); border-radius: 999px; font-family: var(--display); font-size: .9375rem; font-weight: 700; }
+.cta-row { display: flex; flex-wrap: wrap; gap: .85rem; align-items: center; }
+.badge { display: inline-block; margin-bottom: .75rem; padding: .22rem .75rem; background: var(--lime); color: var(--ink); border-radius: 999px; font-family: var(--display); font-size: .875rem; font-weight: 800; }
+.dark-badge { background: var(--ink); color: var(--lime); }
 
 .hero { background: linear-gradient(150deg, var(--lime) 10%, var(--mint)); overflow: hidden; }
 .hero .brand img { box-shadow: 0 0 0 2px var(--ink); border-radius: 10px; }
 .top { display: flex; align-items: center; justify-content: space-between; padding-block: 1.25rem; }
-.top nav { display: flex; gap: 1.5rem; }
+.top nav { display: flex; gap: 1.25rem; flex-wrap: wrap; }
 .top nav a { padding-block: .6rem; font-weight: 600; }
 .pitch { display: grid; gap: 3rem; padding-top: clamp(1.5rem, 5vw, 4rem); }
-.words { display: grid; justify-items: start; gap: 1.5rem; }
+.words { display: grid; justify-items: start; gap: 1.4rem; }
 .lead { max-width: 34rem; font-size: clamp(1.125rem, 2.4vw, 1.375rem); line-height: 1.5; }
 .facts { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; font-weight: 600; }
-.notice { max-width: 30rem; padding: .9rem 1.1rem; background: var(--paper); border-radius: 14px; }
+.notice { max-width: 32rem; padding: .9rem 1.1rem; background: var(--paper); border-radius: 14px; }
+.notice a { color: var(--link); font-weight: 700; }
 
 .phone { width: min(100%, 19rem); padding: .55rem; background: var(--ink); border-radius: 2.6rem; }
+.phone.showcase { width: min(100%, 21rem); }
 .phone img { width: 100%; border-radius: 2.1rem; }
 .pair { display: grid; grid-template-columns: repeat(12, 1fr); justify-self: center; width: min(100%, 31rem); }
 .pair .phone { grid-row: 1; width: auto; padding: .4rem; border-radius: clamp(1.6rem, 7vw, 2.4rem); }

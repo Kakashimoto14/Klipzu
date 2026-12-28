@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Klipzu for Android</title>
-<meta name="description" content="Free Android app that saves videos, music and photos from a link, in original quality. Download the APK and install it in a minute.">
+<title>Klipzu — Downloader, Pro DJ Studio &amp; Video Editor</title>
+<meta name="description" content="Free Android app and PC Web Studio: save videos and music in original quality, mix live with 4-stem separation and USB MIDI in Pro DJ Studio, and cut beat-synced videos.">
 <meta name="theme-color" content="#c6ff4a">
-<meta property="og:title" content="Klipzu for Android">
-<meta property="og:description" content="Save videos, music and photos from a link, in original quality. Free, with no ads.">
+<meta property="og:title" content="Klipzu — Downloader, Pro DJ Studio &amp; Video Editor">
+<meta property="og:description" content="Save videos and music in original quality, mix live with 4-stems, Co-Pilot and USB MIDI, and edit beat-synced videos. Free, with no ads.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://klipzu-app.vercel.app/">
 <meta property="og:image" content="https://klipzu-app.vercel.app/assets/share.jpg">
@@ -26,22 +26,31 @@
 <div class="hero">
   <header class="wrap top">
     <a class="brand" href="#main"><img src="assets/icon.svg" alt="" width="40" height="40">Klipzu</a>
-    <nav aria-label="Page"><a href="#install">How to install</a><a href="#questions">Questions</a></nav>
+    <nav aria-label="Page">
+      <a href="#dj">DJ Studio</a>
+      <a href="#editor">Video Editor</a>
+      <a href="#install">Install</a>
+      <a href="#questions">Questions</a>
+    </nav>
   </header>
   <main class="wrap pitch" id="main" tabindex="-1">
     <div class="words">
-      <h1>Save it clean.</h1>
-      <p class="lead">Klipzu is a free Android app. Give it a link and it saves the video, music or photos to your phone, in original quality and without the TikTok watermark.</p>
-      <a class="button" href="/download/arm64-v8a" data-abi="arm64-v8a">
-        <svg viewBox="33 26 48 61" width="22" height="28" aria-hidden="true"><use href="#mark"/></svg>
-        Download for Android
-      </a>
-      <p class="facts"><span>Version <span data-version>1.6.0</span></span><span data-size="arm64-v8a">80 MB</span><span>Android 7 or newer</span></p>
+      <p class="eyebrow">Klipzu <span data-version>2.2.0</span> · Android &amp; PC Web Studio</p>
+      <h1>Save it. Mix it. Cut it.</h1>
+      <p class="lead">Klipzu is a free, ad-free creative suite for Android and desktop browsers: download videos and music in original quality, remix live with 4-stem separation and USB MIDI, and build beat-synced edits in one tap.</p>
+      <div class="cta-row">
+        <a class="button" href="/download/arm64-v8a" data-abi="arm64-v8a">
+          <svg viewBox="33 26 48 61" width="22" height="28" aria-hidden="true"><use href="#mark"/></svg>
+          Download for Android
+        </a>
+        <a class="button ghost" href="/studio">Launch Web Studio (PC)</a>
+      </div>
+      <p class="facts"><span>Version <span data-version>2.2.0</span></span><span data-size="arm64-v8a">Latest release</span><span>Android 7+ &amp; Desktop Web</span></p>
       <p class="notice" id="notice" role="status" hidden></p>
     </div>
     <div class="pair hero-pair">
-      <div class="phone"><img src="assets/app-home.webp" width="432" height="960" alt="Klipzu's home screen: a box for pasting a link, a Paste link button, and shortcuts to sites such as TikTok, Instagram and Facebook." fetchpriority="high"></div>
-      <div class="phone"><img src="assets/app-dj-tricks.webp" width="640" height="1388" alt="DJ Party Studio playing two songs, with one-tap tricks such as Bass drop, Build-up and Backspin."></div>
+      <div class="phone"><img src="assets/app-home.webp" width="432" height="960" alt="Klipzu home screen with link paste bar and quick shortcuts." fetchpriority="high"></div>
+      <div class="phone"><img src="assets/dj-studio-v22.svg" width="640" height="1240" alt="Klipzu v2.2 Flagship Pro DJ Studio with dual RGB waveforms, 4-stem kills, Co-Pilot HUD, and Kaoss XY FX pad."></div>
     </div>
   </main>
 </div>
@@ -57,21 +66,36 @@
 
 <section class="dark" aria-labelledby="dj">
   <div class="wrap split">
-    <div class="pair">
-      <div class="phone"><img src="assets/app-dj-sound.webp" width="640" height="1388" alt="The Sound tab: presets such as Party Boost, Hip-hop, Pop and Jazz above equalizer knobs." loading="lazy"></div>
-      <div class="phone"><img src="assets/app-dj-tricks.webp" width="640" height="1388" alt="The Tricks tab: Bass drop, Build-up, Stutter, Brake, Backspin and Echo out." loading="lazy"></div>
-    </div>
+    <div class="phone showcase"><img src="assets/dj-studio-v22.svg" width="640" height="1240" alt="Klipzu v2.2 Pro DJ Studio showing dual RGB frequency waveforms, VOC/DRM/BAS/MEL stem pills, Live Co-Pilot bar, Kaoss XY pad, and 8 colored hot cues." loading="lazy"></div>
     <div>
-      <h2 id="dj">A DJ booth in your pocket</h2>
-      <p class="lead">Tell Live DJ what you want to hear. It finds the songs and mixes one into the next, on the beat.</p>
+      <p class="badge">New in v2.2</p>
+      <h2 id="dj">Flagship Pro DJ Studio</h2>
+      <p class="lead">Tell Live DJ the vibe you want, or take full manual control. Klipzu locks beats, keys, and phrases automatically — and never repeats the same tracks across sessions.</p>
       <dl>
-        <div><dt>Tricks on one tap</dt><dd>Bass drop, build-up, backspin and more. Turn a record to scratch it.</dd></div>
-        <div><dt>Sound for your music</dt><dd>Presets for hip-hop, pop, jazz, house and others, with knobs to tune them.</dd></div>
-        <div><dt>Two songs that fit</dt><dd>Klipzu finds each song's beat and key, so you can match them in one tap.</dd></div>
-        <div><dt>Record your mix</dt><dd>It saves to your music folder, ready to share.</dd></div>
+        <div><dt>Real-Time 4-Stem Kills</dt><dd>Isolate or mute Vocals (VOC), Drums (DRM), Bass (BAS), and Melody (MEL) live on both decks with click-free smoothing.</dd></div>
+        <div><dt>Live DJ Co-Pilot HUD</dt><dd>See the upcoming transition live above the crossfader and override with Drop Now, Switch Move, or +8 Bars.</dd></div>
+        <div><dt>5 DJ Personas &amp; Energy Arc</dt><dd>Club Resident, 3Style Battle, 90s/00s R&amp;B Selector, Pinoy Fiesta, and Workout Escalator — plus Tone Play intros.</dd></div>
+        <div><dt>Kaoss XY Pad &amp; Pro Pads</dt><dd>Sweep Filter+Reverb, 3/4 Echo+HPF, or Flanger on an XY pad; trigger 8 colored Hot Cues, Beat Jump, Slicer, and Instant Doubles.</dd></div>
+        <div><dt>USB-OTG MIDI &amp; Split Cue</dt><dd>Plug in Pioneer DDJ-FLX4, DDJ-200, or any class-compliant controller with MIDI Learn, plus true Pre-Fader Split Cue headphones.</dd></div>
+        <div><dt>Export Mix as Video</dt><dd>Render 9:16 or 16:9 audio-reactive visualizer videos with animated Now Playing cards and copyable YouTube Chapters.</dd></div>
       </dl>
     </div>
   </div>
+</section>
+
+<section class="wrap split editor-section" id="editor" aria-labelledby="editor-title">
+  <div>
+    <p class="badge dark-badge">CapCut-Style + Beat-Synced</p>
+    <h2 id="editor-title">Multi-Clip Video Editor &amp; 1-Tap Auto Edit</h2>
+    <p class="lead">Combine videos and photos from your phone or Klipzu downloads on a fast, dark-mode timeline — or let Beat-Synced Auto Edit cut every clip right onto the music's drop.</p>
+    <dl>
+      <div><dt>Multi-Clip Timeline</dt><dd>Trim, split, reorder, duplicate, and undo/redo across mixed portrait and landscape clips plus Ken Burns photo spans.</dd></div>
+      <div><dt>1-Tap Beat-Synced Auto Edit</dt><dd>Hype / Beat Drop, Smooth Vlog, Cinematic Slow-Mo, and Quick Montage snap every transition within 30 ms of Beat 1.</dd></div>
+      <div><dt>Transitions, Speed &amp; Canvas</dt><dd>7 FFmpeg xfade transitions, 0.25x–4x speed, and 9:16, 16:9, 1:1, or 4:5 framing with blur fill.</dd></div>
+      <div><dt>Text, Color &amp; Background Export</dt><dd>Timed text overlays, 6 color grades, music layering, auto-saved drafts, and 1080p foreground-service export.</dd></div>
+    </dl>
+  </div>
+  <div class="phone showcase"><img src="assets/video-editor-v22.svg" width="640" height="1240" alt="Klipzu v2.2 Video Editor with 9:16 preview, multi-clip timeline, xfade transition badges, beat markers, and Auto Edit presets." loading="lazy"></div>
 </section>
 
 <section class="wrap split studio" aria-labelledby="studio">
@@ -97,9 +121,21 @@
         <div><dt>No account for public posts</dt><dd>You only sign in for posts that are private or age-restricted.</dd></div>
         <div><dt>Shields</dt><dd>Block ads, pop-ups and trackers while you browse.</dd></div>
         <div><dt>Whole playlists</dt><dd>Preview a playlist or channel, tick what you want and save it all at once.</dd></div>
-        <div><dt>Music and video player</dt><dd>Plays in the background, with playlists and a 10-band equalizer.</dd></div>
+        <div><dt>Resilient media player</dt><dd>Plays in the background with software codec fallback, playlists, and a 10-band equalizer.</dd></div>
       </dl>
     </div>
+  </div>
+</section>
+
+<section class="wrap" id="whats-new" aria-labelledby="whats-new-title">
+  <h2 id="whats-new-title">What's new in v2.2</h2>
+  <div class="faq">
+    <details open><summary>Flagship Pro DJ Studio (v2.2.0)</summary>
+      <p>Real-time 4-stem kills (VOC, DRM, BAS, MEL), Live DJ Co-Pilot HUD (Drop Now, Switch Move, +8 Bars), 5 DJ Personas &amp; Set Energy Arc, Tone Play intros, Kaoss XY Touch FX Pad, 8 quantized Hot Cues, Beat Jump, Live Slicer, Instant Doubles, True Pre-Fader Split Cue, MC Studio FX with smooth Auto-Duck, USB-OTG MIDI (DDJ-FLX4 / DDJ-200 + MIDI Learn), and 1-tap Export Mix as Video with YouTube Chapters.</p></details>
+    <details><summary>CapCut-Style Video Editor &amp; Beat-Synced Auto Edit (v2.1.0)</summary>
+      <p>Combine multiple videos and photos with trim, split, reorder, 7 transitions, 0.25x–4x speed, aspect ratios, timed text overlays, color grades, music layering, drafts, background export, and 1-tap beat-synced Auto Edit.</p></details>
+    <details><summary>Pro-DJ Mastery &amp; Video Player Fixes</summary>
+      <p>Widened ±8% Key-Lock beatmatching, sub-120 Hz kick-vs-snare polarity lock, Intro Loop Blend, Running Drop Swap, Acapella Echo Out, cross-session fresh song discovery, and bulletproof local/downloaded video playback recovery with software codec fallback.</p></details>
   </div>
 </section>
 
@@ -117,20 +153,24 @@
 <section class="wrap" id="questions" aria-labelledby="questions-title">
   <h2 id="questions-title">Questions</h2>
   <div class="faq">
+    <details><summary>Can I use Klipzu on PC or Mac?</summary>
+      <p>Yes — launch <a href="/studio">Klipzu Web Studio</a> right in your desktop browser. For full Web Audio mixing plus hardware USB MIDI controller support (such as Pioneer DDJ-FLX4 or DDJ-200), use <b>Chrome, Brave, or Edge</b>. Standard Web Audio mixing works across modern desktop browsers.</p></details>
     <details><summary>My phone says "App not installed"</summary>
-      <p>Your phone is probably an older 32-bit one. Try this file instead: <a href="/download/armeabi-v7a" data-abi="armeabi-v7a">Klipzu for 32-bit phones</a> (<span data-size="armeabi-v7a">73 MB</span>). Also check that your phone has free space left.</p></details>
+      <p>Your phone is probably an older 32-bit one. Try this file instead: <a href="/download/armeabi-v7a" data-abi="armeabi-v7a">Klipzu for 32-bit phones</a> (<span data-size="armeabi-v7a">32-bit APK</span>). Also check that your phone has free space left.</p></details>
     <details><summary>Which sites does it work with?</summary>
       <p>TikTok, Instagram, Facebook, X, SoundCloud, Reddit, Vimeo and many more. YouTube sometimes checks for bots and refuses a download. When that happens, open the video in Klipzu's Browser, let it play for a few seconds and tap Download again, or try a different network. Paid services with copy protection, such as Netflix and Disney+, don't work.</p></details>
+    <details><summary>Do USB DJ controllers work on Android?</summary>
+      <p>Yes. Connect any class-compliant USB MIDI controller (including Pioneer DDJ-FLX4 and DDJ-200) via a USB-OTG adapter — Klipzu detects it automatically with built-in mappings and 1-tap MIDI Learn.</p></details>
     <details><summary>Does it cost anything?</summary>
       <p>No. Klipzu is free and shows no ads of its own. You don't need an account for public posts. Some private or age-restricted posts need you to sign in to the site they're on.</p></details>
     <details><summary>Is there an iPhone version?</summary>
-      <p>No, Klipzu is only for Android.</p></details>
-    <details><summary>How do I check that the file is genuine?</summary>
-      <p>Compare the file's SHA-256 checksum with the one here. Klipzu does this by itself for every update.</p>
+      <p>No native iOS app — Klipzu is built for Android, with Klipzu Web Studio available for desktop browsers.</p></details>
+    <details><summary>How do I check that the APK file is genuine?</summary>
+      <p>Compare the downloaded APK's SHA-256 checksum with the live checksum below from GitHub Releases. Klipzu verifies this automatically for every in-app update.</p>
       <dl class="sums">
-        <div><dt><a href="/download/arm64-v8a" data-abi="arm64-v8a">Most phones (arm64-v8a)</a></dt><dd data-sum="arm64-v8a">1867823ecd6044fb56c0af18bc9ad5cd2dc5f57a3a79afa278c3eb4fee0c84a6</dd></div>
-        <div><dt><a href="/download/armeabi-v7a" data-abi="armeabi-v7a">Older 32-bit phones (armeabi-v7a)</a></dt><dd data-sum="armeabi-v7a">b549e5df95a3668b0505d192822d6ff59cfae4eeea6d7bca0920d2da88915182</dd></div>
-        <div><dt><a href="/download/x86_64" data-abi="x86_64">Chromebooks and emulators (x86_64)</a></dt><dd data-sum="x86_64">be0be240bf231e8663e697532b35bcbb7dd8d85ebb00a4b24461816025b3c09c</dd></div>
+        <div><dt><a href="/download/arm64-v8a" data-abi="arm64-v8a">Most phones (arm64-v8a)</a></dt><dd data-sum="arm64-v8a">Loading live SHA-256 from release…</dd></div>
+        <div><dt><a href="/download/armeabi-v7a" data-abi="armeabi-v7a">Older 32-bit phones (armeabi-v7a)</a></dt><dd data-sum="armeabi-v7a">Loading live SHA-256 from release…</dd></div>
+        <div><dt><a href="/download/x86_64" data-abi="x86_64">Chromebooks and emulators (x86_64)</a></dt><dd data-sum="x86_64">Loading live SHA-256 from release…</dd></div>
       </dl></details>
   </div>
 </section>

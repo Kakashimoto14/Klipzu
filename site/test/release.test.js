@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { GET } from "../api/download.js";
 import { findLatest } from "../lib/release.js";
@@ -47,4 +48,34 @@ test("only serves known files", async () => {
   github({ releases: null, code: "v1.5.1" });
   assert.equal((await download("?abi=../../evil")).status, 404);
   assert.match((await download("?abi=armeabi-v7a")).headers.get("location"), /armeabi-v7a\.apk$/);
+});
+
+test("landing page showcases v2.2 features with zero stale v1.6 hashes or inline CSP violations", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../public/assets/site.js", import.meta.url), "utf8");
+  const vercel = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+
+  // No stale v1.6 fallback version or hardcoded SHA-256 hashes
+  assert.doesNotMatch(html, /1\.6\.0/);
+  assert.doesNotMatch(html, /\b[0-9a-f]{64}\b/i);
+  assert.doesNotMatch(html, /app-dj-sound\.webp|app-dj-tricks\.webp/);
+
+  // Upgraded v2.2 showcase sections, visuals, and /studio CTA
+  assert.match(html, /dj-studio-v22\.svg/);
+  assert.match(html, /video-editor-v22\.svg/);
+  assert.ok(existsSync(new URL("../public/assets/dj-studio-v22.svg", import.meta.url)));
+  assert.ok(existsSync(new URL("../public/assets/video-editor-v22.svg", import.meta.url)));
+  assert.match(html, /href="\/studio"/);
+  assert.match(html, /id="dj"/);
+  assert.match(html, /id="editor"/);
+  assert.match(html, /id="whats-new"/);
+  assert.match(html, /Chrome, Brave, or Edge/);
+  assert.match(js, /Chrome, Brave, or Edge/);
+
+  // Strict CSP compliance: zero inline scripts or inline style attributes
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
+  assert.doesNotMatch(html, /\bstyle=/i);
+
+  // Clean /studio routing ready in vercel.json
+  assert.ok(vercel.rewrites.some((r) => r.source === "/studio"));
 });
