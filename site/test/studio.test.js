@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { analyzePcm, synthesizeDemoTrack } from "../public/studio/js/beat-analyzer.js";
 import { MidiMapper, parseMidiMessage } from "../public/studio/js/midi-engine.js";
 import { buildBeatSyncedTimeline, formatYouTubeChapters } from "../public/studio/js/auto-edit.js";
+import { applyActiveView, STUDIO_VIEWS } from "../public/studio/js/nav.js";
 
 test("beat-analyzer detects 128 BPM synthetic kick grid and RGB waveform", () => {
   const { left, sampleRate } = synthesizeDemoTrack(128, 12, 44100, 110);
@@ -76,6 +77,58 @@ test("auto-edit snaps every multi-clip cut within <= 30 ms of detected beats and
   assert.match(chapters, /01:42 Nelly - Dilemma/);
 });
 
+test("5-view Klipzu dashboard switches views exclusively (never stacks DJ Studio and Video Editor)", () => {
+  const makeEl = (navView) => {
+    const classes = new Set();
+    const attrs = new Map();
+    return {
+      hidden: false,
+      dataset: navView ? { navView } : {},
+      classList: {
+        toggle: (cls, force) => (force ? classes.add(cls) : classes.delete(cls)),
+        contains: (cls) => classes.has(cls),
+      },
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => attrs.get(k) ?? null,
+    };
+  };
+
+  const views = Object.fromEntries(STUDIO_VIEWS.map((name) => [name, makeEl()]));
+  const navButtons = STUDIO_VIEWS.map((name) => makeEl(name));
+
+  for (const target of STUDIO_VIEWS) {
+    const active = applyActiveView(views, navButtons, target);
+    assert.equal(active, target);
+    const visible = STUDIO_VIEWS.filter((name) => !views[name].hidden && views[name].classList.contains("active"));
+    assert.deepEqual(visible, [target], `Expected strictly [${target}] visible, got ${JSON.stringify(visible)}`);
+    for (const name of STUDIO_VIEWS) {
+      if (name !== target) {
+        assert.equal(views[name].hidden, true);
+        assert.equal(views[name].classList.contains("is-hidden"), true);
+      }
+    }
+  }
+
+  // Specifically verify DJ Studio hides Video Editor and vice versa
+  applyActiveView(views, navButtons, "dj");
+  assert.equal(views.dj.hidden, false);
+  assert.equal(views.editor.hidden, true);
+  applyActiveView(views, navButtons, "editor");
+  assert.equal(views.editor.hidden, false);
+  assert.equal(views.dj.hidden, true);
+
+  // Verify studio/index.html & studio.css wire all 5 views and enforce hidden display:none
+  const html = readFileSync(new URL("../public/studio/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/studio/studio.css", import.meta.url), "utf8");
+  for (const name of STUDIO_VIEWS) {
+    assert.match(html, new RegExp(`id="view-${name}"`));
+    assert.match(html, new RegExp(`data-nav-view="${name}"`));
+  }
+  assert.match(css, /\[hidden\]\s*,\s*\.is-hidden\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(css, /\.app-view\s*\{\s*display:\s*none;\s*\}/);
+});
+
 test("studio HTML, PWA manifest, icons, SW, and vercel.json satisfy strict CSP and absolute /studio paths", () => {
   const html = readFileSync(new URL("../public/studio/index.html", import.meta.url), "utf8");
   const manifest = JSON.parse(readFileSync(new URL("../public/studio/manifest.webmanifest", import.meta.url), "utf8"));
@@ -100,6 +153,9 @@ test("studio HTML, PWA manifest, icons, SW, and vercel.json satisfy strict CSP a
 
   // Service worker syntax valid
   assert.doesNotThrow(() => new Function(sw));
+
+  // Root / serves showcase & /studio rewrites cleanly
+  assert.ok(vercel.rewrites.some((r) => r.source === "/studio" && r.destination === "/studio/index.html"));
 
   // Scoped /studio(.*) CSP & Permissions-Policy present while root /(.*) CSP stays strict
   const rootHeader = vercel.headers.find((h) => h.source === "/(.*)");

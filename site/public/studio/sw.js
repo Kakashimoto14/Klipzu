@@ -1,4 +1,4 @@
-const CACHE_NAME = "klipzu-studio-v2-2-0";
+const CACHE_NAME = "klipzu-studio-v2-2-1";
 const APP_SHELL = [
   "/studio/",
   "/studio/index.html",
@@ -7,6 +7,8 @@ const APP_SHELL = [
   "/studio/icons/icon-192.png",
   "/studio/icons/icon-512.png",
   "/studio/js/app.js",
+  "/studio/js/nav.js",
+  "/studio/js/library-ui.js",
   "/studio/js/beat-analyzer.js",
   "/studio/js/midi-engine.js",
   "/studio/js/auto-edit.js",

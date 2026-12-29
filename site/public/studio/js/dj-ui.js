@@ -6,21 +6,82 @@
 
 const HOT_CUE_COLORS = ["#EF4444", "#38BDF8", "#F59E0B", "#C084FC", "#22C55E", "#EC4899", "#6366F1", "#EAB308"];
 
-export function initDjUi(engine, mixRecorder) {
+export function initDjUi(engine, mixRecorder, callbacks = {}) {
   let padMode = "cues";
   let padDeckId = "A";
   let xyMode = "filter";
   let xyLatched = false;
   let xyPointer = null;
+  const djQueue = [];
 
   const waveA = document.getElementById("wave-a");
   const waveB = document.getElementById("wave-b");
   const xyCanvas = document.getElementById("xy-pad");
   const padGrid = document.getElementById("pad-grid");
+  const queueListEl = document.getElementById("dj-queue-list");
+  const queuePanelEl = document.getElementById("dj-queue-panel");
 
   // Load demo tracks immediately so user can press Play & jam right away
   engine.deckA.loadDemo(128, 110, "Klipzu Club Groove A");
   engine.deckB.loadDemo(128, 130.8, "Klipzu Peak Anthem B");
+
+  async function loadTrackToDeck(id, file) {
+    if (!file) return;
+    engine.resume();
+    await engine.getDeck(id).loadFile(file);
+    callbacks.onActivity?.(`Loaded "${file.name}" onto Deck ${id}`);
+    render();
+  }
+
+  function renderQueue() {
+    if (!queueListEl || !queuePanelEl) return;
+    queuePanelEl.hidden = djQueue.length === 0;
+    queueListEl.textContent = "";
+    djQueue.forEach((file, idx) => {
+      const chip = document.createElement("div");
+      chip.className = "timeline-chip";
+      const lbl = document.createElement("span");
+      lbl.textContent = `${idx + 1}. ${file.name.slice(0, 26)}`;
+      const toA = document.createElement("button");
+      toA.type = "button";
+      toA.className = "chip-act";
+      toA.textContent = "A";
+      toA.title = "Load onto Deck A";
+      toA.addEventListener("click", () => {
+        djQueue.splice(idx, 1);
+        loadTrackToDeck("A", file);
+        renderQueue();
+      });
+      const toB = document.createElement("button");
+      toB.type = "button";
+      toB.className = "chip-act";
+      toB.textContent = "B";
+      toB.title = "Load onto Deck B";
+      toB.addEventListener("click", () => {
+        djQueue.splice(idx, 1);
+        loadTrackToDeck("B", file);
+        renderQueue();
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "chip-del";
+      del.textContent = "×";
+      del.addEventListener("click", () => {
+        djQueue.splice(idx, 1);
+        renderQueue();
+      });
+      chip.append(lbl, toA, toB, del);
+      queueListEl.appendChild(chip);
+    });
+    callbacks.onQueueChange?.(djQueue.length);
+  }
+
+  function addToQueue(file) {
+    if (!file) return;
+    djQueue.push(file);
+    callbacks.onActivity?.(`Queued "${file.name}" in Up Next`);
+    renderQueue();
+  }
 
   function fmtTime(sec) {
     const s = Math.max(0, Math.floor(sec));
@@ -130,7 +191,11 @@ export function initDjUi(engine, mixRecorder) {
       recBtn.textContent = "■ Stop & Export Video";
     } else {
       recBtn.textContent = "Exporting…";
-      await mixRecorder.stop();
+      const result = await mixRecorder.stop();
+      if (result?.blob) {
+        const ext = (result.blob.type || "").includes("mp4") ? "mp4" : "webm";
+        callbacks.onMixRecorded?.(`Klipzu_DJ_Mix_${new Date().toLocaleTimeString().replace(/[: ]/g, "-")}.${ext}`, result.blob);
+      }
       recBtn.classList.remove("active-live");
       recBtn.textContent = "● Record Mix Video";
     }
@@ -378,6 +443,7 @@ export function initDjUi(engine, mixRecorder) {
 
   render();
   renderPads();
+  renderQueue();
 
   function frameLoop() {
     drawWaveform(waveA, engine.deckA, "#35D7FF");
@@ -392,5 +458,5 @@ export function initDjUi(engine, mixRecorder) {
   }
   requestAnimationFrame(frameLoop);
 
-  return { render, renderPads };
+  return { render, renderPads, loadTrackToDeck, addToQueue, getQueueCount: () => djQueue.length };
 }

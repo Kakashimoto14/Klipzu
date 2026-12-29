@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Klipzu Web Studio — Pro DJ &amp; Beat-Synced Video Editor</title>
-<meta name="description" content="Klipzu PC Browser Studio: dual-deck Web Audio Pro DJ with 4-stem kills, Web MIDI (DDJ-FLX4/DDJ-200), Kaoss XY FX pad, and beat-synced browser Video Editor.">
+<title>Klipzu Web Studio — Pro DJ, Library &amp; Video Editor</title>
+<meta name="description" content="Klipzu PC Browser Studio: full Klipzu app dashboard with Local Media Library, dual-deck Web Audio Pro DJ, 4-stem kills, Web MIDI (DDJ-FLX4/DDJ-200), and beat-synced Video Editor.">
 <meta name="theme-color" content="#090B0E">
 <link rel="manifest" href="/studio/manifest.webmanifest">
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
@@ -12,222 +12,439 @@
 <link rel="stylesheet" href="/studio/studio.css">
 </head>
 <body>
-<header class="topbar">
-  <a class="brand" href="/">
-    <img src="/assets/icon.svg" alt="" width="30" height="30">
-    <span>Klipzu Web Studio</span>
-  </a>
-  <nav class="mode-tabs" aria-label="Studio workspace">
-    <button type="button" class="pill active" data-studio-view="dj">Pro DJ Studio</button>
-    <button type="button" class="pill" data-studio-view="editor">Video Editor</button>
-  </nav>
-  <div class="topbar-actions">
-    <span id="midi-status" class="midi-badge">Checking USB MIDI…</span>
-    <button type="button" id="btn-midi-learn" class="pill">MIDI Learn</button>
-    <button type="button" id="btn-install-pwa" class="pill accent" hidden>Install PC App</button>
-    <a class="pill" href="/">Android APK</a>
+<div class="app-shell">
+  <!-- DESKTOP LEFT SIDEBAR NAVIGATION -->
+  <aside class="sidebar" aria-label="Klipzu Studio Navigation">
+    <a class="brand" href="/">
+      <img src="/assets/icon.svg" alt="" width="30" height="30">
+      <span>Klipzu Studio</span>
+    </a>
+
+    <nav class="side-nav" aria-label="Primary sections">
+      <button type="button" class="nav-item active" data-nav-view="home" aria-current="page">
+        <span class="nav-ico" aria-hidden="true">⌂</span><span>Home</span>
+      </button>
+      <button type="button" class="nav-item" data-nav-view="library">
+        <span class="nav-ico" aria-hidden="true">▤</span><span>Library</span>
+      </button>
+      <button type="button" class="nav-item" data-nav-view="dj">
+        <span class="nav-ico" aria-hidden="true">◉</span><span>DJ Studio</span>
+      </button>
+      <button type="button" class="nav-item" data-nav-view="editor">
+        <span class="nav-ico" aria-hidden="true">✂</span><span>Video Editor</span>
+      </button>
+      <button type="button" class="nav-item" data-nav-view="settings">
+        <span class="nav-ico" aria-hidden="true">⚙</span><span>Settings</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <span id="sidebar-midi-status" class="midi-badge">Checking USB MIDI…</span>
+      <button type="button" id="btn-install-sidebar" class="pill accent" hidden>Install PC App</button>
+      <a class="pill" href="/">Get Android APK</a>
+    </div>
+  </aside>
+
+  <!-- MAIN CONTENT COLUMN -->
+  <div class="app-body">
+    <header class="mobile-header">
+      <a class="brand" href="/">
+        <img src="/assets/icon.svg" alt="" width="26" height="26">
+        <span>Klipzu Studio</span>
+      </a>
+      <div class="topbar-actions">
+        <span id="midi-status" class="midi-badge">USB MIDI</span>
+        <button type="button" id="btn-install-pwa" class="pill accent" hidden>Install PC App</button>
+        <a class="pill" href="/">Android APK</a>
+      </div>
+    </header>
+
+    <main class="studio-main">
+      <!-- 1. HOME DASHBOARD VIEW -->
+      <section id="view-home" class="app-view active" data-view-panel="home" aria-hidden="false">
+        <div class="panel hero-banner">
+          <div>
+            <p class="eyebrow">KLIPZU WEB STUDIO · v2.2.0</p>
+            <h1>Your PC DJ Booth &amp; Video Studio</h1>
+            <p class="lead">Mix local tracks with 4-stem kills and USB MIDI hardware, or build beat-synced edits right in your browser — 100% local, zero cloud uploads.</p>
+          </div>
+          <div class="status-pills">
+            <span id="home-pwa-pill" class="status-chip">Browser Mode (PWA Ready)</span>
+            <span id="home-midi-pill" class="status-chip mint">Checking USB MIDI…</span>
+            <span id="home-lib-pill" class="status-chip">Library: 0 files</span>
+            <span id="home-queue-pill" class="status-chip">DJ Queue: 0 tracks</span>
+          </div>
+        </div>
+
+        <div class="hero-cards">
+          <button type="button" class="action-card primary" data-go-view="dj">
+            <span class="card-tag">PRO DJ</span>
+            <strong>Launch DJ Party Studio</strong>
+            <span>Dual RGB decks, 4-stem kills, Co-Pilot HUD, Kaoss XY FX, Split Cue &amp; 8 Hot Cues.</span>
+          </button>
+
+          <button type="button" class="action-card" data-go-view="editor">
+            <span class="card-tag">AUTO EDIT</span>
+            <strong>New Video Edit / Auto Edit</strong>
+            <span>Multi-clip 9:16 / 16:9 timeline, beat-locked cuts, color grades &amp; instant video export.</span>
+          </button>
+
+          <label class="action-card file-card">
+            <span class="card-tag">LOCAL MEDIA</span>
+            <strong>Import Music &amp; Videos</strong>
+            <span>Load audio, video clips, or photos from your PC into your local Library.</span>
+            <input id="home-import-files" type="file" accept="audio/*,video/*,image/*" multiple hidden>
+          </label>
+
+          <a class="action-card apk-card" href="/">
+            <span class="card-tag">ANDROID APP</span>
+            <strong>Get Android APK (v2.2.0)</strong>
+            <span>Adds built-in online Live DJ streaming, multi-site downloader &amp; Watermark Studio.</span>
+          </a>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <strong>Recent Session Activity</strong>
+            <button type="button" class="pill" data-go-view="library">Open Library →</button>
+          </div>
+          <ul id="home-activity" class="activity-list">
+            <li class="activity-empty">Ready to jam — demo grooves are loaded on Deck A &amp; B, or import your own files.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 2. LOCAL MEDIA LIBRARY VIEW -->
+      <section id="view-library" class="app-view is-hidden" data-view-panel="library" hidden aria-hidden="true">
+        <div class="panel lib-toolbar">
+          <div>
+            <h2>Local Media Library</h2>
+            <p class="hint">Files stay 100% on your device. Send songs straight to Deck A/B or clips to Video Editor.</p>
+          </div>
+          <div class="control-row">
+            <label class="file-btn accent">+ Add Files<input id="lib-add-files" type="file" accept="audio/*,video/*,image/*" multiple hidden></label>
+            <button type="button" id="btn-lib-folder" class="pill">Import Folder</button>
+            <input id="lib-add-folder" type="file" webkitdirectory multiple hidden>
+            <button type="button" id="btn-lib-auto-edit-all" class="pill accent" hidden>✦ Auto Edit All Clips</button>
+          </div>
+        </div>
+
+        <div class="pill-group" role="tablist" aria-label="Library media filters">
+          <button type="button" class="pill active" data-lib-filter="all">All</button>
+          <button type="button" class="pill" data-lib-filter="audio">Audio</button>
+          <button type="button" class="pill" data-lib-filter="video">Videos</button>
+          <button type="button" class="pill" data-lib-filter="photo">Photos</button>
+          <button type="button" class="pill" data-lib-filter="mix">Recorded Mixes</button>
+        </div>
+
+        <div id="library-preview" class="panel preview-bar" hidden>
+          <div class="panel-head">
+            <strong id="library-preview-title">Preview</strong>
+            <button type="button" id="btn-lib-preview-close" class="pill">Close</button>
+          </div>
+          <audio id="library-preview-audio" controls hidden></audio>
+          <video id="library-preview-video" class="lib-video-player" controls playsinline hidden></video>
+        </div>
+
+        <div id="library-dropzone" class="panel lib-dropzone">
+          <div id="library-empty" class="empty-state">
+            <strong>Drop songs, videos, or photos here</strong>
+            <p class="hint">Or click <b>+ Add Files</b> / <b>Import Folder</b> above to build your session library.</p>
+          </div>
+          <div id="library-list" class="lib-list"></div>
+        </div>
+      </section>
+
+      <!-- 3. PRO DJ STUDIO VIEW (DEDICATED WORKSPACE) -->
+      <section id="view-dj" class="app-view is-hidden" data-view-panel="dj" hidden aria-hidden="true">
+        <!-- Dual RGB Frequency Waveforms -->
+        <div class="panel wave-stack">
+          <div class="wave-row">
+            <span class="deck-tag a">A</span>
+            <canvas id="wave-a" width="1200" height="74" aria-label="Deck A RGB waveform"></canvas>
+          </div>
+          <div class="wave-row">
+            <span class="deck-tag b">B</span>
+            <canvas id="wave-b" width="1200" height="74" aria-label="Deck B RGB waveform"></canvas>
+          </div>
+        </div>
+
+        <!-- Deck A + Deck B -->
+        <div class="decks-grid">
+          <article id="deck-a" class="panel deck deck-a">
+            <div class="deck-head">
+              <div>
+                <strong id="title-a" class="track-title">Klipzu Club Groove A</strong>
+                <div class="meta-row"><span id="bpm-a" class="bpm a">128.0 BPM</span><span id="time-a" class="time">00:00 / 00:00</span></div>
+              </div>
+              <label class="file-btn">Load Track<input id="file-a" type="file" accept="audio/*" hidden></label>
+            </div>
+
+            <div class="stem-row" aria-label="Deck A 4-Stem Kills">
+              <button type="button" id="stem-voc-a" class="stem-pill voc active">VOC</button>
+              <button type="button" id="stem-drm-a" class="stem-pill drm active">DRM</button>
+              <button type="button" id="stem-bas-a" class="stem-pill bas active">BAS</button>
+              <button type="button" id="stem-mel-a" class="stem-pill mel active">MEL</button>
+              <button type="button" id="pfl-a" class="stem-pill pfl" title="Pre-Fader Headphone Cue">🎧</button>
+            </div>
+
+            <div class="eq-grid">
+              <label><span>LOW</span><input id="eq-low-a" type="range" min="-1" max="1" step="0.02" value="0"></label>
+              <label><span>MID</span><input id="eq-mid-a" type="range" min="-1" max="1" step="0.02" value="0"></label>
+              <label><span>HIGH</span><input id="eq-high-a" type="range" min="-1" max="1" step="0.02" value="0"></label>
+              <label><span>FILTER</span><input id="filter-a" type="range" min="-1" max="1" step="0.02" value="0"></label>
+              <label><span>VOL</span><input id="vol-a" type="range" min="0" max="1" step="0.02" value="1"></label>
+            </div>
+
+            <div class="transport-row">
+              <button type="button" id="cue-a" class="btn">CUE</button>
+              <button type="button" id="play-a" class="btn primary-a">▶ Play</button>
+              <button type="button" id="sync-a" class="btn">SYNC</button>
+              <button type="button" id="doubles-a" class="btn">Doubles</button>
+            </div>
+          </article>
+
+          <article id="deck-b" class="panel deck deck-b">
+            <div class="deck-head">
+              <div>
+                <strong id="title-b" class="track-title">Klipzu Peak Anthem B</strong>
+                <div class="meta-row"><span id="bpm-b" class="bpm b">128.0 BPM</span><span id="time-b" class="time">00:00 / 00:00</span></div>
+              </div>
+              <label class="file-btn">Load Track<input id="file-b" type="file" accept="audio/*" hidden></label>
+            </div>
+
+            <div class="stem-row" aria-label="Deck B 4-Stem Kills">
+              <button type="button" id="stem-voc-b" class="stem-pill voc active">VOC</button>
+              <button type="button" id="stem-drm-b" class="stem-pill drm active">DRM</button>
+              <button type="button" id="stem-bas-b" class="stem-pill bas active">BAS</button>
+              <button type="button" id="stem-mel-b" class="stem-pill mel active">MEL</button>
+              <button type="button" id="pfl-b" class="stem-pill pfl" title="Pre-Fader Headphone Cue">🎧</button>
+            </div>
+
+            <div class="eq-grid">
+              <label><span>LOW</span><input id="eq-low-b" type="range" min="-1" max="1" step="0.02" value="0"></label>
+              <label><span>MID</span><input id="eq-mid-b" type="range" min="-1" max="1" step="0.02" value="0"></label>
+              <label><span>HIGH</span><input id="eq-high-b" type="range" min="-1" max="1" step="0.02" value="0"></label>
+              <label><span>FILTER</span><input id="filter-b" type="range" min="-1" max="1" step="0.02" value="0"></label>
+              <label><span>VOL</span><input id="vol-b" type="range" min="0" max="1" step="0.02" value="1"></label>
+            </div>
+
+            <div class="transport-row">
+              <button type="button" id="cue-b" class="btn">CUE</button>
+              <button type="button" id="play-b" class="btn primary-b">▶ Play</button>
+              <button type="button" id="sync-b" class="btn">SYNC</button>
+              <button type="button" id="doubles-b" class="btn">Doubles</button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Live Co-Pilot HUD & Crossfader -->
+        <div class="panel copilot-bar">
+          <span id="copilot-text" class="copilot-label">Next: Running Drop Swap → Deck B</span>
+          <div class="copilot-actions">
+            <button type="button" id="copilot-drop" class="pill accent">Drop Now</button>
+            <button type="button" id="copilot-move" class="pill">Switch Move</button>
+            <button type="button" id="copilot-bars" class="pill">+8 Bars</button>
+          </div>
+        </div>
+
+        <div class="panel mixer-bar">
+          <span class="deck-tag a">A</span>
+          <input id="crossfader" class="crossfader" type="range" min="0" max="1" step="0.005" value="0" aria-label="Crossfader">
+          <span class="deck-tag b">B</span>
+          <button type="button" id="btn-split-cue" class="pill">Split Cue L/R</button>
+          <select id="rec-aspect" class="select-pill" aria-label="Mix video aspect ratio">
+            <option value="9:16">9:16 Reels</option>
+            <option value="16:9">16:9 YouTube</option>
+          </select>
+          <button type="button" id="btn-rec-mix" class="pill">● Record Mix Video</button>
+        </div>
+
+        <!-- Up Next Queue (populated from Library "+ Queue") -->
+        <div id="dj-queue-panel" class="panel" hidden>
+          <div class="panel-head">
+            <strong>Up Next Queue</strong>
+            <button type="button" class="pill" data-go-view="library">+ Add from Library</button>
+          </div>
+          <div id="dj-queue-list" class="timeline-list"></div>
+        </div>
+
+        <!-- Bottom Pro Performance Row: Kaoss XY FX Pad + 8 Performance Pads -->
+        <div class="perf-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <strong>Kaoss XY Touch FX Pad</strong>
+              <div class="pill-group">
+                <button type="button" class="pill active" data-xy-mode="filter">Filter + Echo</button>
+                <button type="button" class="pill" data-xy-mode="echo">3/4 Echo + HPF</button>
+                <button type="button" id="btn-xy-latch" class="pill">Hold</button>
+              </div>
+            </div>
+            <canvas id="xy-pad" class="xy-canvas" width="520" height="190" aria-label="Kaoss XY Touch FX Pad"></canvas>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div class="pill-group">
+                <button type="button" class="pill active" data-pad-mode="cues">8 Hot Cues</button>
+                <button type="button" class="pill" data-pad-mode="jump">Beat Jump</button>
+                <button type="button" class="pill" data-pad-mode="slicer">Slicer</button>
+              </div>
+              <div class="pill-group">
+                <button type="button" class="pill active" data-pad-deck="A">Deck A</button>
+                <button type="button" class="pill" data-pad-deck="B">Deck B</button>
+              </div>
+            </div>
+            <div id="pad-grid" class="pad-grid"></div>
+            <p class="hint">Shortcuts: Space (Play Lead) · Q/W (Deck A/B) · 1–8 (Hot Cues) · Right-click cue to clear</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. VIDEO EDITOR & BEAT-SYNCED AUTO EDIT VIEW (DEDICATED WORKSPACE) -->
+      <section id="view-editor" class="app-view is-hidden" data-view-panel="editor" hidden aria-hidden="true">
+        <div class="editor-grid">
+          <div class="panel preview-panel">
+            <canvas id="editor-canvas" width="540" height="960" aria-label="Video Editor Preview"></canvas>
+          </div>
+          <div class="panel editor-controls">
+            <h2>CapCut-Style Video Editor &amp; Beat-Synced Auto Edit</h2>
+            <p id="editor-status" class="hint">Add videos or photos to build a beat-synced edit</p>
+
+            <div class="control-row">
+              <label class="file-btn accent">Add Videos / Photos<input id="editor-files" type="file" accept="video/*,image/*" multiple hidden></label>
+              <label class="file-btn">Add Music Track<input id="editor-music" type="file" accept="audio/*" hidden></label>
+              <button type="button" class="pill" data-go-view="library">Pick from Library</button>
+            </div>
+
+            <div class="field-grid">
+              <label><span>Auto Edit Preset</span>
+                <select id="editor-preset" class="select-pill">
+                  <option value="hype">Hype / Beat Drop</option>
+                  <option value="vlog">Smooth Vlog</option>
+                  <option value="slowmo">Cinematic Slow-Mo</option>
+                  <option value="montage">Quick Montage (30s)</option>
+                </select>
+              </label>
+              <label><span>Canvas Ratio</span>
+                <select id="editor-aspect" class="select-pill">
+                  <option value="9:16">9:16 Vertical</option>
+                  <option value="16:9">16:9 Landscape</option>
+                  <option value="1:1">1:1 Square</option>
+                </select>
+              </label>
+              <label><span>Color Grade</span>
+                <select id="editor-grade" class="select-pill">
+                  <option value="cinematic">Cinematic</option>
+                  <option value="vibrant">Vibrant</option>
+                  <option value="warm">Warm</option>
+                  <option value="cyber">Cyber Dark</option>
+                  <option value="bw">B&amp;W</option>
+                  <option value="original">Original</option>
+                </select>
+              </label>
+              <label><span>Timed Title Overlay</span>
+                <input id="editor-text" class="text-input" type="text" value="KLIPZU STUDIO" maxlength="32">
+              </label>
+            </div>
+
+            <div class="control-row">
+              <button type="button" id="btn-auto-edit" class="pill accent">✦ Apply Beat-Synced Auto Edit</button>
+              <button type="button" id="btn-export-video" class="pill">Export Video</button>
+            </div>
+
+            <div id="editor-clips" class="timeline-list" aria-label="Timeline clips"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. SETTINGS VIEW -->
+      <section id="view-settings" class="app-view is-hidden" data-view-panel="settings" hidden aria-hidden="true">
+        <div class="settings-grid">
+          <div class="panel settings-card">
+            <h2>Audio &amp; USB MIDI Hardware</h2>
+            <p id="settings-midi-status" class="hint">Checking Web MIDI support…</p>
+            <div class="field-grid">
+              <label><span>Controller Preset</span>
+                <select id="settings-midi-preset" class="select-pill">
+                  <option value="flx4">Pioneer DDJ-FLX4 (14-bit CC + Jog)</option>
+                  <option value="ddj200">Pioneer DDJ-200 / Generic 7-bit</option>
+                </select>
+              </label>
+              <label><span>MIDI Learn Target</span>
+                <select id="settings-midi-target" class="select-pill">
+                  <option value="CROSSFADER">Crossfader</option>
+                  <option value="PLAY_A">Deck A Play / Pause</option>
+                  <option value="PLAY_B">Deck B Play / Pause</option>
+                  <option value="STEM_VOC_A">Deck A Vocal Kill</option>
+                  <option value="STEM_DRM_A">Deck A Drum Kill</option>
+                  <option value="STEM_BAS_A">Deck A Bass Kill</option>
+                  <option value="STEM_MEL_A">Deck A Melody Kill</option>
+                </select>
+              </label>
+            </div>
+            <div class="control-row">
+              <button type="button" id="btn-midi-learn" class="pill accent">Start MIDI Learn</button>
+              <button type="button" id="btn-settings-split-cue" class="pill">Split Cue L/R: Off</button>
+            </div>
+          </div>
+
+          <div class="panel settings-card">
+            <h2>App Install &amp; Offline Storage</h2>
+            <p id="settings-pwa-status" class="hint">Install Klipzu Web Studio as a standalone desktop app on Chrome, Brave, or Edge.</p>
+            <div class="control-row">
+              <button type="button" id="btn-settings-install" class="pill accent">Install Klipzu on PC</button>
+              <button type="button" id="btn-clear-cache" class="pill">Clear Offline Cache</button>
+            </div>
+            <p id="settings-cache-msg" class="hint"></p>
+          </div>
+
+          <div class="panel settings-card">
+            <h2>Keyboard Shortcuts</h2>
+            <ul class="shortcut-list">
+              <li><kbd>Space</kbd><span>Play / Pause leading deck</span></li>
+              <li><kbd>Q</kbd> / <kbd>W</kbd><span>Play / Pause Deck A or Deck B</span></li>
+              <li><kbd>1</kbd>–<kbd>8</kbd><span>Trigger / set Hot Cues 1–8</span></li>
+              <li><kbd>Right-Click</kbd><span>Clear a saved Hot Cue pad</span></li>
+            </ul>
+          </div>
+
+          <div class="panel settings-card">
+            <h2>Klipzu Android App (v2.2.0)</h2>
+            <p class="hint">Need built-in online Live DJ streaming, multi-site video/music downloading, and Watermark Studio? Download the signed Android APK.</p>
+            <div class="control-row">
+              <a class="pill accent" href="/">Download Klipzu v2.2.0 APK →</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="studio-footer">
+      <span>100% local offline PC studio — drag &amp; drop your own audio/video files or plug in USB MIDI (Chrome, Brave, or Edge).</span>
+      <a href="/">Need built-in online Live DJ streaming &amp; media downloading? Get the Android APK →</a>
+    </footer>
   </div>
-</header>
 
-<main class="studio-main">
-  <!-- PRO DJ STUDIO WORKSPACE -->
-  <section id="view-dj" class="workspace">
-    <!-- Dual RGB Frequency Waveforms -->
-    <div class="panel wave-stack">
-      <div class="wave-row">
-        <span class="deck-tag a">A</span>
-        <canvas id="wave-a" width="1200" height="74" aria-label="Deck A RGB waveform"></canvas>
-      </div>
-      <div class="wave-row">
-        <span class="deck-tag b">B</span>
-        <canvas id="wave-b" width="1200" height="74" aria-label="Deck B RGB waveform"></canvas>
-      </div>
-    </div>
-
-    <!-- Deck A + Center Mixer + Deck B -->
-    <div class="decks-grid">
-      <article id="deck-a" class="panel deck deck-a">
-        <div class="deck-head">
-          <div>
-            <strong id="title-a" class="track-title">Klipzu Club Groove A</strong>
-            <div class="meta-row"><span id="bpm-a" class="bpm a">128.0 BPM</span><span id="time-a" class="time">00:00 / 00:00</span></div>
-          </div>
-          <label class="file-btn">Load Track<input id="file-a" type="file" accept="audio/*" hidden></label>
-        </div>
-
-        <div class="stem-row" aria-label="Deck A 4-Stem Kills">
-          <button type="button" id="stem-voc-a" class="stem-pill voc active">VOC</button>
-          <button type="button" id="stem-drm-a" class="stem-pill drm active">DRM</button>
-          <button type="button" id="stem-bas-a" class="stem-pill bas active">BAS</button>
-          <button type="button" id="stem-mel-a" class="stem-pill mel active">MEL</button>
-          <button type="button" id="pfl-a" class="stem-pill pfl" title="Pre-Fader Headphone Cue">🎧</button>
-        </div>
-
-        <div class="eq-grid">
-          <label><span>LOW</span><input id="eq-low-a" type="range" min="-1" max="1" step="0.02" value="0"></label>
-          <label><span>MID</span><input id="eq-mid-a" type="range" min="-1" max="1" step="0.02" value="0"></label>
-          <label><span>HIGH</span><input id="eq-high-a" type="range" min="-1" max="1" step="0.02" value="0"></label>
-          <label><span>FILTER</span><input id="filter-a" type="range" min="-1" max="1" step="0.02" value="0"></label>
-          <label><span>VOL</span><input id="vol-a" type="range" min="0" max="1" step="0.02" value="1"></label>
-        </div>
-
-        <div class="transport-row">
-          <button type="button" id="cue-a" class="btn">CUE</button>
-          <button type="button" id="play-a" class="btn primary-a">▶ Play</button>
-          <button type="button" id="sync-a" class="btn">SYNC</button>
-          <button type="button" id="doubles-a" class="btn">Doubles</button>
-        </div>
-      </article>
-
-      <article id="deck-b" class="panel deck deck-b">
-        <div class="deck-head">
-          <div>
-            <strong id="title-b" class="track-title">Klipzu Peak Anthem B</strong>
-            <div class="meta-row"><span id="bpm-b" class="bpm b">128.0 BPM</span><span id="time-b" class="time">00:00 / 00:00</span></div>
-          </div>
-          <label class="file-btn">Load Track<input id="file-b" type="file" accept="audio/*" hidden></label>
-        </div>
-
-        <div class="stem-row" aria-label="Deck B 4-Stem Kills">
-          <button type="button" id="stem-voc-b" class="stem-pill voc active">VOC</button>
-          <button type="button" id="stem-drm-b" class="stem-pill drm active">DRM</button>
-          <button type="button" id="stem-bas-b" class="stem-pill bas active">BAS</button>
-          <button type="button" id="stem-mel-b" class="stem-pill mel active">MEL</button>
-          <button type="button" id="pfl-b" class="stem-pill pfl" title="Pre-Fader Headphone Cue">🎧</button>
-        </div>
-
-        <div class="eq-grid">
-          <label><span>LOW</span><input id="eq-low-b" type="range" min="-1" max="1" step="0.02" value="0"></label>
-          <label><span>MID</span><input id="eq-mid-b" type="range" min="-1" max="1" step="0.02" value="0"></label>
-          <label><span>HIGH</span><input id="eq-high-b" type="range" min="-1" max="1" step="0.02" value="0"></label>
-          <label><span>FILTER</span><input id="filter-b" type="range" min="-1" max="1" step="0.02" value="0"></label>
-          <label><span>VOL</span><input id="vol-b" type="range" min="0" max="1" step="0.02" value="1"></label>
-        </div>
-
-        <div class="transport-row">
-          <button type="button" id="cue-b" class="btn">CUE</button>
-          <button type="button" id="play-b" class="btn primary-b">▶ Play</button>
-          <button type="button" id="sync-b" class="btn">SYNC</button>
-          <button type="button" id="doubles-b" class="btn">Doubles</button>
-        </div>
-      </article>
-    </div>
-
-    <!-- Live Co-Pilot HUD & Crossfader -->
-    <div class="panel copilot-bar">
-      <span id="copilot-text" class="copilot-label">Next: Running Drop Swap → Deck B</span>
-      <div class="copilot-actions">
-        <button type="button" id="copilot-drop" class="pill accent">Drop Now</button>
-        <button type="button" id="copilot-move" class="pill">Switch Move</button>
-        <button type="button" id="copilot-bars" class="pill">+8 Bars</button>
-      </div>
-    </div>
-
-    <div class="panel mixer-bar">
-      <span class="deck-tag a">A</span>
-      <input id="crossfader" class="crossfader" type="range" min="0" max="1" step="0.005" value="0" aria-label="Crossfader">
-      <span class="deck-tag b">B</span>
-      <button type="button" id="btn-split-cue" class="pill">Split Cue L/R</button>
-      <select id="rec-aspect" class="select-pill" aria-label="Mix video aspect ratio">
-        <option value="9:16">9:16 Reels</option>
-        <option value="16:9">16:9 YouTube</option>
-      </select>
-      <button type="button" id="btn-rec-mix" class="pill">● Record Mix Video</button>
-    </div>
-
-    <!-- Bottom Pro Performance Row: Kaoss XY FX Pad + 8 Performance Pads -->
-    <div class="perf-grid">
-      <div class="panel">
-        <div class="panel-head">
-          <strong>Kaoss XY Touch FX Pad</strong>
-          <div class="pill-group">
-            <button type="button" class="pill active" data-xy-mode="filter">Filter + Echo</button>
-            <button type="button" class="pill" data-xy-mode="echo">3/4 Echo + HPF</button>
-            <button type="button" id="btn-xy-latch" class="pill">Hold</button>
-          </div>
-        </div>
-        <canvas id="xy-pad" class="xy-canvas" width="520" height="190" aria-label="Kaoss XY Touch FX Pad"></canvas>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <div class="pill-group">
-            <button type="button" class="pill active" data-pad-mode="cues">8 Hot Cues</button>
-            <button type="button" class="pill" data-pad-mode="jump">Beat Jump</button>
-            <button type="button" class="pill" data-pad-mode="slicer">Slicer</button>
-          </div>
-          <div class="pill-group">
-            <button type="button" class="pill active" data-pad-deck="A">Deck A</button>
-            <button type="button" class="pill" data-pad-deck="B">Deck B</button>
-          </div>
-        </div>
-        <div id="pad-grid" class="pad-grid"></div>
-        <p class="hint">Shortcuts: Space (Play Lead) · Q/W (Deck A/B) · 1–8 (Hot Cues) · Right-click cue to clear</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- VIDEO EDITOR & BEAT-SYNCED AUTO EDIT WORKSPACE -->
-  <section id="view-editor" class="workspace" hidden>
-    <div class="editor-grid">
-      <div class="panel preview-panel">
-        <canvas id="editor-canvas" width="540" height="960" aria-label="Video Editor Preview"></canvas>
-      </div>
-      <div class="panel editor-controls">
-        <h2>CapCut-Style Video Editor &amp; Beat-Synced Auto Edit</h2>
-        <p id="editor-status" class="hint">Add videos or photos to build a beat-synced edit</p>
-
-        <div class="control-row">
-          <label class="file-btn accent">Add Videos / Photos<input id="editor-files" type="file" accept="video/*,image/*" multiple hidden></label>
-          <label class="file-btn">Add Music Track<input id="editor-music" type="file" accept="audio/*" hidden></label>
-        </div>
-
-        <div class="field-grid">
-          <label><span>Auto Edit Preset</span>
-            <select id="editor-preset" class="select-pill">
-              <option value="hype">Hype / Beat Drop</option>
-              <option value="vlog">Smooth Vlog</option>
-              <option value="slowmo">Cinematic Slow-Mo</option>
-              <option value="montage">Quick Montage (30s)</option>
-            </select>
-          </label>
-          <label><span>Canvas Ratio</span>
-            <select id="editor-aspect" class="select-pill">
-              <option value="9:16">9:16 Vertical</option>
-              <option value="16:9">16:9 Landscape</option>
-              <option value="1:1">1:1 Square</option>
-            </select>
-          </label>
-          <label><span>Color Grade</span>
-            <select id="editor-grade" class="select-pill">
-              <option value="cinematic">Cinematic</option>
-              <option value="vibrant">Vibrant</option>
-              <option value="warm">Warm</option>
-              <option value="cyber">Cyber Dark</option>
-              <option value="bw">B&amp;W</option>
-              <option value="original">Original</option>
-            </select>
-          </label>
-          <label><span>Timed Title Overlay</span>
-            <input id="editor-text" class="text-input" type="text" value="KLIPZU STUDIO" maxlength="32">
-          </label>
-        </div>
-
-        <div class="control-row">
-          <button type="button" id="btn-auto-edit" class="pill accent">✦ Apply Beat-Synced Auto Edit</button>
-          <button type="button" id="btn-export-video" class="pill">Export Video</button>
-        </div>
-
-        <div id="editor-clips" class="timeline-list" aria-label="Timeline clips"></div>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer class="studio-footer">
-  <span>100% local offline PC studio — drag &amp; drop your own audio/video files or plug in USB MIDI (Chrome, Brave, or Edge).</span>
-  <a href="/">Need built-in online Live DJ streaming &amp; media downloading? Get the Android APK →</a>
-</footer>
+  <!-- MOBILE BOTTOM NAVIGATION BAR (MATCHING KLIPZU ANDROID) -->
+  <nav class="bottom-nav" aria-label="Mobile sections">
+    <button type="button" class="bnav-item active" data-nav-view="home" aria-current="page">
+      <span aria-hidden="true">⌂</span><span>Home</span>
+    </button>
+    <button type="button" class="bnav-item" data-nav-view="library">
+      <span aria-hidden="true">▤</span><span>Library</span>
+    </button>
+    <button type="button" class="bnav-item" data-nav-view="dj">
+      <span aria-hidden="true">◉</span><span>DJ</span>
+    </button>
+    <button type="button" class="bnav-item" data-nav-view="editor">
+      <span aria-hidden="true">✂</span><span>Editor</span>
+    </button>
+    <button type="button" class="bnav-item" data-nav-view="settings">
+      <span aria-hidden="true">⚙</span><span>Settings</span>
+    </button>
+  </nav>
+</div>
 
 <script type="module" src="/studio/js/app.js"></script>
 </body>

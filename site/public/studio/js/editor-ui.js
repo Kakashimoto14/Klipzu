@@ -18,7 +18,7 @@ const COLOR_FILTERS = {
   bw: "grayscale(1) contrast(1.18)",
 };
 
-export function initEditorUi(engine) {
+export function initEditorUi(engine, callbacks = {}) {
   const clips = [];
   let timeline = [];
   let musicBuffer = null;
@@ -242,6 +242,7 @@ export function initEditorUi(engine) {
 
     exporting = false;
     setStatus("Video exported cleanly!");
+    callbacks.onActivity?.(`Exported beat-synced video (${aspect}, ${timeline.length} cuts)`);
   }
 
   // Wire controls
@@ -255,6 +256,7 @@ export function initEditorUi(engine) {
     musicBuffer = await engine.ctx.decodeAudioData(arr);
     musicAnalysis = analyzePcm(musicBuffer.getChannelData(0), musicBuffer.sampleRate, 240);
     setStatus(`Music locked: ${musicTitle} (${musicAnalysis.bpm} BPM)`);
+    callbacks.onActivity?.(`Loaded editor soundtrack: ${musicTitle}`);
     rebuildTimeline(document.getElementById("editor-preset")?.value || "hype");
     renderClipList();
   });
@@ -283,4 +285,8 @@ export function initEditorUi(engine) {
   document.getElementById("btn-export-video")?.addEventListener("click", exportVideo);
 
   resizeCanvas();
+  return {
+    addMediaFiles,
+    getClipCount: () => clips.length,
+  };
 }
