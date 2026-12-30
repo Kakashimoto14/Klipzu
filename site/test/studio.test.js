@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { analyzePcm, estimateCamelotKey, synthesizeDemoTrack } from "../public/studio/js/beat-analyzer.js";
-import { MidiMapper, parseMidiMessage } from "../public/studio/js/midi-engine.js";
+import {
+  MIDI_CONNECT_PROMPT,
+  MIDI_TIMEOUT_MS,
+  MidiMapper,
+  parseMidiMessage,
+  WebMidiController,
+} from "../public/studio/js/midi-engine.js";
 import {
   buildBeatSyncedTimeline,
   createHistoryStack,
@@ -18,10 +24,14 @@ import {
   CHOP_PATTERNS,
   chopGateGain,
   computeEqPreampDb,
+  deleteCustomEqPreset,
   drumEventsForStep,
   EQ_BANDS,
+  EQ_CATEGORIES,
   EQ_PRESETS,
   GENRE_FLIPS,
+  loadCustomEqPresets,
+  saveCustomEqPreset,
   scratchPlaybackRate,
 } from "../public/studio/js/remix-dsp.js";
 import { GET as webDownloadGet, getConfiguredOrigin, POST as webDownloadPost } from "../api/web-download.js";
@@ -246,9 +256,12 @@ test("studio HTML, PWA manifest, icons, SW, and vercel.json satisfy strict CSP a
   assert.ok(existsSync(new URL("../public/studio/icons/icon-192.png", import.meta.url)));
   assert.ok(existsSync(new URL("../public/studio/icons/icon-512.png", import.meta.url)));
 
-  // Service worker syntax valid & bumped to v2-4-0 with auto-dj.js
+  // Service worker syntax valid, bumped to v2-5-0, instant takeover, and network-first JS/HTML
   assert.doesNotThrow(() => new Function(sw));
-  assert.match(sw, /klipzu-studio-v2-4-0/);
+  assert.match(sw, /klipzu-studio-v2-5-0/);
+  assert.match(sw, /self\.skipWaiting\(\)/);
+  assert.match(sw, /self\.clients\.claim\(\)/);
+  assert.match(sw, /endsWith\("\.js"\)/);
   assert.match(sw, /\/studio\/js\/auto-dj\.js/);
   assert.match(sw, /\/studio\/js\/remix-dsp\.js/);
 
@@ -266,22 +279,81 @@ test("studio HTML, PWA manifest, icons, SW, and vercel.json satisfy strict CSP a
   assert.match(studioPerm, /midi=\(self\)/);
 });
 
-test("remix-dsp covers 5 genre flips, 4 chop patterns, 10-band EQ presets with negative preamp, and scratch physics", () => {
+test("remix-dsp covers 5 genre flips, 4 chop patterns, 24+ curated 10-band EQ presets with negative preamp, custom presets, and scratch physics", () => {
   assert.deepEqual(Object.keys(GENRE_FLIPS), ["off", "budots", "dembow", "jersey", "house", "trap808"]);
   assert.deepEqual(Object.keys(CHOP_PATTERNS), ["off", "half", "quarter", "budots_offbeat", "triplet"]);
-  assert.equal(EQ_BANDS.length, 10);
-  assert.equal(Object.keys(EQ_PRESETS).length, 10);
+  assert.deepEqual([...EQ_BANDS], [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+  assert.deepEqual(
+    EQ_CATEGORIES.map((c) => c.label),
+    ["All", "Club & Bass", "Genres", "Devices & Utility"],
+  );
 
-  // Automatic negative preamp compensation prevents clipping on boosted presets
+  const presetList = Object.values(EQ_PRESETS);
+  assert.ok(presetList.length >= 24, `Expected >= 24 curated EQ presets, got ${presetList.length}`);
+
+  const requiredLabels = [
+    "Flat (Reference)",
+    "Club Sub / Deep Bass",
+    "Budots / Fiesta Bass",
+    "Sound System / PA",
+    "Dubstep Sub-Monster",
+    "R&B Smooth",
+    "Hip-Hop / Trap",
+    "EDM / Festival",
+    "Deep House",
+    "Reggaeton / Dembow",
+    "Afrobeats / Amapiano",
+    "OPM Ballad / Warm",
+    "K-Pop Crisp",
+    "Anime / J-Pop",
+    "Lo-Fi Chill",
+    "Rock / Live",
+    "Acoustic",
+    "Jazz",
+    "Classical",
+    "Vocal Clarity",
+    "Podcast / Clear Voice",
+    "Phone Speaker Boost",
+    "Earbuds / IEM Bass",
+    "Car Audio",
+    "Late Night / Loudness",
+  ];
+  const actualLabels = new Set(presetList.map((p) => p.label));
+  for (const lbl of requiredLabels) {
+    assert.ok(actualLabels.has(lbl), `Missing curated EQ preset: ${lbl}`);
+  }
+
+  // Automatic negative preamp compensation prevents clipping on boosted presets & avoids tin-can mid scoops
   assert.equal(computeEqPreampDb(EQ_PRESETS.flat.gains), 0);
-  for (const preset of Object.values(EQ_PRESETS)) {
+  for (const preset of presetList) {
     assert.equal(preset.gains.length, 10);
+    assert.ok(["club_bass", "genres", "devices"].includes(preset.category), `Invalid category for ${preset.id}`);
+    // Guard against hollow "tin-can" midrange scooping (250Hz, 500Hz, 1kHz bands)
+    for (const midIdx of [3, 4, 5]) {
+      assert.ok(preset.gains[midIdx] >= -1.0, `Preset ${preset.id} scoops midrange too deeply at band ${midIdx}`);
+    }
     const preamp = computeEqPreampDb(preset.gains);
     assert.ok(preamp <= 0 && preamp >= -12, `Unexpected preamp ${preamp} for ${preset.id}`);
     if (Math.max(...preset.gains) > 0) {
       assert.ok(preamp < 0, `Expected negative preamp compensation for boosted preset ${preset.id}`);
     }
   }
+
+  // Custom user EQ presets save, load, and delete cleanly
+  const store = new Map();
+  const mockStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+  };
+  assert.deepEqual(loadCustomEqPresets(mockStorage), []);
+  const saved = saveCustomEqPreset(mockStorage, "My Fiesta Bass", [5, 4, 2, 0, 0, 1, 2, 2, 1, 1]);
+  assert.ok(saved?.entry?.id);
+  const loaded = loadCustomEqPresets(mockStorage);
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].label, "My Fiesta Bass");
+  assert.equal(loaded[0].gains.length, 10);
+  const afterDel = deleteCustomEqPreset(mockStorage, saved.entry.id);
+  assert.equal(afterDel.length, 0);
 
   // Vinyl scratch velocity-to-rate helper
   assert.equal(scratchPlaybackRate(0), 1.0);
@@ -424,4 +496,90 @@ test("studio/index.html includes flagship-dj highlight, Web Downloader card, 6-t
   assert.match(html, /id="btn-tl-dup"/);
   assert.match(html, /id="btn-tl-del"/);
   assert.match(html, /id="editor-audio-wave"/);
+});
+
+test("every getElementById reference in app.js, nav.js, dj-ui.js, editor-ui.js, and library-ui.js exists in studio/index.html", () => {
+  const html = readFileSync(new URL("../public/studio/index.html", import.meta.url), "utf8");
+  const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+
+  // Never ship stuck "Checking USB MIDI" text in HTML
+  assert.doesNotMatch(html, /Checking USB MIDI/i);
+  assert.match(html, /USB MIDI: Connect Controller/);
+
+  const jsFiles = ["app.js", "nav.js", "dj-ui.js", "editor-ui.js", "library-ui.js"];
+  const missing = [];
+  for (const file of jsFiles) {
+    const src = readFileSync(new URL(`../public/studio/js/${file}`, import.meta.url), "utf8");
+    for (const m of src.matchAll(/getElementById\(\s*["']([^"']+)["']\s*\)/g)) {
+      if (!htmlIds.has(m[1])) missing.push(`${file}: #${m[1]}`);
+    }
+  }
+
+  // Also verify dynamic per-deck template IDs in dj-ui.js
+  for (const p of ["a", "b"]) {
+    for (const pat of [
+      "file-P", "deck-P", "play-P", "cue-P", "sync-P", "keylock-P", "doubles-P", "pfl-P",
+      "stem-voc-P", "stem-drm-P", "stem-bas-P", "stem-mel-P",
+      "eq-low-P", "eq-mid-P", "eq-high-P",
+      "filter-P", "vol-P", "tempo-P", "tempo-val-P",
+      "title-P", "bpm-P", "key-P", "time-P",
+    ]) {
+      const id = pat.replace("P", p);
+      if (!htmlIds.has(id)) missing.push(`dj-ui.js (template): #${id}`);
+    }
+  }
+
+  assert.deepEqual(missing, [], `Missing DOM element IDs in index.html: ${missing.join(", ")}`);
+});
+
+test("WebMidiController.connect resolves cleanly to 'USB MIDI: Connect Controller' when requestMIDIAccess rejects or hangs past 1500 ms", async () => {
+  assert.equal(MIDI_TIMEOUT_MS, 1500);
+  assert.equal(MIDI_CONNECT_PROMPT, "USB MIDI: Connect Controller");
+
+  const origDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const setNavigator = (value) => {
+    Object.defineProperty(globalThis, "navigator", {
+      value,
+      configurable: true,
+      writable: true,
+    });
+  };
+
+  try {
+    // Case 1: navigator.requestMIDIAccess rejects (permission denied in Brave/Chrome)
+    setNavigator({
+      requestMIDIAccess: () => Promise.reject(new Error("SecurityError: MIDI denied")),
+    });
+    let status1 = "";
+    const ctrl1 = new WebMidiController(new MidiMapper(), () => {}, (_dev, st) => { status1 = st; });
+    const ok1 = await ctrl1.connect();
+    assert.equal(ok1, false);
+    assert.equal(status1, "USB MIDI: Connect Controller");
+
+    // Case 2: navigator.requestMIDIAccess hangs indefinitely -> must settle via 1500 ms Promise.race timeout
+    setNavigator({
+      requestMIDIAccess: () => new Promise(() => {}),
+    });
+    let status2 = "";
+    const ctrl2 = new WebMidiController(new MidiMapper(), () => {}, (_dev, st) => { status2 = st; });
+    const t0 = Date.now();
+    const ok2 = await ctrl2.connect();
+    const elapsed = Date.now() - t0;
+    assert.equal(ok2, false);
+    assert.equal(status2, "USB MIDI: Connect Controller");
+    assert.ok(elapsed >= 1400 && elapsed < 3000, `Expected ~1500 ms timeout, took ${elapsed} ms`);
+
+    // Case 3: navigator.requestMIDIAccess resolves with 0 connected controllers
+    setNavigator({
+      requestMIDIAccess: () => Promise.resolve({ inputs: new Map(), onstatechange: null }),
+    });
+    let status3 = "";
+    const ctrl3 = new WebMidiController(new MidiMapper(), () => {}, (_dev, st) => { status3 = st; });
+    const ok3 = await ctrl3.connect();
+    assert.equal(ok3, true);
+    assert.equal(status3, "USB MIDI: Connect Controller");
+  } finally {
+    if (origDesc) Object.defineProperty(globalThis, "navigator", origDesc);
+    else delete globalThis.navigator;
+  }
 });

@@ -20,6 +20,19 @@ enum class StudioOp {
     CROP,
 }
 
+/** Export quality preset for Watermark Studio video re-encodes (audio stays `-c:a copy`). */
+enum class ExportQuality(
+    val label: String,
+    val detail: String,
+    val crf: Int,
+    val preset: String,
+) {
+    /** CRF 18, `-preset fast`: preserves original resolution & razor-sharp near-original quality. */
+    HIGH("High Quality (Near-Original)", "CRF 18 • Razor-sharp original resolution & untouched audio", 18, "fast"),
+    /** CRF 22, `-preset veryfast`: saves ~40–50% storage space with clean quality. */
+    BALANCED("Balanced (Smaller File)", "CRF 22 • Saves ~40–50% space with clean quality", 22, "veryfast"),
+}
+
 /** An area of the picture as fractions (0..1) of its displayed width and height. */
 data class Region(val x: Float, val y: Float, val w: Float, val h: Float) {
     fun clamped(): Region {
@@ -123,22 +136,72 @@ object StudioOps {
     }
 
     /**
+     * Adapts [baseCodec] for [quality] when encoding H.264 (`libx264`), preserving `yuv420p` compatibility
+     * and falling back gracefully when another codec (e.g. `mpeg4`) is active.
+     */
+    fun videoCodecFor(quality: ExportQuality, baseCodec: List<String>): List<String> = when {
+        baseCodec.contains("libx264") -> listOf(
+            "-c:v", "libx264", "-preset", quality.preset, "-crf", quality.crf.toString(), "-pix_fmt", "yuv420p",
+        )
+        baseCodec.contains("mpeg4") -> listOf(
+            "-c:v", "mpeg4", "-q:v", if (quality == ExportQuality.HIGH) "2" else "4", "-pix_fmt", "yuv420p",
+        )
+        else -> baseCodec
+    }
+
+    /**
      * ffmpeg arguments to make the new video. Audio is copied as it is (so it stays in sync and
      * keeps its quality) unless [reencodeAudio]; frame rate and size are kept (except for crop).
-     * [videoCodec] comes from [com.klipzu.app.media.Ffmpeg.encode].
+     * [videoCodec] comes from [com.klipzu.app.media.Ffmpeg.encode]; when [quality] is provided,
+     * H.264 CRF & preset are tuned accordingly (`CRF 18` High Quality vs `CRF 22` Balanced).
      */
     fun videoArgs(
         input: String, output: String, op: StudioOp, rect: PixelRect, videoCodec: List<String>,
         overlay: String? = null, coverRgb: Int = 0, blurStrength: Int = 20, reencodeAudio: Boolean = false,
-        markFile: String? = null,
+        markFile: String? = null, quality: ExportQuality? = null,
     ): List<String> {
         require(op != StudioOp.REPLACE || overlay != null) { "Pick an image to put over the area" }
         val inputs = listOf("-i", input) + if (op == StudioOp.REPLACE) listOf("-i", overlay!!) else emptyList()
+        val codec = if (quality != null) videoCodecFor(quality, videoCodec) else videoCodec
         val audio = if (reencodeAudio) listOf("-c:a", "aac", "-b:a", "192k") else listOf("-c:a", "copy")
         return inputs + listOf(
             "-filter_complex", filterGraph(op, rect, coverRgb, blurStrength, markFile),
             "-map", "[v]", "-map", "0:a?",
-        ) + videoCodec + audio + listOf("-map_metadata", "0", "-movflags", "+faststart", output)
+        ) + codec + audio + listOf("-map_metadata", "0", "-movflags", "+faststart", output)
+    }
+
+    /** Formats a clear, reassuring export result card summarizing before/after size, resolution, and codec. */
+    fun formatExportSummary(
+        beforeBytes: Long,
+        afterBytes: Long,
+        width: Int,
+        height: Int,
+        isVideo: Boolean,
+        cropped: Boolean = false,
+    ): String {
+        fun fmtMb(bytes: Long): String {
+            val mb = bytes.coerceAtLeast(0L) / (1024.0 * 1024.0)
+            return if (mb >= 0.1) String.format(Locale.US, "%.1f MB", mb)
+            else String.format(Locale.US, "%.0f KB", bytes.coerceAtLeast(0L) / 1024.0)
+        }
+        val sizePart = if (beforeBytes > 0L && afterBytes > 0L) {
+            "${fmtMb(beforeBytes)} -> ${fmtMb(afterBytes)}"
+        } else if (afterBytes > 0L) {
+            fmtMb(afterBytes)
+        } else null
+        val shortSide = minOf(width, height)
+        val resTag = when {
+            shortSide >= 2100 -> "4K"
+            shortSide >= 1400 -> "1440p"
+            shortSide >= 1000 -> "1080p"
+            shortSide >= 700 -> "720p"
+            shortSide >= 460 -> "480p"
+            width > 0 && height > 0 -> "${width}×${height}"
+            else -> null
+        }
+        val resPart = resTag?.let { if (cropped) "Cropped $it" else "Same $it resolution" }
+        val codecPart = if (isVideo) "High-efficiency H.264" else "High-quality image"
+        return "Saved! " + listOfNotNull(sizePart, resPart, codecPart).joinToString(" • ")
     }
 
     /** The same edit on one still frame, for the before/after preview. */

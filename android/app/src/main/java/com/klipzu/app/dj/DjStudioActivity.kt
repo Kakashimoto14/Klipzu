@@ -146,6 +146,19 @@ class DjStudioActivity : ComponentActivity() {
 
     private var askedBluetooth = false
 
+    override fun onResume() {
+        super.onResume()
+        if (::dj.isInitialized) online.refreshYouTubeSession()
+    }
+
+    private fun openYouTubeSignIn() {
+        startActivity(
+            Intent(this, com.klipzu.app.ui.browser.BrowserActivity::class.java)
+                .putExtra("url", "https://m.youtube.com")
+                .putExtra("sign_in", "youtube.com"),
+        )
+    }
+
     @Composable
     private fun Screen() {
         val midiDevice by midi.connectedDeviceName.collectAsState()
@@ -169,6 +182,7 @@ class DjStudioActivity : ComponentActivity() {
                     midiLearnActive = !midiLearnActive
                     if (midiLearnActive) midi.mapper.startLearn(MidiControl.CROSSFADER) else midi.mapper.cancelLearn()
                 },
+                openYouTubeSignIn = ::openYouTubeSignIn,
             ),
         ) { stage(true) }
 
@@ -212,21 +226,41 @@ class DjStudioActivity : ComponentActivity() {
         }
 
         picking?.let { p ->
-            DjSongPicker(
-                deck = p.deck, queued = mixer.queue, library = library,
+            UnifiedSongChooserSheet(
+                targetDeck = p.deck,
+                mixer = mixer,
+                online = online,
+                library = library,
                 canSeeAll = { MediaRepo.canReadAll(this, kind(it)) },
                 onAllow = { askMusic.launch(MediaRepo.permissionsFor(setOf(kind(it)))) },
                 onBrowse = { browse.launch(arrayOf("audio/*", "video/*")) },
-                onPick = { m ->
-                    val track = DjTrack(m)
-                    if (p.deck != null) { mixer.load(p.deck, track); picking = null }
-                    else if (!mixer.queue.removeAll { it.uri == m.uri }) mixer.enqueue(track)
+                onLoadLocalDeck = { deck, m ->
+                    mixer.load(deck, DjTrack(m))
+                    picking = null
                 },
-                online = online,
-                onPickOnline = { song, video ->
+                onToggleLocalQueue = { m ->
+                    if (!mixer.queue.removeAll { it.uri == m.uri }) mixer.enqueue(DjTrack(m))
+                },
+                onBatchQueueLocal = { items ->
+                    items.forEach { m ->
+                        if (mixer.queue.none { it.uri == m.uri }) mixer.enqueue(DjTrack(m))
+                    }
+                    picking = null
+                },
+                onLoadOnlineDeck = { deck, song, video ->
                     val failed = { why: String -> Toast.makeText(this, "${song.title}: $why", Toast.LENGTH_LONG).show() }
-                    if (p.deck != null) { online.load(p.deck, song, video, failed); picking = null } else online.toggleNext(song, video, failed)
+                    online.load(deck, song, video, failed)
+                    picking = null
                 },
+                onToggleOnlineQueue = { song, video ->
+                    val failed = { why: String -> Toast.makeText(this, "${song.title}: $why", Toast.LENGTH_LONG).show() }
+                    online.toggleNext(song, video, failed)
+                },
+                onStartVibeRadio = { words, video ->
+                    online.start(words, video)
+                    picking = null
+                },
+                onSignInYouTube = ::openYouTubeSignIn,
                 onDismiss = { picking = null },
             )
         }

@@ -43,7 +43,7 @@
     </nav>
 
     <div class="sidebar-foot">
-      <span id="sidebar-midi-status" class="midi-badge">Checking USB MIDI…</span>
+      <button type="button" id="sidebar-midi-status" class="midi-badge midi-retry-btn" title="Click to retry USB MIDI controller connection">USB MIDI: Connect Controller</button>
       <button type="button" id="btn-install-sidebar" class="pill lime" hidden>Install PC App</button>
       <a class="pill" href="/">Get Android APK</a>
     </div>
@@ -57,7 +57,7 @@
         <span>Klipzu</span>
       </a>
       <div class="topbar-actions">
-        <span id="midi-status" class="midi-badge">USB MIDI</span>
+        <button type="button" id="midi-status" class="midi-badge midi-retry-btn" title="Click to retry USB MIDI controller connection">USB MIDI: Connect Controller</button>
         <button type="button" id="btn-install-pwa" class="pill lime" hidden>Install App</button>
         <a class="pill" href="/">Android APK</a>
       </div>
@@ -68,13 +68,13 @@
       <section id="view-home" class="app-view active" data-view-panel="home" aria-hidden="false">
         <div class="surface-card hero-card">
           <div class="hero-copy">
-            <p class="eyebrow">KLIPZU WEB APP · v2.4</p>
+            <p class="eyebrow">KLIPZU WEB APP · v2.5</p>
             <h1>Save it. Mix it. Cut it.</h1>
             <p class="lead">Import local music &amp; clips, mix live with Continuous Auto DJ, vinyl scratch, 4-stem kills &amp; 10-band EQ, or build beat-synced videos — 100% in your browser.</p>
           </div>
           <div class="status-pills">
             <span id="home-pwa-pill" class="chip mint">PWA Ready</span>
-            <span id="home-midi-pill" class="chip">Checking USB MIDI…</span>
+            <button type="button" id="home-midi-pill" class="chip midi-retry-btn" title="Click to retry USB MIDI controller connection">USB MIDI: Connect Controller</button>
             <span id="home-lib-pill" class="chip">Library: 0 files</span>
             <span id="home-queue-pill" class="chip">DJ Queue: 0 tracks</span>
           </div>
@@ -570,20 +570,21 @@
 
               <div class="eq10-box">
                 <div class="card-head">
-                  <strong>10-Band Master EQ</strong>
+                  <strong>10-Band Master EQ (31 Hz – 16 kHz)</strong>
                   <span id="dj-eq-preamp" class="dj-hint">Auto Preamp: 0.0 dB</span>
                 </div>
+                <div id="dj-eq-categories" class="eq-cat-row" role="tablist" aria-label="EQ preset categories">
+                  <button type="button" class="dj-pill sm active" data-dj-eq-cat="all">All</button>
+                  <button type="button" class="dj-pill sm" data-dj-eq-cat="club_bass">Club &amp; Bass</button>
+                  <button type="button" class="dj-pill sm" data-dj-eq-cat="genres">Genres</button>
+                  <button type="button" class="dj-pill sm" data-dj-eq-cat="devices">Devices &amp; Utility</button>
+                </div>
                 <div id="dj-eq-presets" class="pill-group eq-preset-row">
-                  <button type="button" class="dj-pill active" data-eq-preset="flat">Flat</button>
-                  <button type="button" class="dj-pill" data-eq-preset="club_sub">Club Sub</button>
-                  <button type="button" class="dj-pill" data-eq-preset="rnb_smooth">R&amp;B Smooth</button>
-                  <button type="button" class="dj-pill" data-eq-preset="vocal_clarity">Vocal Clarity</button>
-                  <button type="button" class="dj-pill" data-eq-preset="hiphop_trap">Hip-Hop / Trap</button>
-                  <button type="button" class="dj-pill" data-eq-preset="edm_festival">EDM / Festival</button>
-                  <button type="button" class="dj-pill" data-eq-preset="rock_live">Rock / Live</button>
-                  <button type="button" class="dj-pill" data-eq-preset="acoustic_warm">Acoustic / Warm</button>
-                  <button type="button" class="dj-pill" data-eq-preset="late_night">Late Night</button>
-                  <button type="button" class="dj-pill" data-eq-preset="phone_speaker">Phone Speaker Boost</button>
+                  <button type="button" class="dj-pill active" data-eq-preset="flat">Flat (Reference)</button>
+                </div>
+                <div class="eq-custom-row">
+                  <input id="dj-eq-custom-name" class="dj-input eq-custom-input" type="text" maxlength="32" placeholder="Custom preset name…" aria-label="Custom EQ preset name">
+                  <button type="button" id="btn-dj-eq-save" class="dj-pill electric-lime sm">+ Save Custom Preset</button>
                 </div>
                 <div id="dj-eq-sliders" class="eq10-sliders" aria-label="10-Band Master EQ sliders"></div>
               </div>
@@ -801,26 +802,27 @@
       <section id="view-settings" class="app-view is-hidden" data-view-panel="settings" hidden aria-hidden="true">
         <div class="settings-grid">
           <div class="surface-card settings-card">
-            <h2>Universal 10-Band EQ Presets</h2>
-            <p class="hint">Applies across the Klipzu Web App with automatic negative preamp compensation to prevent clipping.</p>
-            <div class="pill-group" id="settings-eq-presets">
-              <button type="button" class="chip active" data-eq-preset="flat">Flat</button>
-              <button type="button" class="chip" data-eq-preset="club_sub">Club Sub</button>
-              <button type="button" class="chip" data-eq-preset="rnb_smooth">R&amp;B Smooth</button>
-              <button type="button" class="chip" data-eq-preset="vocal_clarity">Vocal Clarity</button>
-              <button type="button" class="chip" data-eq-preset="hiphop_trap">Hip-Hop / Trap</button>
-              <button type="button" class="chip" data-eq-preset="edm_festival">EDM / Festival</button>
-              <button type="button" class="chip" data-eq-preset="rock_live">Rock / Live</button>
-              <button type="button" class="chip" data-eq-preset="acoustic_warm">Acoustic / Warm</button>
-              <button type="button" class="chip" data-eq-preset="late_night">Late Night</button>
-              <button type="button" class="chip" data-eq-preset="phone_speaker">Phone Speaker Boost</button>
+            <h2>Universal 10-Band EQ Presets (31 Hz – 16 kHz)</h2>
+            <p class="hint">25 curated studio presets + your custom curves with automatic negative preamp compensation to prevent clipping.</p>
+            <div id="settings-eq-categories" class="eq-cat-row" role="tablist" aria-label="Settings EQ preset categories">
+              <button type="button" class="chip active" data-settings-eq-cat="all">All</button>
+              <button type="button" class="chip" data-settings-eq-cat="club_bass">Club &amp; Bass</button>
+              <button type="button" class="chip" data-settings-eq-cat="genres">Genres</button>
+              <button type="button" class="chip" data-settings-eq-cat="devices">Devices &amp; Utility</button>
             </div>
-            <p id="settings-eq-status" class="hint">Active Preset: Flat (Auto Preamp: 0.0 dB)</p>
+            <div class="pill-group eq-preset-row" id="settings-eq-presets">
+              <button type="button" class="chip active" data-eq-preset="flat">Flat (Reference)</button>
+            </div>
+            <div class="eq-custom-row">
+              <input id="settings-eq-custom-name" class="text-input eq-custom-input" type="text" maxlength="32" placeholder="Custom preset name…" aria-label="Save custom EQ preset name">
+              <button type="button" id="btn-settings-eq-save" class="btn emerald sm">+ Save Custom Preset</button>
+            </div>
+            <p id="settings-eq-status" class="hint">Active Preset: Flat (Reference) (Auto Preamp: 0.0 dB)</p>
           </div>
 
           <div class="surface-card settings-card">
             <h2>USB MIDI &amp; Split Cue L/R</h2>
-            <p id="settings-midi-status" class="hint">Checking Web MIDI support…</p>
+            <button type="button" id="settings-midi-status" class="chip midi-retry-btn" title="Click to retry USB MIDI controller connection">USB MIDI: Connect Controller</button>
             <div class="field-grid">
               <label><span>Controller Preset</span>
                 <select id="settings-midi-preset" class="select-pill">

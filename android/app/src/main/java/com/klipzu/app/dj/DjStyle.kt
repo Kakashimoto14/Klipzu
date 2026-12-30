@@ -138,6 +138,8 @@ internal class DjBrain(var random: Random = Random.Default) {
         val score: Float,
         val event: MusicalEvent,
         val shout: Pad? = null,
+        /** Optional club drum-bed genre flip triggered on high-energy chorus drops in Remix / Battle / Fiesta modes. */
+        val genreFlip: GenreFlip = GenreFlip.OFF,
     )
 
     /** Deterministic track-level remix script generated when a song loads or mode/length changes. */
@@ -391,12 +393,31 @@ internal class DjBrain(var random: Random = Random.Default) {
     }
 
     /**
+     * Picks an appropriate club drum-bed [GenreFlip] for high-energy chorus drops when Remix mode is ON
+     * or in `3Style Battle` / `Pinoy Fiesta` / `Aggressive` sets. Returns [GenreFlip.OFF] for calm tracks.
+     */
+    fun autoGenreFlipFor(style: DjStyle, persona: DjPersona = this.persona, remixMode: Boolean = false): GenreFlip {
+        if (style.tier == DjStyle.Tier.CALM) return GenreFlip.OFF
+        val enabled = remixMode || persona == DjPersona.BATTLE_3STYLE || persona == DjPersona.PINOY_FIESTA
+        if (!enabled) return GenreFlip.OFF
+        return when {
+            persona == DjPersona.PINOY_FIESTA || style == DjStyle.BUDOTS -> GenreFlip.BUDOTS
+            style == DjStyle.REGGAE -> GenreFlip.DEMBOW
+            style == DjStyle.HIP_HOP -> GenreFlip.TRAP_808
+            persona == DjPersona.BATTLE_3STYLE && (style == DjStyle.PARTY || style == DjStyle.RNB) -> GenreFlip.JERSEY_CLUB
+            style == DjStyle.HOUSE || style == DjStyle.EDM || style == DjStyle.POP || style == DjStyle.KPOP -> GenreFlip.HOUSE
+            else -> GenreFlip.BUDOTS
+        }
+    }
+
+    /**
      * Pre-plans a deterministic, well-spaced, non-repeating track-level [PerformanceScript] across `[mixInMs, mixOutMs]`.
      * - `CALM` tracks or low `beatSure < 0.55f`: empty script (stays smooth & respectful).
      * - `Smooth`: 0 abrasive moves (at most 1 subtle `VOCAL_END` echo on long tracks).
-     * - `Skilled`: 1 standout musical move per ~45-60s.
+     * - `Skilled`: 1 standout musical move per ~45-60s (plus tasteful mid-track remix moments when [remixMode] is ON).
      * - `Aggressive`: 2-3 distinct non-repeating moves per 1-minute window (3-4 on 2-min), choosing Class A
-     *   Vocal-Safe moves during active vocals and unlocking Class B turntablist moves on verified low-vocal dips.
+     *   Vocal-Safe moves during active vocals and unlocking Class B turntablist moves + Fader Chop / Stutter /
+     *   Pre-Drop Mute / optional auto Genre-Flip drops on verified high-energy turnarounds.
      */
     fun buildScript(
         parts: SongParts,
@@ -405,22 +426,24 @@ internal class DjBrain(var random: Random = Random.Default) {
         mixOutMs: Float,
         mode: DjEnergy = energy,
         jokes: Boolean = false,
+        remixMode: Boolean = false,
     ): PerformanceScript {
         if (style.tier == DjStyle.Tier.CALM || parts.beatSure < MIN_BEAT_SURE || mixOutMs <= mixInMs + 8f * parts.beat) {
             return PerformanceScript(mixInMs, mixOutMs, mode, emptyList())
         }
         val windowMs = (mixOutMs - mixInMs).coerceAtLeast(0f)
         val bpm = if (parts.beat > 0f) 60_000f / parts.beat else 120f
-        // Aggressive mode and BATTLE_3STYLE / PINOY_FIESTA / WORKOUT check tighter 16-beat (or 8-beat on fast drops) turnarounds.
+        val activeRemix = remixMode || mode == DjEnergy.AGGRESSIVE || persona == DjPersona.BATTLE_3STYLE || persona == DjPersona.PINOY_FIESTA
+        // Aggressive / Remix / Battle / Fiesta check tighter 16-beat (4-bar) & 32-beat (8-bar) phrase turnarounds.
         val stepBeats = when {
-            mode == DjEnergy.AGGRESSIVE && persona.allowTurntablistTricks -> 16
+            activeRemix && (mode == DjEnergy.AGGRESSIVE || remixMode) -> 16
             bpm < 95f || windowMs <= 75_000f -> 16
             else -> SongParts.PHRASE
         }
         val allBars = parts.turnaroundBars(mixInMs, mixOutMs, stepBeats)
         if (allBars.isEmpty()) return PerformanceScript(mixInMs, mixOutMs, mode, emptyList())
 
-        if (mode == DjEnergy.SMOOTH) {
+        if (mode == DjEnergy.SMOOTH && !remixMode) {
             val bestVocalEnd = if (windowMs >= 75_000f) {
                 allBars.filter { it.event == MusicalEvent.VOCAL_END }.maxByOrNull { it.score }
             } else null
@@ -430,15 +453,17 @@ internal class DjBrain(var random: Random = Random.Default) {
             return PerformanceScript(mixInMs, mixOutMs, mode, moves)
         }
 
-        val targetCount = when (mode) {
-            DjEnergy.SKILLED -> (windowMs / 50_000f).toInt().coerceIn(1, 3)
-            DjEnergy.AGGRESSIVE -> (windowMs / if (persona.allowTurntablistTricks) 18_000f else 22_000f).toInt().coerceIn(2, 5)
-            DjEnergy.SMOOTH -> 0
+        val targetCount = when {
+            mode == DjEnergy.AGGRESSIVE -> (windowMs / if (persona.allowTurntablistTricks || remixMode) 18_000f else 22_000f).toInt().coerceIn(2, 5)
+            remixMode -> (windowMs / 28_000f).toInt().coerceIn(2, 4)
+            mode == DjEnergy.SKILLED -> (windowMs / 50_000f).toInt().coerceIn(1, 3)
+            else -> 0
         }
-        val minSpacingMs = when (mode) {
-            DjEnergy.SKILLED -> (windowMs / (targetCount + 1.2f)).coerceIn(26_000f, 48_000f)
-            DjEnergy.AGGRESSIVE -> (windowMs / (targetCount + 1.15f)).coerceIn(9_500f, 22_000f)
-            DjEnergy.SMOOTH -> 60_000f
+        val minSpacingMs = when {
+            mode == DjEnergy.AGGRESSIVE -> (windowMs / (targetCount + 1.15f)).coerceIn(9_500f, 22_000f)
+            remixMode -> (windowMs / (targetCount + 1.15f)).coerceIn(14_000f, 28_000f)
+            mode == DjEnergy.SKILLED -> (windowMs / (targetCount + 1.2f)).coerceIn(26_000f, 48_000f)
+            else -> 60_000f
         }
 
         // Greedily pick top-scoring turnaround bars that maintain clean spacing, then sort chronologically.
@@ -455,29 +480,26 @@ internal class DjBrain(var random: Random = Random.Default) {
         val usedHere = ArrayDeque<Trick>(recentTricks)
         var lastShoutAtMs = -1_000_000L
         val accentCapMs = minOf((32f * parts.beat).toLong(), AGGRESSIVE_ACCENT_CAP_MS)
+        val chorusFlip = autoGenreFlipFor(style, persona, remixMode)
 
         for (bar in chosenBars) {
             val pocketSafe = bar.event == MusicalEvent.INSTRUMENTAL_POCKET && parts.beatSure >= MIN_POCKET_BEAT_SURE && !persona.vocalProtectionStrict
-            val candidates: List<Trick> = when (mode) {
-                DjEnergy.SKILLED -> when {
-                    bar.event == MusicalEvent.VOCAL_END -> listOf(Trick.DUB_ECHO)
-                    bar.event == MusicalEvent.PRE_DROP -> listOf(Trick.SWEEP, Trick.BASS_CUT, Trick.RISE)
-                    pocketSafe -> listOf(Trick.DUB_ECHO, Trick.DRUMS, Trick.BASS_CUT, Trick.REPLAY)
-                    else -> listOf(Trick.BASS_CUT, Trick.SWEEP, Trick.DUB_ECHO, Trick.DRUMS)
-                }
-                DjEnergy.AGGRESSIVE -> when {
+            val candidates: List<Trick> = when {
+                mode == DjEnergy.AGGRESSIVE -> when {
                     persona == DjPersona.RNB_SELECTOR -> listOf(Trick.DUB_ECHO, Trick.SWEEP, Trick.BASS_CUT, Trick.ECHO)
                     bar.event == MusicalEvent.PRE_DROP -> buildList {
                         if (bar.hasVocalBeforeBeat1) add(Trick.ACAPELLA_FLASH)
                         if (persona.allowTurntablistTricks) add(Trick.SCRATCH)
+                        add(Trick.BASS_DROP) // crisp 1-beat pre-drop mute breath
+                        add(Trick.RISE)      // 1 -> 1/2 -> 1/4 stutter build into chorus
+                        add(Trick.GATE)      // 4-beat Fader Chop fill
                         add(Trick.BASS_CUT)
                         add(Trick.SWEEP)
-                        add(Trick.RISE)
                         add(Trick.FILTER_ROLL)
                         add(Trick.DRUMS)
                     }
                     bar.event == MusicalEvent.VOCAL_END -> listOf(Trick.DUB_ECHO, Trick.BASS_CUT, Trick.SWEEP, Trick.DRUMS)
-                    pocketSafe -> listOf(Trick.SCRATCH, Trick.CUTS, Trick.JUGGLE, Trick.STUTTER, Trick.DRUMS, Trick.BASS_CUT)
+                    pocketSafe -> listOf(Trick.GATE, Trick.STUTTER, Trick.SCRATCH, Trick.CUTS, Trick.JUGGLE, Trick.DRUMS, Trick.BASS_CUT)
                     else -> buildList {
                         // Class A Vocal-Safe moves ONLY when singing / dense mids fill the barline!
                         add(Trick.BASS_CUT)
@@ -487,7 +509,21 @@ internal class DjBrain(var random: Random = Random.Default) {
                         if (bar.hasVocalBeforeBeat1 && bar.score >= 0.45f) add(Trick.ACAPELLA_FLASH)
                     }
                 }
-                DjEnergy.SMOOTH -> emptyList()
+                mode == DjEnergy.SKILLED || remixMode -> when {
+                    bar.event == MusicalEvent.VOCAL_END -> listOf(Trick.DUB_ECHO)
+                    bar.event == MusicalEvent.PRE_DROP -> if (activeRemix) {
+                        listOf(Trick.BASS_DROP, Trick.RISE, Trick.GATE, Trick.SWEEP, Trick.BASS_CUT)
+                    } else {
+                        listOf(Trick.SWEEP, Trick.BASS_CUT, Trick.RISE)
+                    }
+                    pocketSafe -> if (activeRemix) {
+                        listOf(Trick.GATE, Trick.DUB_ECHO, Trick.DRUMS, Trick.BASS_CUT, Trick.REPLAY)
+                    } else {
+                        listOf(Trick.DUB_ECHO, Trick.DRUMS, Trick.BASS_CUT, Trick.REPLAY)
+                    }
+                    else -> listOf(Trick.BASS_CUT, Trick.SWEEP, Trick.DUB_ECHO, Trick.DRUMS)
+                }
+                else -> emptyList()
             }
             if (candidates.isEmpty()) continue
             val freshPool = candidates.filter { it !in usedHere }
@@ -507,7 +543,12 @@ internal class DjBrain(var random: Random = Random.Default) {
                 }
             } else null
 
-            planned += PlannedMove(bar.bar, bar.atMs, trick, trick.safetyClass, bar.score, bar.event, shoutPad)
+            // Optional auto Genre-Flip drop on high-energy PRE_DROP choruses when Remix / Battle / Fiesta is active.
+            val dropFlip = if (bar.event == MusicalEvent.PRE_DROP && bar.score >= 0.65f && chorusFlip != GenreFlip.OFF) {
+                chorusFlip
+            } else GenreFlip.OFF
+
+            planned += PlannedMove(bar.bar, bar.atMs, trick, trick.safetyClass, bar.score, bar.event, shoutPad, dropFlip)
         }
         return PerformanceScript(mixInMs, mixOutMs, mode, planned)
     }

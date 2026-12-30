@@ -8,7 +8,13 @@
  * - Continuous Auto DJ loop with draggable Up Next queue + 1-click 3-Track Demo Set
  */
 import { formatYouTubeChapters } from "/studio/js/auto-edit.js";
-import { EQ_BANDS, EQ_PRESETS } from "/studio/js/remix-dsp.js";
+import {
+  deleteCustomEqPreset,
+  EQ_BANDS,
+  EQ_PRESETS,
+  loadCustomEqPresets,
+  saveCustomEqPreset,
+} from "/studio/js/remix-dsp.js";
 
 const HOT_CUE_COLORS = ["#EF4444", "#38BDF8", "#F59E0B", "#C084FC", "#22C55E", "#EC4899", "#6366F1", "#EAB308"];
 const CLUB_SFX = [
@@ -31,6 +37,10 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
   const xyTrail = [];
   let lastChaptersText = "";
   let dragQueueIdx = -1;
+  let activeEqCategory = "all";
+  let demoDecksLoaded = false;
+
+  const storage = callbacks.storage ?? null;
 
   const waveA = document.getElementById("wave-a");
   const waveB = document.getElementById("wave-b");
@@ -49,11 +59,22 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
   const queueEmptyEl = document.getElementById("dj-queue-empty");
   const eqSlidersWrap = document.getElementById("dj-eq-sliders");
   const eqPreampEl = document.getElementById("dj-eq-preamp");
+  const eqPresetsEl = document.getElementById("dj-eq-presets");
+  const eqCustomNameEl = document.getElementById("dj-eq-custom-name");
+  const eqSaveBtn = document.getElementById("btn-dj-eq-save");
   const copyChaptersBtn = document.getElementById("btn-copy-chapters");
 
-  // Load initial demo tracks so decks are immediately playable
-  engine.deckA.loadDemo(128, 110, "Klipzu Club Groove A");
-  engine.deckB.loadDemo(128, 130.8, "Klipzu Peak Anthem B");
+  function initDemoDecks() {
+    if (demoDecksLoaded) return;
+    demoDecksLoaded = true;
+    try {
+      if (!engine.deckA.buffer) engine.deckA.loadDemo(128, 110, "Klipzu Club Groove A");
+      if (!engine.deckB.buffer) engine.deckB.loadDemo(128, 130.8, "Klipzu Peak Anthem B");
+      render();
+    } catch {
+      // Non-fatal if browser defers audio buffer creation until user gesture
+    }
+  }
 
   function fmtTime(sec) {
     const s = Math.max(0, Math.floor(sec));
@@ -156,6 +177,59 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     });
   }
 
+  function renderEqPresets() {
+    if (!eqPresetsEl) return;
+    eqPresetsEl.textContent = "";
+
+    const curated = Object.values(EQ_PRESETS).filter(
+      (p) => activeEqCategory === "all" || p.category === activeEqCategory,
+    );
+    for (const preset of curated) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `dj-pill${engine.eqPreset === preset.id ? " active" : ""}`;
+      btn.dataset.eqPreset = preset.id;
+      btn.textContent = preset.label;
+      btn.addEventListener("click", () => {
+        engine.resume();
+        engine.applyEqPreset(preset.id);
+        syncEqUi();
+      });
+      eqPresetsEl.appendChild(btn);
+    }
+
+    const customList = loadCustomEqPresets(storage);
+    for (const preset of customList) {
+      const wrap = document.createElement("span");
+      wrap.className = "eq-preset-chip-wrap";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `dj-pill${engine.eqPreset === preset.id ? " active" : ""}`;
+      btn.dataset.eqPreset = preset.id;
+      btn.textContent = `★ ${preset.label}`;
+      btn.addEventListener("click", () => {
+        engine.resume();
+        engine.applyCustomEqPreset(preset);
+        syncEqUi();
+      });
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "eq-del-btn";
+      del.title = `Delete custom preset ${preset.label}`;
+      del.setAttribute("aria-label", `Delete ${preset.label}`);
+      del.textContent = "×";
+      del.addEventListener("click", () => {
+        deleteCustomEqPreset(storage, preset.id);
+        if (engine.eqPreset === preset.id) engine.applyEqPreset("flat");
+        renderEqPresets();
+        callbacks.onEqPresetsChanged?.();
+        syncEqUi();
+      });
+      wrap.append(btn, del);
+      eqPresetsEl.appendChild(wrap);
+    }
+  }
+
   function syncEqUi() {
     eqBandInputs.forEach(({ input, valLbl }, i) => {
       const g = engine.eqGains[i] || 0;
@@ -166,15 +240,27 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     document.querySelectorAll("[data-eq-preset]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.eqPreset === engine.eqPreset);
     });
-    callbacks.onEqChange?.(engine.eqPreset, engine.eqPreampDb);
+    callbacks.onEqChange?.(engine.eqPreset, engine.eqPreampDb, engine.eqPresetLabel);
   }
 
-  document.querySelectorAll("#dj-eq-presets [data-eq-preset]").forEach((btn) => {
+  document.querySelectorAll("[data-dj-eq-cat]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      engine.resume();
-      engine.applyEqPreset(btn.dataset.eqPreset);
-      syncEqUi();
+      activeEqCategory = btn.dataset.djEqCat || "all";
+      document.querySelectorAll("[data-dj-eq-cat]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderEqPresets();
     });
+  });
+
+  eqSaveBtn?.addEventListener("click", () => {
+    const rawName = (eqCustomNameEl?.value || "").trim() || `Custom ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    const saved = saveCustomEqPreset(storage, rawName, engine.eqGains);
+    if (!saved) return;
+    if (eqCustomNameEl) eqCustomNameEl.value = "";
+    engine.applyCustomEqPreset(saved.entry);
+    renderEqPresets();
+    callbacks.onEqPresetsChanged?.();
+    syncEqUi();
+    callbacks.onActivity?.(`Saved Custom EQ Preset: ${saved.entry.label}`);
   });
 
   // Studio FX Sends
@@ -917,6 +1003,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
   render();
   renderPads();
   renderQueue();
+  renderEqPresets();
   syncEqUi();
 
   function frameLoop() {
@@ -944,7 +1031,9 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
   return {
     render,
     renderPads,
+    renderEqPresets,
     syncEqUi,
+    initDemoDecks,
     loadTrackToDeck,
     addToQueue,
     loadThreeTrackDemoSet,

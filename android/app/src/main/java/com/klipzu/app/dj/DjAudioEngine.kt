@@ -264,7 +264,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
 
     /** True once every FX smoother, filter, delay tail, and unit has settled to silence. */
     fun isIdle(p: DjFxParams): Boolean =
-        p.isBypass && !sweep.on && !units.wants(p.unit) &&
+        p.isBypass && !sweep.on && !units.wants(p.unit) && !liveRemix.hasActiveTail() &&
             stems.isIdle(p.stemVocal, p.stemDrum, p.stemBass, (p.stemMelody * p.stemMusic).coerceIn(0f, 1.25f)) &&
             curEcho < 0.004f && curFlanger < 0.004f && curReverb < 0.004f &&
             curWidth < 0.004f && curCut < 0.002f && curBass < 0.004f &&
@@ -301,7 +301,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     }
 
     fun reset() {
-        eqLow.reset(); eqMid.reset(); eqHigh.reset(); punch.reset(); sweep.reset(); units.reset(); stems.reset(); noVoiceLow.reset(); noVoiceHigh.reset()
+        eqLow.reset(); eqMid.reset(); eqHigh.reset(); punch.reset(); sweep.reset(); units.reset(); stems.reset(); liveRemix.reset(); noVoiceLow.reset(); noVoiceHigh.reset()
         echoL.fill(0f); echoR.fill(0f); echoIdx = 0
         flangerL.fill(0f); flangerR.fill(0f); flangerIdx = 0
         hall.reset(); echoSoftL = 0f; echoSoftR = 0f; echoDeepL = 0f; echoDeepR = 0f; curBeat = 0f
@@ -326,6 +326,12 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         val targetWidth = p.spatialWidth.coerceIn(0f, 1f)
         val targetBass = p.bassBoost.coerceIn(0f, 1f) * (1f - p.bassOut.coerceIn(0f, 1f)) * if (p.killLow) 0f else 1f
         val targetCut = p.cut.coerceIn(0f, 1f)
+        val flipOn = p.genreFlip != GenreFlip.OFF
+        val remixActive = flipOn || p.chopPattern != ChopPattern.OFF || p.preDropMute || liveRemix.hasActiveTail()
+        if (remixActive && songMs >= 0.0) {
+            liveRemix.syncPlayback(songMs.toLong(), p.deckSpeed)
+        }
+        val beatLenMs = if (p.beat > 150f) p.beat else 60_000f / bpm
 
         var idx = 0
         for (f in 0 until frames) {
@@ -361,9 +367,9 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             var l = buf[idx]
             var r = if (ch >= 2) buf[idx + 1] else l
             // Real-time 4-Stem Separation (Vocals / Drums / Bass / Melody) — zero-overhead bypass at unity.
-            val flipOn = p.genreFlip != GenreFlip.OFF
-            val effDrum = if (flipOn) minOf(p.stemDrum, 0.16f) else p.stemDrum
-            val effBass = if (flipOn) minOf(p.stemBass, 0.14f) else p.stemBass
+            // On Genre Flip, deeply carve original DRM & BAS (-22 dB: 0.08f / 0.07f) so the new groove slams cleanly.
+            val effDrum = if (flipOn) minOf(p.stemDrum, 0.08f) else p.stemDrum
+            val effBass = if (flipOn) minOf(p.stemBass, 0.07f) else p.stemBass
             val melGain = (p.stemMelody * p.stemMusic).coerceIn(0f, 1.25f)
             if (!stems.isIdle(p.stemVocal, effDrum, effBass, melGain)) {
                 stems.next(l, r, p.stemVocal, effDrum, effBass, melGain)
@@ -457,10 +463,27 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
                 r = r * 0.86f + extra[f]
             }
 
-            // 7. Linked Stereo Peak Limiter
+            // 6b. Viral Live Remix: club-loud Genre Flip drum bed, beat-synced Fader Chop, Pre-Drop Mute & Producer Tag
+            if (remixActive) {
+                liveRemix.processSample(
+                    inL = l,
+                    inR = r,
+                    genre = p.genreFlip,
+                    chop = p.chopPattern,
+                    preDropMute = p.preDropMute,
+                    beatMs = p.beatAt,
+                    beatLengthMs = beatLenMs,
+                    speed = p.deckSpeed,
+                    out = remixBuf,
+                )
+                l = remixBuf[0]
+                r = remixBuf[1]
+            }
+
+            // 7. Linked Stereo Peak Limiter (<= -0.5 dBFS ceiling, never clips)
             val gain = limiter.next(if (ch >= 2) max(abs(l), abs(r)) else abs(l))
-            var outL = l * gain
-            var outR = r * gain
+            var outL = (l * gain).let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
+            var outR = (r * gain).let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
             // 8. True Pre-Fader Split-Cue Headphone Routing (Left = Master Mix, Right = Pre-Fader Cue/PFL)
             if (ch >= 2 && p.splitCue) {
                 curSplitMaster += (p.splitMasterGain.coerceIn(0f, 1.2f) - curSplitMaster) * smoothAlpha

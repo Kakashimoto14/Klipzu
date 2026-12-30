@@ -4,7 +4,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -27,10 +29,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -44,28 +49,41 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -73,6 +91,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -94,6 +113,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -112,12 +132,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
 import com.klipzu.app.R
+import com.klipzu.app.library.LocalMedia
+import com.klipzu.app.library.rememberThumb
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.theme.Space
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /** What the console needs from its screen. */
@@ -136,15 +160,23 @@ class DjActions(
     val midiDevice: String? = null,
     val midiLearn: Boolean = false,
     val toggleMidiLearn: (() -> Unit)? = null,
+    val openYouTubeSignIn: (() -> Unit)? = null,
 )
 
 private enum class DjTab(val label: Int) {
-    AUTO(R.string.dj_tab_auto), TRICKS(R.string.dj_tab_tricks), FX(R.string.dj_tab_fx), LOOPS(R.string.dj_tab_loops), PADS(R.string.dj_tab_pads), MIC(R.string.dj_tab_mic),
+    AUTO(R.string.dj_tab_auto),
+    REMIX(R.string.dj_remix),
+    TRICKS(R.string.dj_tab_tricks),
+    FX(R.string.dj_tab_fx),
+    LOOPS(R.string.dj_tab_loops),
+    PADS(R.string.dj_tab_pads),
+    MIC(R.string.dj_tab_mic),
 }
 
 @Composable
 fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(DjTab.AUTO) }
+    var expandedDock by rememberSaveable { mutableStateOf(false) }
     val playing = mixer.a.isPlaying || mixer.b.isPlaying
     KeepMoving(mixer, playing)
     // Every tab starts at its top, however far another one was scrolled.
@@ -170,30 +202,150 @@ fun DjConsole(mixer: DjMixer, online: DjOnline, actions: DjActions, onStage: () 
                     }
                 }
             } else {
-                // Decks and crossfader always stay in reach; only the panel under them scrolls. On a very
-                // small window (split screen) the whole console scrolls instead.
+                // Standard split mode vs Expanded Explorer mode (~70% screen for bottom workspace).
                 val small = maxHeight < 700.dp
                 val tiny = maxHeight < 560.dp
                 val hasCoPilot = mixer.coPilot != null
                 Column(
                     Modifier.fillMaxSize().then(if (tiny) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = Space.m),
-                    verticalArrangement = Arrangement.spacedBy(if (hasCoPilot) 6.dp else Space.s),
+                    verticalArrangement = Arrangement.spacedBy(if (hasCoPilot || expandedDock) 6.dp else Space.s),
                 ) {
-                    Header(mixer, actions, onStage, compact = false) { tab = DjTab.MIC }
-                    Waves(mixer, when { small -> 38; hasCoPilot -> 42; else -> 54 })
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        val size = if (small) DeckSize.SMALL else DeckSize.NORMAL
-                        DeckPanel(mixer.a, mixer, actions, Modifier.weight(1f), size)
-                        DeckPanel(mixer.b, mixer, actions, Modifier.weight(1f), size)
+                    Header(mixer, actions, onStage, compact = expandedDock) { tab = DjTab.MIC }
+                    if (expandedDock) {
+                        CompactDualDeckStrip(mixer, actions)
+                        CoPilotBar(mixer)
+                        MixRow(mixer, actions)
+                    } else {
+                        Waves(mixer, when { small -> 38; hasCoPilot -> 42; else -> 54 })
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                            val size = if (small) DeckSize.SMALL else DeckSize.NORMAL
+                            DeckPanel(mixer.a, mixer, actions, Modifier.weight(1f), size)
+                            DeckPanel(mixer.b, mixer, actions, Modifier.weight(1f), size)
+                        }
+                        CoPilotBar(mixer)
+                        MixRow(mixer, actions)
                     }
-                    CoPilotBar(mixer)
-                    MixRow(mixer, actions)
+                    DockExpandHandle(expanded = expandedDock, onToggle = { expandedDock = !expandedDock }, onSetExpanded = { expandedDock = it })
                     Tabs(tab) { tab = it }
                     Column(
                         Modifier.fillMaxWidth().then(if (tiny) Modifier else Modifier.weight(1f)).padding(bottom = Space.s).panel()
                             .then(if (tiny) Modifier else Modifier.verticalScroll(scroll)),
                     ) { TabContent(tab, mixer, online, actions) }
                 }
+            }
+        }
+    }
+}
+
+/** Sleek drag-handle + 1-tap Expand / Collapse toggle for the bottom workspace. */
+@Composable
+private fun DockExpandHandle(expanded: Boolean, onToggle: () -> Unit, onSetExpanded: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .clip(CircleShape)
+            .background(DjColors.panel.copy(alpha = 0.85f))
+            .clickable(role = Role.Button, onClick = onToggle)
+            .pointerInput(expanded) {
+                var drag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = {
+                        if (drag < -24f) onSetExpanded(true) else if (drag > 24f) onSetExpanded(false)
+                    },
+                ) { change, dy ->
+                    change.consume()
+                    drag += dy
+                }
+            }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.width(34.dp).height(4.dp).clip(CircleShape).background(DjColors.line))
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+            contentDescription = if (expanded) "Collapse workspace" else "Expand workspace",
+            modifier = Modifier.size(18.dp),
+            tint = DjColors.quiet,
+        )
+        Text(
+            if (expanded) "Show Decks" else "Expand Workspace",
+            style = MaterialTheme.typography.labelSmall,
+            color = DjColors.quiet,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Compact dual-deck transport strip shown in Expanded Explorer Mode so ~70% of the screen goes to browsing/remixing. */
+@Composable
+private fun CompactDualDeckStrip(mixer: DjMixer, actions: DjActions) {
+    Row(
+        Modifier.fillMaxWidth().panel(radius = 12.dp).padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompactDeckChip(mixer.a, mixer, actions, Modifier.weight(1f))
+        CompactDeckChip(mixer.b, mixer, actions, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun CompactDeckChip(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Modifier) {
+    Row(
+        modifier
+            .height(42.dp)
+            .clip(ControlShape)
+            .background(DjColors.control)
+            .border(1.dp, if (d.isPlaying) d.accent.copy(alpha = 0.7f) else Color.Transparent, ControlShape)
+            .clickable(role = Role.Button) { actions.pick(d) }
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(if (d.isPlaying) d.accent else DjColors.well)
+                .clickable(role = Role.Button) {
+                    if (d.track == null) actions.pick(d) else mixer.togglePlay(d)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (d.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = stringResource(if (d.isPlaying) R.string.pause else R.string.music_play),
+                modifier = Modifier.size(16.dp),
+                tint = if (d.isPlaying) DjColors.onAccent else d.accent,
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                d.coming?.let { "${it.song.title} (${it.statusLabel()})" } ?: d.track?.title ?: "+ Pick Song",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (d.track != null || d.coming != null) DjColors.text else d.accent,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (d.track != null && d.bpm > 0f) {
+                Text(
+                    String.format(Locale.US, "%s · %.1f BPM", d.id, d.liveBpm),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DjColors.quiet,
+                    maxLines = 1,
+                )
+            } else {
+                Text(
+                    "Deck ${d.id}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DjColors.quiet,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -278,28 +430,65 @@ private enum class DeckSize { NORMAL, SMALL, FILL }
 @Composable
 private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Modifier, size: DeckSize) {
     val fill = size == DeckSize.FILL
+    val tapToChoose = stringResource(R.string.dj_tap_load)
+    val empty = d.track == null && d.coming == null
     Column(
         modifier.panel(d.accent.takeIf { d.isPlaying }).padding(7.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().clip(ControlShape).clickable(role = Role.Button) { actions.pick(d) }.background(DjColors.control)
+            Modifier.fillMaxWidth().clip(ControlShape).clickable(role = Role.Button) { actions.pick(d) }
+                .semantics { if (empty) contentDescription = tapToChoose }
+                .background(DjColors.control)
                 .heightIn(min = if (fill) 34.dp else 38.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(d.id, style = MaterialTheme.typography.titleSmall, color = d.accent, fontWeight = FontWeight.Black)
             Column(Modifier.weight(1f)) {
                 val coming = d.coming
-                Text(coming?.let { stringResource(R.string.dj_getting, it.song.title, it.percent) } ?: d.track?.title ?: stringResource(R.string.dj_tap_load), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (coming != null) LinearProgressIndicator({ coming.percent / 100f }, Modifier.fillMaxWidth().padding(top = 3.dp).height(3.dp), color = d.accent, trackColor = DjColors.line, drawStopIndicator = {})
-                else if (!fill) d.track?.artist?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                if (coming != null) {
+                    Text(coming.song.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(coming.statusLabel(), style = MaterialTheme.typography.labelSmall, color = d.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (coming.stage == FetchStage.DOWNLOADING && coming.percent > 0) {
+                        LinearProgressIndicator({ coming.percent / 100f }, Modifier.fillMaxWidth().padding(top = 2.dp).height(3.dp), color = d.accent, trackColor = DjColors.line, drawStopIndicator = {})
+                    } else {
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 2.dp).height(3.dp), color = d.accent, trackColor = DjColors.line)
+                    }
+                } else {
+                    Text(d.track?.title ?: "+ Pick Song", style = MaterialTheme.typography.labelMedium, color = if (d.track != null) DjColors.text else d.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!fill) d.track?.artist?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
             }
-            Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.dj_load_deck, d.id), Modifier.size(18.dp), tint = DjColors.quiet)
+            if (d.track != null && !d.isPlaying) {
+                IconButton({ mixer.clearDeck(d) }, Modifier.size(24.dp)) {
+                    Icon(Icons.Rounded.Close, "Clear deck ${d.id}", Modifier.size(16.dp), tint = DjColors.quiet)
+                }
+            } else {
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.dj_load_deck, d.id), Modifier.size(18.dp), tint = DjColors.quiet)
+            }
         }
         val platter = @Composable { m: Modifier ->
             Box(m, contentAlignment = Alignment.Center) {
-                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Platter(d, mixer, stringResource(R.string.dj_platter, d.id), { actions.pick(d) }, Modifier.size(minOf(maxWidth, maxHeight)))
+                if (empty) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(ControlShape)
+                            .background(DjColors.well)
+                            .border(1.dp, d.accent.copy(alpha = 0.35f), ControlShape)
+                            .clickable(role = Role.Button) { actions.pick(d) }
+                            .semantics { contentDescription = tapToChoose },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Icon(Icons.Rounded.Add, null, Modifier.size(22.dp), tint = d.accent)
+                            Text("+ Pick Song", style = MaterialTheme.typography.labelMedium, color = d.accent, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                } else {
+                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Platter(d, mixer, stringResource(R.string.dj_platter, d.id), { actions.pick(d) }, Modifier.size(minOf(maxWidth, maxHeight)))
+                    }
                 }
             }
         }
@@ -315,7 +504,7 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
         }
         DeckNumbers(d, mixer)
         StemPflRow(d, mixer)
-        if (size == DeckSize.NORMAL) SongOverview(d, mixer, stringResource(R.string.dj_deck, d.id), Modifier.fillMaxWidth().height(20.dp))
+        if (size == DeckSize.NORMAL && d.track != null) SongOverview(d, mixer, stringResource(R.string.dj_deck, d.id), Modifier.fillMaxWidth().height(20.dp))
         val deckHaptic = LocalHapticFeedback.current
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             DjButton({ deckHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); mixer.cue(d) }, Modifier.weight(1f), stringResource(R.string.dj_cue), enabled = d.track != null)
@@ -440,6 +629,19 @@ private fun CoPilotBar(mixer: DjMixer) {
 
 @Composable
 private fun DeckNumbers(d: Deck, mixer: DjMixer) {
+    // Empty deck: hide stale BPM, key badge, and remaining time cleanly.
+    if (d.track == null) {
+        Row(Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (d.coming != null) d.coming!!.statusLabel() else "Empty deck",
+                style = MaterialTheme.typography.labelSmall,
+                color = DjColors.quiet,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
     val left by remember(d) { derivedStateOf { ((d.durMs - d.posMs) / 1000).coerceAtLeast(0) } }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         Text(if (d.bpm > 0f) String.format(Locale.US, "%.1f", d.liveBpm) else "–", style = MaterialTheme.typography.titleMedium, color = if (d.synced) d.accent else DjColors.text, maxLines = 1)
@@ -477,16 +679,20 @@ private fun MixRow(mixer: DjMixer, actions: DjActions) {
 
 @Composable
 private fun Tabs(selected: DjTab, onSelect: (DjTab) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(ControlShape).background(DjColors.panel).padding(3.dp)) {
+    Row(
+        Modifier.fillMaxWidth().clip(ControlShape).background(DjColors.panel).horizontalScroll(rememberScrollState()).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
         DjTab.entries.forEach { t ->
             val on = t == selected
             Box(
-                Modifier.weight(if (t == DjTab.AUTO) 1.25f else 1f).heightIn(min = 40.dp).clip(ControlShape)
+                Modifier.heightIn(min = 40.dp).clip(ControlShape)
                     .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .selectable(on, role = Role.Tab) { onSelect(t) },
+                    .selectable(on, role = Role.Tab) { onSelect(t) }
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(stringResource(t.label), style = MaterialTheme.typography.labelMedium, color = if (on) DjColors.onAccent else DjColors.quiet, maxLines = 1)
+                Text(stringResource(t.label), style = MaterialTheme.typography.labelMedium, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) DjColors.onAccent else DjColors.quiet, maxLines = 1)
             }
         }
     }
@@ -494,14 +700,125 @@ private fun Tabs(selected: DjTab, onSelect: (DjTab) -> Unit) {
 
 @Composable
 private fun TabContent(tab: DjTab, mixer: DjMixer, online: DjOnline, actions: DjActions) = when (tab) {
+    DjTab.AUTO -> AutoDjPanel(mixer, online, actions)
+    DjTab.REMIX -> RemixPanel(mixer)
+    DjTab.TRICKS -> TricksPanel(mixer)
+    DjTab.FX -> FxPanel(mixer)
     DjTab.LOOPS -> Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         for (d in mixer.decks) LoopsPanel(d, mixer, actions.say, Modifier.weight(1f))
     }
-    DjTab.TRICKS -> TricksPanel(mixer)
-    DjTab.FX -> FxPanel(mixer)
     DjTab.PADS -> PadsPanel(mixer, actions)
-    DjTab.AUTO -> AutoDjPanel(mixer, online, actions)
     DjTab.MIC -> MicPanel(mixer, actions)
+}
+
+// ---- Remix (Front-and-Center Live Remix Studio) ----
+
+@Composable
+private fun RemixPanel(mixer: DjMixer) {
+    val haptic = LocalHapticFeedback.current
+    fun tick() = haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    val playing = mixer.a.isPlaying || mixer.b.isPlaying
+    val accent = MaterialTheme.colorScheme.primary
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SwitchRow(stringResource(R.string.dj_viral_mode), stringResource(R.string.dj_viral_mode_desc), mixer.viralRemixMode) {
+            tick()
+            mixer.toggleViralRemixMode()
+        }
+        PanelLabel("Instant Genre Flip", color = accent)
+        GenreFlip.entries.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { g ->
+                    val on = mixer.genreFlip == g
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .clip(ControlShape)
+                            .background(if (on) accent else DjColors.control)
+                            .border(1.dp, if (on) accent else DjColors.line, ControlShape)
+                            .clickable(role = Role.Button) { tick(); mixer.selectGenreFlip(g) }
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            stringResource(g.label),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (on) DjColors.onAccent else DjColors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        PanelLabel("Beat Fader Chop", color = accent)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChopPattern.entries.forEach { c ->
+                val on = mixer.chopPattern == c
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(ControlShape)
+                        .background(if (on) Color(0xFFFF6B35) else DjColors.control)
+                        .border(1.dp, if (on) Color(0xFFFF6B35) else DjColors.line, ControlShape)
+                        .clickable(role = Role.Button) { tick(); mixer.selectChopPattern(c) }
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(c.label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (on) DjColors.onAccent else DjColors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        PanelLabel("1-Tap Drop Builder", color = accent)
+        val dropCards = listOf(
+            Triple("Build + Breath Drop", Trick.BASS_DROP, Color(0xFFEF4444)),
+            Triple("Hook Tease", Trick.REPLAY, Color(0xFF38BDF8)),
+            Triple("Stutter Switch", Trick.STUTTER, Color(0xFFF59E0B)),
+            Triple("Pro Scratch", Trick.SCRATCH, Color(0xFFC084FC)),
+        )
+        dropCards.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (title, trick, tint) ->
+                    val active = mixer.tricking == trick
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .alpha(if (playing) 1f else 0.45f)
+                            .clip(ControlShape)
+                            .background(if (active) tint else tint.copy(alpha = 0.16f))
+                            .border(1.dp, tint.copy(alpha = if (active) 1f else 0.45f), ControlShape)
+                            .clickable(enabled = playing, role = Role.Button) { tick(); mixer.doTrick(trick) }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) DjColors.onAccent else DjColors.text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        PanelLabel("DJ Producer Tag", color = accent)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DjButton({ tick(); mixer.triggerProducerTag() }, Modifier.weight(1f).height(48.dp), stringResource(R.string.dj_tag_fire), on = false, accent = accent)
+            DjButton({ tick(); mixer.saveDefaultOrCustomTag() }, Modifier.weight(1f).height(48.dp), stringResource(R.string.dj_tag_save), on = mixer.hasProducerTag, accent = accent)
+        }
+    }
 }
 
 // ---- Tricks ----
@@ -947,15 +1264,88 @@ internal val Moods = listOf(
     Mood("House", "house music"), Mood("Inuman", "inuman"), Mood("Love", "love songs"), Mood("Acoustic", "acoustic covers"), Mood("Chill", "chill lofi"),
 )
 
-/** Say what you want to hear; the DJ finds the songs online and mixes them. */
+/** Say what you want to hear; specific songs show an interactive picker, vibes launch Vibe Radio. */
 @Composable
-private fun LiveDj(mixer: DjMixer, online: DjOnline) {
+private fun LiveDj(mixer: DjMixer, online: DjOnline, actions: DjActions) {
     var wish by rememberSaveable { mutableStateOf("") }
     var video by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var searchResults by remember { mutableStateOf<List<DjSong>>(emptyList()) }
+    var searchError by remember { mutableStateOf<String?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val accent = MaterialTheme.colorScheme.primary
-    fun start(words: String) { keyboard?.hide(); online.start(words, video) }
-    Text(stringResource(R.string.dj_live), style = MaterialTheme.typography.titleMedium)
+
+    LaunchedEffect(searchQuery, video) {
+        if (searchQuery.isBlank()) {
+            searchResults = emptyList()
+            searchError = null
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        searchError = null
+        searchResults = emptyList()
+        val collected = ArrayList<DjSong>()
+        fun merge(more: List<DjSong>) {
+            collected.addAll(more)
+            searchResults = DjChoice.rankSearchResults(searchQuery, collected.distinctBy { it.url }, limit = 10)
+        }
+        try {
+            val all = online.search(searchQuery, video, ::merge)
+            merge(all)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            searchError = e.message
+        }
+        searching = false
+    }
+
+    fun startRadio(words: String) {
+        keyboard?.hide()
+        searchQuery = ""
+        online.start(words, video)
+    }
+
+    fun submitQuery(raw: String) {
+        val q = raw.trim()
+        if (q.isEmpty()) return
+        keyboard?.hide()
+        // Never blind-auto-play unconfirmed specific song/artist searches: show pickable ranked matches first.
+        if (DjChoice.classifyIntent(q) == DjChoice.QueryIntent.SPECIFIC_SONG_OR_ARTIST) {
+            searchQuery = q
+        } else {
+            startRadio(q)
+        }
+    }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.dj_live), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        actions.openYouTubeSignIn?.let { signIn ->
+            if (!online.youTubeSignedIn) {
+                val urgent = online.youTubeNeedsSignIn
+                Row(
+                    Modifier
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(if (urgent) Color(0xFFF59E0B).copy(alpha = 0.22f) else DjColors.control)
+                        .border(1.dp, if (urgent) Color(0xFFF59E0B) else DjColors.line, CircleShape)
+                        .clickable(role = Role.Button, onClick = signIn)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Rounded.Person, null, Modifier.size(14.dp), tint = if (urgent) Color(0xFFF59E0B) else DjColors.quiet)
+                    Text(
+                        "Sign in to YouTube",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (urgent) Color(0xFFF59E0B) else DjColors.text,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
     val playing = online.playing
     if (playing != null) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -973,16 +1363,72 @@ private fun LiveDj(mixer: DjMixer, online: DjOnline) {
         online.problem?.let { Text(stringResource(R.string.dj_live_retry, it), style = MaterialTheme.typography.bodySmall, color = Color(0xFFFF9C94)) }
     } else {
         OutlinedTextField(
-            wish, { wish = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape,
+            wish,
+            { wish = it; if (it.isBlank()) searchQuery = "" },
+            Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = CircleShape,
             placeholder = { Text(stringResource(R.string.dj_live_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            trailingIcon = { if (wish.isNotBlank()) IconButton({ start(wish) }) { Icon(Icons.Rounded.PlayArrow, stringResource(R.string.dj_live_start), tint = accent) } },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { start(wish) }),
+            trailingIcon = {
+                if (wish.isNotBlank()) {
+                    IconButton({ submitQuery(wish) }) { Icon(Icons.Rounded.Search, stringResource(R.string.dj_live_start), tint = accent) }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { submitQuery(wish) }, onGo = { submitQuery(wish) }),
         )
+        if (searchQuery.isNotBlank()) {
+            Column(
+                Modifier.fillMaxWidth().clip(ControlShape).background(DjColors.well).padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DjButton(
+                        { startRadio(searchQuery) },
+                        Modifier.weight(1f).height(40.dp),
+                        "Start Vibe Radio from '$searchQuery'",
+                        icon = Icons.Rounded.AutoAwesome,
+                        on = true,
+                        accent = accent,
+                    )
+                    IconButton({ searchQuery = "" }, Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Close, "Close results", tint = DjColors.quiet)
+                    }
+                }
+                if (searching && searchResults.isEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Searching...", style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+                    }
+                } else if (searchResults.isEmpty()) {
+                    Text(searchError ?: stringResource(R.string.dj_set_nothing, searchQuery), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+                } else {
+                    searchResults.forEach { song ->
+                        OnlineResultRow(
+                            song = song,
+                            video = video,
+                            queued = online.wanted(song) || mixer.queue.any { it.title == song.title },
+                            onDeckA = {
+                                online.load(mixer.a, song, video) { actions.say(R.string.dj_song_failed) }
+                                searchQuery = ""
+                            },
+                            onDeckB = {
+                                online.load(mixer.b, song, video) { actions.say(R.string.dj_song_failed) }
+                                searchQuery = ""
+                            },
+                            onQueue = {
+                                online.toggleNext(song, video) { actions.say(R.string.dj_song_failed) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
         TwoRows(Moods) { m ->
             DjButton({
                 wish = m.words
-                start(m.words)
+                startRadio(m.words)
             }, Modifier.width(84.dp), m.name)
         }
         online.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFF9C94)) }
@@ -1007,7 +1453,7 @@ private fun SwitchRow(title: String, about: String, on: Boolean, onChange: (Bool
 @Composable
 private fun AutoDjPanel(mixer: DjMixer, online: DjOnline, actions: DjActions) {
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        LiveDj(mixer, online)
+        LiveDj(mixer, online, actions)
         HorizontalDivider(color = DjColors.line)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.dj_up_next), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -1026,9 +1472,33 @@ private fun AutoDjPanel(mixer: DjMixer, online: DjOnline, actions: DjActions) {
             UpNext(mixer, songs)
         }
         online.coming.forEach { c ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text(stringResource(R.string.dj_getting, c.song.title, c.percent), style = MaterialTheme.typography.bodyMedium, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val failed = c.stage == FetchStage.FAILED
+            Row(
+                Modifier.fillMaxWidth().clip(ControlShape).background(DjColors.well).padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (failed) {
+                    Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp), tint = Color(0xFFFF9C94))
+                } else {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(c.song.title, style = MaterialTheme.typography.bodySmall, color = DjColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        c.statusLabel(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (failed) Color(0xFFFF9C94) else MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton({ online.retryComing(c) { actions.say(R.string.dj_song_failed) } }, Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Refresh, "Retry ${c.song.title}", Modifier.size(18.dp), tint = DjColors.text)
+                }
+                IconButton({ online.skipComing(c) }, Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Close, "Skip ${c.song.title}", Modifier.size(18.dp), tint = DjColors.quiet)
+                }
             }
         }
         HorizontalDivider(color = DjColors.line)
@@ -1315,3 +1785,513 @@ fun PartyStage(mixer: DjMixer, onTurn: () -> Unit, onClose: () -> Unit) {
         )
     }
 }
+
+// ---- Unified Song Chooser & Online Search Result Row ----
+
+private enum class ChooserTab { PHONE, ONLINE }
+private enum class PhoneSort(val label: String) { NAME("Name"), RECENT("Recent"), BPM("BPM") }
+
+private val QuickVibeChips = listOf(
+    "Pinoy Fiesta" to "budots remix",
+    "90s/00s R&B" to "90s r&b hits",
+    "Club EDM" to "EDM festival",
+    "Hip-Hop / Trap" to "hip hop party",
+    "OPM Hits" to "OPM hits",
+)
+
+@Composable
+private fun OnlineResultRow(
+    song: DjSong,
+    video: Boolean,
+    queued: Boolean,
+    onDeckA: () -> Unit,
+    onDeckB: () -> Unit,
+    onQueue: () -> Unit,
+    onRowClick: (() -> Unit)? = null,
+) {
+    val badge = when (song.site) {
+        DjSong.Site.SOUNDCLOUD -> "SC"
+        DjSong.Site.YOUTUBE -> "YT"
+        DjSong.Site.LINK -> "URL"
+        DjSong.Site.NAMED -> "PICK"
+    }
+    val badgeColor = when (song.site) {
+        DjSong.Site.SOUNDCLOUD -> Color(0xFFFF6B35)
+        DjSong.Site.YOUTUBE -> Color(0xFFEF4444)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val about = listOfNotNull(
+        song.artist?.takeIf { it.isNotBlank() },
+        song.seconds.takeIf { it > 0 }?.let { Format.durationMs(it * 1000L) },
+    ).joinToString(" · ")
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(ControlShape)
+            .background(DjColors.panel)
+            .border(1.dp, DjColors.line.copy(alpha = 0.5f), ControlShape)
+            .then(if (onRowClick != null) Modifier.clickable(role = Role.Button, onClick = onRowClick) else Modifier)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(DjColors.control),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(if (video) Icons.Rounded.Videocam else Icons.Rounded.MusicNote, null, tint = DjColors.quiet)
+                if (song.thumbnail.isNotEmpty()) {
+                    AsyncImage(song.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(song.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (about.isNotEmpty()) {
+                    Text(about, style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(badgeColor.copy(alpha = 0.18f))
+                    .border(1.dp, badgeColor.copy(alpha = 0.6f), CircleShape)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) {
+                Text(badge, style = MaterialTheme.typography.labelSmall, color = badgeColor, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(ControlShape)
+                    .background(DjMixer.DECK_A.copy(alpha = 0.18f))
+                    .clickable(role = Role.Button, onClick = onDeckA),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Deck A", style = MaterialTheme.typography.labelSmall, color = DjMixer.DECK_A, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(ControlShape)
+                    .background(DjMixer.DECK_B.copy(alpha = 0.18f))
+                    .clickable(role = Role.Button, onClick = onDeckB),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Deck B", style = MaterialTheme.typography.labelSmall, color = DjMixer.DECK_B, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(ControlShape)
+                    .background(if (queued) MaterialTheme.colorScheme.primary else DjColors.control)
+                    .clickable(role = Role.Button, onClick = onQueue),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (queued) "Queued ✓" else "+ Queue",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (queued) DjColors.onAccent else DjColors.text,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Unified Song Chooser Sheet opened from empty decks (+ Pick Song) or + Add songs.
+ * Features 2 spacious tabs: "On My Phone" (filter, sort, multi-select batch add, 1-tap Deck A/B)
+ * and "Online Search" (ranked pickable results, SC/YT badges, Vibe chips, Start Vibe Radio, YouTube sign-in).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UnifiedSongChooserSheet(
+    targetDeck: Deck?,
+    mixer: DjMixer,
+    online: DjOnline,
+    library: List<LocalMedia>,
+    canSeeAll: (video: Boolean) -> Boolean,
+    onAllow: (video: Boolean) -> Unit,
+    onBrowse: () -> Unit,
+    onLoadLocalDeck: (Deck, LocalMedia) -> Unit,
+    onToggleLocalQueue: (LocalMedia) -> Unit,
+    onBatchQueueLocal: (List<LocalMedia>) -> Unit,
+    onLoadOnlineDeck: (Deck, DjSong, video: Boolean) -> Unit,
+    onToggleOnlineQueue: (DjSong, video: Boolean) -> Unit,
+    onStartVibeRadio: (String, video: Boolean) -> Unit,
+    onSignInYouTube: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = DjColors.background,
+        contentColor = DjColors.text,
+    ) {
+        var tab by rememberSaveable { mutableStateOf(ChooserTab.PHONE) }
+        var videos by rememberSaveable { mutableStateOf(false) }
+        var sort by rememberSaveable { mutableStateOf(PhoneSort.RECENT) }
+        var query by rememberSaveable { mutableStateOf("") }
+        var onlineAsked by rememberSaveable { mutableStateOf("") }
+        var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+        val keyboard = LocalSoftwareKeyboardController.current
+        val accent = MaterialTheme.colorScheme.primary
+
+        LaunchedEffect(query, tab) {
+            val words = query.trim()
+            if (tab != ChooserTab.ONLINE || words == onlineAsked) return@LaunchedEffect
+            if (words.length >= 3) {
+                delay(450)
+                onlineAsked = words
+            } else if (words.isEmpty()) {
+                onlineAsked = ""
+            }
+        }
+
+        val knownBpms = remember(mixer.a.track, mixer.b.track, mixer.a.bpm, mixer.b.bpm, mixer.queue.size) {
+            buildMap<String, Float> {
+                mixer.decks.forEach { d -> d.track?.let { t -> if (d.bpm > 0f) put(t.uri.toString(), d.bpm) } }
+                mixer.queue.forEach { t -> t.info?.bpm?.takeIf { it > 0f }?.let { put(t.uri.toString(), it) } }
+            }
+        }
+
+        val filteredLocal = remember(library, videos, query, sort, knownBpms) {
+            val words = query.trim().split(' ').filter { it.isNotEmpty() }
+            val matches = library.filter { m ->
+                (m.kind == LocalMedia.Kind.VIDEO) == videos &&
+                    words.all { m.title.contains(it, true) || m.artist?.contains(it, true) == true }
+            }
+            when (sort) {
+                PhoneSort.NAME -> matches.sortedBy { it.title.lowercase() }
+                PhoneSort.RECENT -> matches.sortedByDescending { it.dateAdded }
+                PhoneSort.BPM -> matches.sortedByDescending { knownBpms[it.uri.toString()] ?: 0f }
+            }
+        }
+
+        Column(
+            Modifier.fillMaxWidth().fillMaxHeight(0.90f).padding(horizontal = Space.l),
+            verticalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (targetDeck != null) stringResource(R.string.dj_load_deck, targetDeck.id) else stringResource(R.string.dj_add_songs),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                TextButton(onBrowse) {
+                    Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp).padding(end = 4.dp))
+                    Text(stringResource(R.string.dj_browse_files))
+                }
+            }
+
+            // Two spacious primary tabs: On My Phone | Online Search
+            Row(
+                Modifier.fillMaxWidth().clip(ControlShape).background(DjColors.panel).padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val phoneOn = tab == ChooserTab.PHONE
+                val onlineOn = tab == ChooserTab.ONLINE
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(ControlShape)
+                        .background(if (phoneOn) accent else Color.Transparent)
+                        .selectable(phoneOn, role = Role.Tab) { tab = ChooserTab.PHONE },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("On My Phone", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (phoneOn) DjColors.onAccent else DjColors.quiet)
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(ControlShape)
+                        .background(if (onlineOn) accent else Color.Transparent)
+                        .selectable(onlineOn, role = Role.Tab) {
+                            tab = ChooserTab.ONLINE
+                            onlineAsked = query.trim()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Rounded.Public, null, Modifier.size(16.dp), tint = if (onlineOn) DjColors.onAccent else DjColors.quiet)
+                        Text("Online Search", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (onlineOn) DjColors.onAccent else DjColors.quiet)
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                query,
+                { query = it },
+                Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = CircleShape,
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                placeholder = {
+                    Text(
+                        stringResource(if (tab == ChooserTab.ONLINE) R.string.dj_search_online else R.string.dj_search_songs),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton({ query = ""; onlineAsked = "" }) { Icon(Icons.Rounded.Close, "Clear") }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (tab == ChooserTab.ONLINE) onlineAsked = query.trim()
+                    keyboard?.hide()
+                }),
+            )
+
+            if (tab == ChooserTab.PHONE) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(!videos, { videos = false }, { Text(stringResource(R.string.kind_audio)) })
+                    FilterChip(videos, { videos = true }, { Text(stringResource(R.string.dj_videos)) })
+                    PhoneSort.entries.forEach { s ->
+                        FilterChip(sort == s, { sort = s }, { Text(s.label) })
+                    }
+                }
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!canSeeAll(videos)) item(key = "allow") {
+                        TextButton({ onAllow(videos) }) { Text(stringResource(R.string.dj_allow_music)) }
+                    }
+                    if (filteredLocal.isEmpty() && query.isBlank()) item(key = "empty") {
+                        Text(
+                            stringResource(if (videos) R.string.dj_no_videos else R.string.dj_no_audio),
+                            Modifier.padding(vertical = Space.l),
+                            color = DjColors.quiet,
+                        )
+                    }
+                    items(filteredLocal, key = { it.uri.toString() }) { m ->
+                        val uriStr = m.uri.toString()
+                        val inQueue = mixer.queue.any { it.uri == m.uri }
+                        val checked = uriStr in selectedUris || (targetDeck == null && inQueue)
+                        val bpm = knownBpms[uriStr]
+                        val meta = listOfNotNull(
+                            m.artist?.takeIf { it.isNotBlank() },
+                            m.durationMs.takeIf { it > 0 }?.let(Format::durationMs),
+                            bpm?.let { String.format(Locale.US, "%.0f BPM", it) },
+                        ).joinToString(" · ")
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(ControlShape)
+                                .background(DjColors.panel)
+                                .clickable(role = Role.Button) {
+                                    if (targetDeck != null) {
+                                        onLoadLocalDeck(targetDeck, m)
+                                    } else {
+                                        onToggleLocalQueue(m)
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    if (targetDeck == null) {
+                                        onToggleLocalQueue(m)
+                                    } else {
+                                        selectedUris = if (isChecked) selectedUris + uriStr else selectedUris - uriStr
+                                    }
+                                },
+                            )
+                            Box(
+                                Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)).background(DjColors.control),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val art = rememberThumb(m.uri, m.kind, 160)
+                                if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                else Icon(if (m.kind == LocalMedia.Kind.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.MusicNote, null, tint = DjColors.quiet)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(m.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (meta.isNotEmpty()) {
+                                    Text(meta, style = MaterialTheme.typography.labelSmall, color = DjColors.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    Modifier
+                                        .size(width = 34.dp, height = 32.dp)
+                                        .clip(ControlShape)
+                                        .background(DjMixer.DECK_A.copy(alpha = 0.2f))
+                                        .clickable(role = Role.Button) { onLoadLocalDeck(mixer.a, m) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("A", style = MaterialTheme.typography.labelMedium, color = DjMixer.DECK_A, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    Modifier
+                                        .size(width = 34.dp, height = 32.dp)
+                                        .clip(ControlShape)
+                                        .background(DjMixer.DECK_B.copy(alpha = 0.2f))
+                                        .clickable(role = Role.Button) { onLoadLocalDeck(mixer.b, m) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("B", style = MaterialTheme.typography.labelMedium, color = DjMixer.DECK_B, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (selectedUris.isNotEmpty()) {
+                    val chosen = library.filter { it.uri.toString() in selectedUris }
+                    Button(
+                        onClick = { onBatchQueueLocal(chosen) },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = Space.m),
+                    ) {
+                        Text("Add ${chosen.size} to Up Next")
+                    }
+                }
+            } else {
+                // Online Search tab
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(!videos, { videos = false }, { Text(stringResource(R.string.kind_audio)) })
+                    FilterChip(videos, { videos = true }, { Text(stringResource(R.string.dj_videos)) })
+                    if (!online.youTubeSignedIn) {
+                        FilterChip(
+                            selected = online.youTubeNeedsSignIn,
+                            onClick = onSignInYouTube,
+                            label = { Text("Sign in to YouTube") },
+                            leadingIcon = { Icon(Icons.Rounded.Person, null, Modifier.size(16.dp)) },
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QuickVibeChips.forEach { (label, seed) ->
+                        Chip(label, false, accent) {
+                            query = seed
+                            onlineAsked = seed
+                        }
+                    }
+                }
+                UnifiedOnlineResults(
+                    words = onlineAsked,
+                    video = videos,
+                    targetDeck = targetDeck,
+                    mixer = mixer,
+                    online = online,
+                    onLoadDeck = onLoadOnlineDeck,
+                    onToggleQueue = onToggleOnlineQueue,
+                    onStartVibeRadio = onStartVibeRadio,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnifiedOnlineResults(
+    words: String,
+    video: Boolean,
+    targetDeck: Deck?,
+    mixer: DjMixer,
+    online: DjOnline,
+    onLoadDeck: (Deck, DjSong, video: Boolean) -> Unit,
+    onToggleQueue: (DjSong, video: Boolean) -> Unit,
+    onStartVibeRadio: (String, video: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var busy by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<List<DjSong>?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(words, video) {
+        found = null
+        problem = null
+        busy = words.isNotEmpty()
+        if (words.isEmpty()) return@LaunchedEffect
+        val collected = ArrayList<DjSong>()
+        fun add(more: List<DjSong>) {
+            collected.addAll(more)
+            val dedup = collected.distinctBy { it.url }
+            found = if (DjChoice.classifyIntent(words) == DjChoice.QueryIntent.SPECIFIC_SONG_OR_ARTIST) {
+                DjChoice.rankSearchResults(words, dedup, limit = 10)
+            } else {
+                dedup.take(20)
+            }.ifEmpty { null }
+        }
+        try {
+            add(online.search(words, video, ::add))
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            problem = e.message
+        }
+        if (found == null) found = emptyList()
+        busy = false
+    }
+
+    val list = found
+    if (words.isEmpty()) {
+        Text(
+            stringResource(R.string.dj_online_hint),
+            modifier.padding(vertical = Space.l),
+            color = DjColors.quiet,
+        )
+        return
+    }
+    if (list == null) {
+        Row(modifier.padding(vertical = Space.l), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            Text(stringResource(R.string.dj_searching), color = DjColors.quiet)
+        }
+        return
+    }
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "vibe-radio-cta") {
+            DjButton(
+                { onStartVibeRadio(words, video) },
+                Modifier.fillMaxWidth().height(44.dp),
+                "Start Vibe Radio from '$words'",
+                icon = Icons.Rounded.AutoAwesome,
+                on = true,
+                accent = MaterialTheme.colorScheme.primary,
+            )
+        }
+        items(list, key = { it.url }) { song ->
+            OnlineResultRow(
+                song = song,
+                video = video,
+                queued = online.wanted(song) || mixer.queue.any { it.title == song.title },
+                onDeckA = { onLoadDeck(mixer.a, song, video) },
+                onDeckB = { onLoadDeck(mixer.b, song, video) },
+                onQueue = { onToggleQueue(song, video) },
+                onRowClick = targetDeck?.let { d -> { onLoadDeck(d, song, video) } },
+            )
+        }
+        if (busy) item(key = "busy") {
+            Row(Modifier.padding(vertical = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.dj_searching), color = DjColors.quiet)
+            }
+        } else if (list.isEmpty()) item(key = "empty") {
+            Text(problem ?: stringResource(R.string.dj_set_nothing, words), Modifier.padding(vertical = Space.m), color = DjColors.quiet)
+        }
+    }
+}
+

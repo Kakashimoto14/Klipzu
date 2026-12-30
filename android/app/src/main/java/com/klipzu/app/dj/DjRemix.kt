@@ -987,7 +987,10 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
         val x = ((beat - from) / beats).coerceIn(0f, 1f)
         val left = SongParts.PHRASE - beat
         return when (this) {
-            BASS_DROP -> DjRide(filter = 0.05f + 0.3f * x, bassOut = 1f)
+            BASS_DROP -> if (aggressive && left <= 1f) {
+                // Crisp 1-beat pre-drop mute breath with subtle echo ring before Beat-1 slam.
+                DjRide(filter = 0.25f, bassOut = 1f, echo = 0.35f, ringOut = true, cut = 0.96f)
+            } else DjRide(filter = 0.05f + 0.3f * x, bassOut = 1f)
             BASS_CUT -> DjRide(bassOut = 1f, filter = 0.04f)
             SWEEP -> if (aggressive) {
                 // Vocal Tension Throw combo: HPF rise across Beats 1-3 + DUB_ECHO vocal throw on Beat 3-4 -> Beat-1 slam.
@@ -1011,13 +1014,13 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
             FILTER_ROLL -> DjRide(filter = 0.06f + 0.45f * x, bassOut = if (left <= 4f) 1f else 0f, unit = DjUnit.FILTER_ROLL, unitAmount = (0.35f + 0.52f * x).coerceIn(0f, 0.90f))
             STUTTER -> if (aggressive && left <= 0.35f) {
                 // Hype Flip combo: 1/4 -> 1/8 stutter into a crisp pre-drop breath before Beat-1 slam.
-                DjRide(cut = 0.82f, echo = 0.35f)
+                DjRide(cut = 0.88f, echo = 0.35f)
             } else DjRide(echo = 0.2f)
             RISE -> DjRide(
                 filter = 0.1f + 0.52f * x,
                 bassOut = if (left <= 4f) 1f else 0f,
                 echo = if (left < 1f) 0.45f else 0f,
-                cut = if (aggressive && left <= 0.45f) 0.88f else 0f,
+                cut = if (aggressive && left <= 0.45f) 0.92f else 0f,
             )
             // The singer makes room for the scratching, with a subtle dub echo tail into beat 1.
             CUTS -> DjRide(noVoice = true, cut = 0.18f, echo = if (left <= 1f) 0.32f else 0f)
@@ -1036,7 +1039,11 @@ enum class Trick(val label: Int, val button: Int, val from: Float) {
                 )
             }
             REPLAY, DRUMS, JUGGLE, REVERSE -> DjRide()
-            GATE -> { val step = if (left > 2f) 0.5f else 0.25f; DjRide(cut = if ((beat % step) < step * 0.6f) 0f else 0.92f) }
+            GATE -> {
+                // 4-beat Fader Chop fill: crisp transformer gate accelerating 1/2 -> 1/4 beat into the drop.
+                val step = if (left > 2f) 0.5f else 0.25f
+                DjRide(cut = if ((beat % step) < step * 0.58f) 0f else 0.95f)
+            }
         }
     }
 

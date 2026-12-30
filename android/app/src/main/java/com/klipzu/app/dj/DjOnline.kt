@@ -10,10 +10,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.klipzu.app.R
 import com.klipzu.app.data.Settings
+import com.klipzu.app.data.SiteCookies
 import com.klipzu.app.download.Downloads
 import com.klipzu.app.engine.Engine
 import com.klipzu.app.engine.SearchVideo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,12 +25,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.security.MessageDigest
+import java.util.PriorityQueue
 import kotlin.math.abs
 
 /** A song or video found online. */
@@ -156,8 +157,9 @@ object DjChoice {
 
     /**
      * Relevance scorer for specific song/artist queries:
-     * exact title match > starts-with title match > artist match > official popularity,
+     * exact song title match > starts-with song title match > exact artist match > partial artist match,
      * while penalizing unrelated substring-only matches (e.g. "Her Name Is Alice" for "Alice"),
+     * partial artist-name prefixes in "Artist - Other Song" titles (e.g. "Alice Merton - No Roots" for "Alice"),
      * covers/karaoke/slowed, and >9 min compilation mixes.
      */
     fun relevanceScore(song: DjSong, wish: String): Float {
@@ -169,46 +171,93 @@ object DjChoice {
             .replace(Regex("\\s+"), " ")
             .trim()
             .lowercase()
+        val artistClean = song.artist.orEmpty().trim().lowercase()
+        val artistWords = words(artistClean)
+
+        // Split "Artist - Song Title" YouTube-style titles so "Alice Merton - No Roots" is recognized as
+        // a partial artist prefix rather than a starts-with song title match for "Alice".
+        val dashParts = cleanTitle.split(Regex("\\s+[-–—|]\\s+"), limit = 2)
+        val hasArtistPrefix = dashParts.size == 2 && (
+            artistWords.isNotEmpty() && words(dashParts[0]).any { it in artistWords } ||
+                words(dashParts[0]).size in 1..4 && words(dashParts[1]).isNotEmpty()
+            )
+        val songTitlePart = if (hasArtistPrefix) dashParts[1].trim() else cleanTitle
+        val songTitleWords = words(songTitlePart)
         val titleWords = words(cleanTitle)
-        val artistWords = words(song.artist.orEmpty())
+        val combinedArtistWords = if (hasArtistPrefix) artistWords + words(dashParts[0]) else artistWords
+
         var score = quality(song, wish)
 
-        // Exact title match beats everything
+        // Detect when the title is just a multi-word artist name (e.g., "Alice In Chains" for query "Alice")
+        val isMultiWordArtistTitle = artistWords.size > want.size &&
+            artistWords.containsAll(want) &&
+            titleWords == artistWords
+
         when {
-            cleanTitle == trimmedWish || titleWords == want -> score += 12.0f
-            cleanTitle.startsWith("$trimmedWish ") || cleanTitle.startsWith("$trimmedWish-") ||
-                (titleWords.size >= want.size && titleWords.take(want.size) == want) -> score += 6.0f
-            artistWords == want || artistWords.containsAll(want) -> score += 5.0f
-            titleWords.containsAll(want) -> {
-                // Penalize unrelated leading-phrase substring hits (e.g., "Her Name Is Alice" when user asked for "Alice")
-                val leadingExtra = titleWords.indexOf(want.first()).coerceAtLeast(0)
+            // Pure exact song title match (e.g., "Alice") beats everything
+            !isMultiWordArtistTitle && (cleanTitle == trimmedWish || titleWords == want) -> {
+                score += 26.0f
+            }
+            // "Artist - Exact Song Title" match (e.g., "Pogo - Alice (Official Video)")
+            !isMultiWordArtistTitle && (songTitlePart == trimmedWish || songTitleWords == want) -> {
+                score += 23.0f
+            }
+            // Starts-with match on the actual song title (not an artist prefix like "Alice Merton - No Roots")
+            !isMultiWordArtistTitle && (
+                songTitlePart.startsWith("$trimmedWish ") ||
+                    (songTitleWords.size > want.size && songTitleWords.take(want.size) == want)
+                ) -> {
+                score += 10.0f
+            }
+            // Exact artist name match
+            artistClean == trimmedWish || (artistWords.isNotEmpty() && artistWords == want) -> {
+                score += 6.0f
+            }
+            // Partial artist name match (e.g., "Alice In Chains", "Alice Merton - No Roots")
+            combinedArtistWords.containsAll(want) -> {
+                score += 1.0f
+            }
+            // Unrelated substring match in title (e.g., "Her Name Is Alice")
+            songTitleWords.containsAll(want) || titleWords.containsAll(want) -> {
+                val leadingExtra = songTitleWords.indexOf(want.first()).coerceAtLeast(0)
                 score -= (2.5f + leadingExtra * 1.2f)
             }
-            else -> score -= 4.0f
+            else -> score -= 5.0f
         }
 
+        // Strongly penalize covers / karaoke / slowed / live recordings unless user asked for them
+        if (filmed.containsMatchIn(song.title) && !wantsFilmed(wish)) {
+            score -= 10.0f
+        }
         // Penalize > 9 minute mixes / compilations unless user explicitly asked for a mix
         if (song.seconds > 540 && !wish.contains("mix", true) && !wish.contains("hour", true)) {
-            score -= 8.0f
+            score -= 16.0f
         }
-        if (!fitsSet(song, wish)) score -= 6.0f
+        if (!fitsSet(song, wish)) score -= 8.0f
         return score
     }
 
-    /** Returns top [limit] selectable results ranked by [relevanceScore], deduplicated by song name. */
-    fun rankSpecificResults(found: List<DjSong>, wish: String, limit: Int = 6): List<DjSong> {
-        val ranked = found
-            .filter { it.seconds == 0 || it.seconds <= 540 || wish.contains("mix", true) }
-            .sortedByDescending { relevanceScore(it, wish) }
+    /**
+     * Ranks search [items] for [query]: exact song title matches and official tracks strictly above
+     * partial artist-name matches, covers, and > 9 min mixes. Deduplicates by song title + artist.
+     */
+    fun rankSearchResults(query: String, items: List<DjSong>, limit: Int = 10): List<DjSong> {
+        val ranked = items.sortedByDescending { relevanceScore(it, query) }
         val out = ArrayList<DjSong>(limit)
         for (s in ranked) {
             if (out.size >= limit) break
-            if (out.none { sameName(it, s) && (it.artist.orEmpty().equals(s.artist.orEmpty(), true)) }) {
-                out.add(s)
+            val dup = out.any {
+                it.url == s.url ||
+                    (sameName(it, s) && it.artist.orEmpty().equals(s.artist.orEmpty(), true))
             }
+            if (!dup) out.add(s)
         }
         return out
     }
+
+    /** Returns top [limit] selectable results ranked by [relevanceScore], deduplicated by song name. */
+    fun rankSpecificResults(found: List<DjSong>, wish: String, limit: Int = 6): List<DjSong> =
+        rankSearchResults(wish, found.filter { it.seconds == 0 || it.seconds <= 540 || wish.contains("mix", true) }, limit)
 
     /** The one song that is meant by [wish], if it's one. [sure] only takes a proper release that is called so. */
     fun meant(found: List<DjSong>, wish: String, sure: Boolean): DjSong? {
@@ -290,6 +339,8 @@ interface SongSource {
     suspend fun like(song: DjSong): List<DjSong> = emptyList()
     /** YouTube doesn't hand out songs for now, so those of other sites are a better choice. */
     val youTubeRests: Boolean get() = false
+    /** True when YouTube recently returned a bot-check / LOGIN_REQUIRED / 403 gate. */
+    val youTubeBotGated: Boolean get() = false
     /** Gets the song into [dir]. [onProgress] gets 0..100. */
     suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): Got
 
@@ -313,6 +364,20 @@ internal class SiteRest(private val now: () -> Long = SystemClock::elapsedRealti
         if (++refused < ENOUGH) return
         until = now() + REST_MS
         tried = now()
+    }
+
+    /** Immediately puts the site into rest mode (used on hard bot-check / LOGIN_REQUIRED / 403). */
+    @Synchronized fun restNow() {
+        refused = ENOUGH
+        until = now() + REST_MS
+        tried = now()
+    }
+
+    /** Clears rest state (for example, right after the user signs in via Klipzu's built-in browser). */
+    @Synchronized fun reset() {
+        refused = 0
+        until = 0L
+        tried = 0L
     }
 
     /** Whether to ask the site for a song now. */
@@ -396,30 +461,70 @@ class EngineSongs(private val context: Context) : SongSource {
         val named = song.site == DjSong.Site.NAMED
         if (video) return get(if (named) find(Engine.searchVideos("$words official video", 8, s.secureDns).map { it.song(DjSong.Site.YOUTUBE) }) else song, true, dir, s.secureDns, song, onProgress)
         if (song.site == DjSong.Site.LINK) return get(song, false, dir, s.secureDns, song, onProgress)
-        suspend fun soundCloud(onProgress: (Int) -> Unit) = try {
-            get(if (song.site == DjSong.Site.SOUNDCLOUD) song else fromSoundCloud(), false, dir, s.secureDns, song, onProgress)
+        suspend fun soundCloud(progress: (Int) -> Unit) = try {
+            get(if (song.site == DjSong.Site.SOUNDCLOUD) song else fromSoundCloud(), false, dir, s.secureDns, song, progress)
         } catch (e: Exception) {
             if (e !is CancellationException) com.klipzu.app.data.Diagnostics.log("dj", "SoundCloud didn't have it: ${e.message}")
             throw e
         }
-        suspend fun youTube(onProgress: (Int) -> Unit): SongSource.Got {
+        suspend fun youTube(progress: (Int) -> Unit): SongSource.Got {
             if (!youTube.mayTry()) error(context.getString(R.string.dj_youtube_rests))
             val from = if (named || song.site == DjSong.Site.SOUNDCLOUD) fromMusic() else song
             return try {
-                get(from, false, dir, s.secureDns, song, onProgress).also { youTube.worked() }
+                get(from, false, dir, s.secureDns, song, progress).also {
+                    youTube.worked()
+                    botGated = false
+                }
             } catch (e: Exception) {
-                if (e !is CancellationException) { youTube.failed(); com.klipzu.app.data.Diagnostics.log("dj", "YouTube refused a song: ${e.message}") }
+                if (e !is CancellationException) {
+                    if (isYouTubeBotOrAuthError(e.message)) {
+                        youTube.restNow()
+                        botGated = true
+                    } else {
+                        youTube.failed()
+                    }
+                    com.klipzu.app.data.Diagnostics.log("dj", "YouTube refused a song: ${e.message}")
+                }
                 throw e
             }
         }
-        val soundCloudFirst = song.site == DjSong.Site.SOUNDCLOUD || youTube.resting
-        return firstOf(PATIENCE_MS, { moving -> val on = { p: Int -> moving(); onProgress(p) }; if (soundCloudFirst) soundCloud(on) else youTube(on) }) {
-            Log.i("KlipzuDj", "looking for the song on another site than ${if (soundCloudFirst) DjSong.Site.SOUNDCLOUD else song.site}")
-            if (soundCloudFirst) youTube(onProgress) else soundCloud(onProgress)
+        // SoundCloud-first whenever the song is already on SoundCloud OR YouTube is bot-gated/resting.
+        if (song.site == DjSong.Site.SOUNDCLOUD || youTube.resting || botGated) {
+            return try {
+                soundCloud(onProgress)
+            } catch (scErr: Exception) {
+                if (scErr is CancellationException) throw scErr
+                if (!youTube.resting && !botGated && song.site == DjSong.Site.SOUNDCLOUD) {
+                    Log.i("KlipzuDj", "SoundCloud failed, falling back to YouTube")
+                    youTube(onProgress)
+                } else {
+                    throw scErr
+                }
+            }
         }
+        // Fast YouTube -> SoundCloud failover: if YouTube returns bot-check/403/LOGIN_REQUIRED OR
+        // receives no media bytes within 7 seconds, abort YouTube immediately and switch to SoundCloud.
+        return fetchWithFailover(
+            stallTimeoutMs = YT_STALL_TIMEOUT_MS,
+            tryYouTube = { onBytes ->
+                youTube { p ->
+                    if (p > 0) onBytes()
+                    onProgress(p)
+                }
+            },
+            trySoundCloud = {
+                Log.i("KlipzuDj", "YouTube stalled or bot-gated; failing over immediately to SoundCloud")
+                soundCloud(onProgress)
+            },
+            onYouTubeBotGated = {
+                youTube.restNow()
+                botGated = true
+            },
+        )
     }
 
     override val youTubeRests get() = youTube.resting
+    override val youTubeBotGated get() = botGated
 
     /** Gets [song] and keeps it as [wanted], so it's found again the next time. */
     private suspend fun get(song: DjSong, video: Boolean, dir: File, dns: Boolean, wanted: DjSong, onProgress: (Int) -> Unit): SongSource.Got {
@@ -442,7 +547,8 @@ class EngineSongs(private val context: Context) : SongSource {
             if (song.site == DjSong.Site.YOUTUBE && !video) media.infoFile?.let { info ->
                 Engine.quickSound(song.url, info, part, dns, onProgress)?.let { return keep(it, song.title, song.artist ?: media.uploader) }
             }
-            val format = if (video) "b[height<=720][ext=mp4]/bv*[height<=720][vcodec^=avc]+ba[ext=m4a]/b[height<=720]/b" else "ba[ext=m4a]/ba/b"
+            // Prefer lightweight audio-only 128k–160k m4a/opus streams for DJ tracks instead of heavy video containers.
+            val format = if (video) "b[height<=720][ext=mp4]/bv*[height<=720][vcodec^=avc]+ba[ext=m4a]/b[height<=720]/b" else DJ_AUDIO_FORMAT
             val file = Engine.downloadSound(song.url, dns, null, media.infoFile, part, format, id) { t -> t.percent?.let { onProgress(it.toInt()) } }
                 ?: error(context.getString(R.string.dj_song_failed))
             return keep(file, if (song.site == DjSong.Site.LINK) media.title else song.title, song.artist ?: media.uploader)
@@ -457,9 +563,62 @@ class EngineSongs(private val context: Context) : SongSource {
         private val keepLock = Any()
         /** The same for every session: the site doesn't forget either. */
         private val youTube = SiteRest()
+        @Volatile private var botGated = false
         private const val SEARCH_MS = 20_000L
-        /** A song that hasn't begun to arrive by then is looked for on another site as well. */
-        private const val PATIENCE_MS = 5_000L
+        /** Lightweight audio-only stream selector (128k–160k m4a/opus) for fast DJ loads. */
+        const val DJ_AUDIO_FORMAT = "ba[abr<=160][ext=m4a]/ba[abr<=160]/ba/b"
+        /** Abort YouTube and fail over to SoundCloud if no media bytes arrive within 7 seconds. */
+        const val YT_STALL_TIMEOUT_MS = 7_000L
+        private val BOT_OR_AUTH_REGEX = Regex(
+            "bot|login_required|sign in to confirm|403|forbidden|cookies|age-?restricted|confirm you.?re not",
+            RegexOption.IGNORE_CASE,
+        )
+
+        fun isYouTubeBotOrAuthError(message: String?): Boolean =
+            !message.isNullOrBlank() && BOT_OR_AUTH_REGEX.containsMatchIn(message)
+
+        fun isYouTubeSignedIn(): Boolean =
+            runCatching { SiteCookies.isSignedIn("https://m.youtube.com") }.getOrDefault(false)
+
+        fun resetYouTubeRest() {
+            youTube.reset()
+            botGated = false
+        }
+
+        /**
+         * Attempts YouTube first; if YouTube returns a bot-check / LOGIN_REQUIRED / 403 error OR
+         * fails to receive actual media bytes within [stallTimeoutMs], immediately aborts the YouTube
+         * attempt and fails over to [trySoundCloud] without retrying YouTube.
+         */
+        suspend fun <T> fetchWithFailover(
+            stallTimeoutMs: Long = YT_STALL_TIMEOUT_MS,
+            tryYouTube: suspend (onBytesReceived: () -> Unit) -> T,
+            trySoundCloud: suspend () -> T,
+            onYouTubeBotGated: () -> Unit = {},
+        ): T = coroutineScope {
+            val gotBytes = java.util.concurrent.atomic.AtomicBoolean(false)
+            val ytJob = async {
+                runCatching { tryYouTube { gotBytes.set(true) } }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
+            val early = withTimeoutOrNull(stallTimeoutMs) { ytJob.await() }
+            if (early != null && early.isSuccess) {
+                return@coroutineScope early.getOrThrow()
+            }
+            if (early == null && gotBytes.get()) {
+                // Bytes are actively flowing: let YouTube finish cleanly.
+                val finished = ytJob.await()
+                if (finished.isSuccess) return@coroutineScope finished.getOrThrow()
+                val err = finished.exceptionOrNull()
+                if (isYouTubeBotOrAuthError(err?.message)) onYouTubeBotGated()
+                return@coroutineScope trySoundCloud()
+            }
+            // Either YouTube failed fast (e.g. bot-check / 403 / LOGIN_REQUIRED) OR stalled with 0 bytes for stallTimeoutMs.
+            val err = early?.exceptionOrNull()
+            if (isYouTubeBotOrAuthError(err?.message)) onYouTubeBotGated()
+            ytJob.cancel()
+            trySoundCloud()
+        }
 
         /**
          * What [own] gets. When it fails, or nothing moves within [patience] ms, [other] tries as well and the first
@@ -483,10 +642,98 @@ class EngineSongs(private val context: Context) : SongSource {
     }
 }
 
+/** Pipeline stages for live DJ track downloads so nothing silently hangs at 0%. */
+enum class FetchStage { SEARCHING, FETCHING_STREAM, DOWNLOADING, ANALYZING_BEATS, READY, FAILED }
+
 /** A song on its way from the internet. */
-class Coming(val song: DjSong, internal val forSet: Boolean = false) {
+class Coming(val song: DjSong, internal val forSet: Boolean = false, val video: Boolean = false) {
     var percent by mutableStateOf(0)
         internal set
+    var stage by mutableStateOf(FetchStage.SEARCHING)
+        internal set
+    var error by mutableStateOf<String?>(null)
+        internal set
+    internal var job: Job? = null
+
+    fun statusLabel(): String = when (stage) {
+        FetchStage.SEARCHING -> "Searching..."
+        FetchStage.FETCHING_STREAM -> "Fetching stream..."
+        FetchStage.DOWNLOADING -> if (percent > 0) "$percent%" else "Fetching stream..."
+        FetchStage.ANALYZING_BEATS -> "Analyzing beats..."
+        FetchStage.READY -> "Ready"
+        FetchStage.FAILED -> error?.take(48) ?: "Failed"
+    }
+}
+
+/**
+ * Strict single-track priority download lock: guarantees at most 1 download runs at a time,
+ * prioritized Deck A (0) -> Deck B (1) -> Queue (2) -> Background (3), with polite YouTube pacing.
+ */
+internal class SequentialDownloadGate(
+    private val youtubePaceMs: Long = YOUTUBE_PACE_MS,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+) {
+    private class Waiter(val priority: Int, val seq: Long, val signal: CompletableDeferred<Unit>) : Comparable<Waiter> {
+        override fun compareTo(other: Waiter): Int =
+            if (priority != other.priority) priority.compareTo(other.priority) else seq.compareTo(other.seq)
+    }
+
+    private var busy = false
+    private var seq = 0L
+    private var lastYouTubeAt = 0L
+    private val queue = PriorityQueue<Waiter>()
+
+    suspend fun <T> withPermit(priority: Int, isYouTube: Boolean, block: suspend () -> T): T {
+        val waiter: Waiter? = synchronized(this) {
+            if (!busy) {
+                busy = true
+                null
+            } else {
+                Waiter(priority, seq++, CompletableDeferred()).also { queue.add(it) }
+            }
+        }
+        if (waiter != null) {
+            try {
+                waiter.signal.await()
+            } catch (e: CancellationException) {
+                val acquired = synchronized(this) { !queue.remove(waiter) }
+                if (acquired) release()
+                throw e
+            }
+        }
+        try {
+            if (isYouTube && youtubePaceMs > 0L) {
+                val wait = synchronized(this) {
+                    val elapsed = clock() - lastYouTubeAt
+                    if (lastYouTubeAt > 0L && elapsed in 0 until youtubePaceMs) youtubePaceMs - elapsed else 0L
+                }
+                if (wait > 0L) delay(wait)
+                synchronized(this) { lastYouTubeAt = clock() }
+            }
+            return block()
+        } finally {
+            release()
+        }
+    }
+
+    private fun release() {
+        while (true) {
+            val next = synchronized(this) {
+                val n = queue.poll()
+                if (n == null) busy = false
+                n
+            } ?: return
+            if (next.signal.complete(Unit)) return
+        }
+    }
+
+    companion object {
+        const val PRIORITY_DECK_A = 0
+        const val PRIORITY_DECK_B = 1
+        const val PRIORITY_QUEUE = 2
+        const val PRIORITY_BACKGROUND = 3
+        const val YOUTUBE_PACE_MS = 600L
+    }
 }
 
 /**
@@ -502,10 +749,28 @@ class DjOnline(
     private val listen: suspend (Uri) -> TrackInfo? = mixer::listen,
     /** The same, but only as far as the first song of a set needs. */
     private val glance: suspend (Uri) -> Pair<TrackInfo, Boolean>? = mixer::glance,
+    private val youtubePaceMs: Long = SequentialDownloadGate.YOUTUBE_PACE_MS,
+    private val ytStallMs: Long = EngineSongs.YT_STALL_TIMEOUT_MS,
 ) {
     private val app = context.applicationContext
     private val dir = File(app.cacheDir, "dj_songs")
-    private val gate = Semaphore(AT_START)
+    private val gate = SequentialDownloadGate(youtubePaceMs)
+
+    /** True when the user has signed into YouTube inside Klipzu's built-in browser. */
+    var youTubeSignedIn by mutableStateOf(EngineSongs.isYouTubeSignedIn())
+        private set
+
+    /** True when YouTube is currently bot-gated or resting. */
+    val youTubeNeedsSignIn: Boolean
+        get() = !youTubeSignedIn && (source.youTubeBotGated || source.youTubeRests)
+
+    fun refreshYouTubeSession() {
+        val signedIn = EngineSongs.isYouTubeSignedIn()
+        if (signedIn && !youTubeSignedIn) {
+            EngineSongs.resetYouTubeRest()
+        }
+        youTubeSignedIn = signedIn
+    }
 
     /** Songs being fetched for Up next. */
     val coming = mutableStateListOf<Coming>()
@@ -568,7 +833,13 @@ class DjOnline(
         while (got == null) {
             while (needed()) delay(500)
             got = coroutineScope {
-                val work = async { runCatching { withTimeoutOrNull(FETCH_MS) { fetchNow(song, false, {}, true) } }.getOrNull() != null }
+                val work = async {
+                    runCatching {
+                        withTimeoutOrNull(FETCH_MS) {
+                            fetch(song, false, {}, {}, true, SequentialDownloadGate.PRIORITY_BACKGROUND)
+                        }
+                    }.getOrNull() != null
+                }
                 while (work.isActive && !needed()) delay(PREPARE_LOOK_MS)
                 if (work.isActive) { work.cancel(); null } else work.await()
             }
@@ -583,20 +854,77 @@ class DjOnline(
         return source.search(words.trim(), video, 20, early).also { if (it.any { s -> s.site != DjSong.Site.NAMED }) searches[key] = SystemClock.elapsedRealtime() to it }
     }
 
-    private suspend fun fetch(song: DjSong, video: Boolean, onProgress: (Int) -> Unit, fromSet: Boolean): DjTrack =
-        // Your own choice doesn't wait for the songs Live DJ is getting.
-        if (fromSet) gate.withPermit { fetchNow(song, video, onProgress, true) } else fetchNow(song, video, onProgress, false)
+    private suspend fun fetch(
+        song: DjSong,
+        video: Boolean,
+        onProgress: (Int) -> Unit,
+        onStage: (FetchStage) -> Unit,
+        fromSet: Boolean,
+        priority: Int,
+    ): DjTrack {
+        val isYouTube = song.site == DjSong.Site.YOUTUBE || (song.site == DjSong.Site.NAMED && !source.youTubeRests)
+        return gate.withPermit(priority, isYouTube) {
+            fetchNow(song, video, onProgress, onStage, fromSet)
+        }
+    }
 
-    private suspend fun fetchNow(song: DjSong, video: Boolean, onProgress: (Int) -> Unit, fromSet: Boolean): DjTrack {
+    private suspend fun fetchNow(
+        song: DjSong,
+        video: Boolean,
+        onProgress: (Int) -> Unit,
+        onStage: (FetchStage) -> Unit = {},
+        fromSet: Boolean,
+    ): DjTrack {
         val began = SystemClock.elapsedRealtime()
+        onStage(FetchStage.FETCHING_STREAM)
         val saved = withContext(Dispatchers.IO) {
             dir.mkdirs()
             savedFile(song, video)
                 ?.also { it.setLastModified(System.currentTimeMillis()) }
         }
-        val got = saved?.let { SongSource.Got(it, song.title, song.artist) } ?: source.fetch(song, video, dir) { p -> scope.launch { onProgress(p) } }
+        val got = saved?.let {
+            onProgress(100)
+            SongSource.Got(it, song.title, song.artist)
+        } ?: if (song.site == DjSong.Site.YOUTUBE && !video && ytStallMs > 0L) {
+            coroutineScope {
+                var gotBytes = false
+                val task = async {
+                    source.fetch(song, video, dir) { p ->
+                        if (p > 0) gotBytes = true
+                        scope.launch {
+                            if (p > 0) onStage(FetchStage.DOWNLOADING)
+                            onProgress(p)
+                        }
+                    }
+                }
+                var stalled = false
+                val guard = launch {
+                    delay(ytStallMs)
+                    if (!gotBytes && task.isActive) {
+                        stalled = true
+                        task.cancel(CancellationException("YouTube stalled at 0%"))
+                    }
+                }
+                try {
+                    task.await()
+                } catch (e: CancellationException) {
+                    if (stalled) throw IllegalStateException("YouTube stalled at 0%", e)
+                    throw e
+                } finally {
+                    guard.cancel()
+                }
+            }
+        } else {
+            source.fetch(song, video, dir) { p ->
+                scope.launch {
+                    if (p > 0) onStage(FetchStage.DOWNLOADING)
+                    onProgress(p)
+                }
+            }
+        }
         val uri = Uri.fromFile(got.file)
         val there = SystemClock.elapsedRealtime()
+        onStage(FetchStage.ANALYZING_BEATS)
         val first = if (fromSet && starting) glance(uri) else null
         val info = first?.first ?: listen(uri) ?: run {
             withContext(Dispatchers.IO) { got.file.delete() }
@@ -614,6 +942,7 @@ class DjOnline(
         }
         Log.i("KlipzuDj", "got a song from ${song.site} in ${there - began} ms${if (saved != null) " (saved before)" else ""}, listened for ${SystemClock.elapsedRealtime() - there} ms")
         tidy()
+        onStage(FetchStage.READY)
         return DjTrack(uri, got.title, got.artist, video, info, fromSet, glance = first?.second == false)
     }
 
@@ -623,16 +952,18 @@ class DjOnline(
     /** Gets [song] and puts it on deck [d]. Another choice for that deck replaces it. */
     fun load(d: Deck, song: DjSong, video: Boolean, onFailed: (String) -> Unit) {
         d.fetching?.cancel()
-        val c = Coming(song)
+        val c = Coming(song, forSet = false, video = video)
         d.coming = c
+        val priority = if (d === mixer.a) SequentialDownloadGate.PRIORITY_DECK_A else SequentialDownloadGate.PRIORITY_DECK_B
         d.fetching = scope.launch {
             try {
-                val track = fetch(song, video, { c.percent = it }, false)
+                val track = fetch(song, video, { c.percent = it }, { c.stage = it }, false, priority)
                 if (d.coming === c) { d.coming = null; mixer.load(d, track) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                val msg = e.message ?: app.getString(R.string.dj_song_failed)
                 if (d.coming === c) d.coming = null
-                onFailed(e.message ?: app.getString(R.string.dj_song_failed))
+                onFailed(msg)
             }
         }
     }
@@ -641,18 +972,45 @@ class DjOnline(
 
     /** Gets [song] for Up next, or forgets it again. */
     fun toggleNext(song: DjSong, video: Boolean, onFailed: (String) -> Unit) {
-        if (coming.removeAll { it.song.url == song.url }) return
-        val c = Coming(song)
+        val existing = coming.firstOrNull { it.song.url == song.url }
+        if (existing != null) {
+            skipComing(existing)
+            return
+        }
+        val c = Coming(song, forSet = false, video = video)
         coming += c
-        scope.launch {
+        launchComing(c, onFailed)
+    }
+
+    private fun launchComing(c: Coming, onFailed: (String) -> Unit) {
+        c.job?.cancel()
+        c.error = null
+        c.percent = 0
+        c.stage = FetchStage.SEARCHING
+        c.job = scope.launch {
             try {
-                val track = fetch(song, video, { c.percent = it }, false)
+                val track = fetch(c.song, c.video, { c.percent = it }, { c.stage = it }, false, SequentialDownloadGate.PRIORITY_QUEUE)
                 if (coming.remove(c)) mixer.enqueue(track)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (coming.remove(c)) onFailed(e.message ?: app.getString(R.string.dj_song_failed))
+                val msg = e.message ?: app.getString(R.string.dj_song_failed)
+                c.stage = FetchStage.FAILED
+                c.error = msg
+                onFailed(msg)
             }
         }
+    }
+
+    /** Retries a stalled or failed item in [coming] without hanging at 0%. */
+    fun retryComing(c: Coming, onFailed: (String) -> Unit = {}) {
+        if (c !in coming) return
+        launchComing(c, onFailed)
+    }
+
+    /** Cancels and removes a queued/downloading item from [coming]. */
+    fun skipComing(c: Coming) {
+        c.job?.cancel()
+        coming.remove(c)
     }
 
     /** Plays a set made from [words] ("80s party", an artist, a link) until you stop it. */
@@ -840,6 +1198,7 @@ class DjOnline(
         var lookedAt = 0L
         val getting = ArrayList<Job>()
         var failed = 0
+        var ytStalled = false
         var restUntil = 0L
         var rests = 0
         var chosen = false
@@ -890,15 +1249,15 @@ class DjOnline(
                 val again = (here.firstOrNull { it.second !in waiting } ?: here.firstOrNull())?.first
                 if (again != null) try {
                     // Not in line behind downloads that may never finish, and without listening to it once more.
-                    val track = played[again.url] ?: fetchNow(again, video, {}, true)
+                    val track = played[again.url] ?: fetchNow(again, video, {}, {}, true)
                     good.removeAll { it.url == again.url }
                     good += again
                     if (mixer.runningOut) { mixer.queue += track; Log.i("KlipzuDj", "a song again, for lack of others") }
                 } catch (e: Exception) { if (e is CancellationException) throw e }
             }
-            // To start, several race each other. After that a few ahead, so there's a choice of tempo, but not so many that they waste your data.
-            // The song you asked for starts, so the others wait for it.
-            while (!(starting && coming.any { it.song.url == star?.url }) && failed < GIVE_UP && now >= restUntil && pool.isNotEmpty() && getting.size < (if (starting) AT_START else 2) && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
+            // Strict single-track sequential prefetch: download strictly 1 track at a time
+            // (active Deck A first -> next Deck B -> then queued track ahead) so residential IPs aren't bot-flagged.
+            while (!(starting && coming.any { it.song.url == star?.url }) && failed < GIVE_UP && now >= restUntil && pool.isNotEmpty() && getting.isEmpty() && mixer.queue.count { it.fromSet } + getting.size < AHEAD) {
                 // Avoid queuing the same artist back-to-back or within the recent window when other artists are in the pool.
                 val busyArtists = buildSet {
                     mixer.recentArtists().forEach { add(it.lowercase()) }
@@ -908,8 +1267,8 @@ class DjOnline(
                 }
                 fun freshArtist(s: DjSong) = s.artist.isNullOrBlank() || s.artist.trim().lowercase() !in busyArtists
                 fun freshOpener(s: DjSong) = !starting || star != null || !history.isLastOpener(wish, s.title, s.artist)
-                // Not all from one site: it may be slow today, or refuse.
-                val next = if (source.youTubeRests && !video && star == null && pool.any { it.site == DjSong.Site.SOUNDCLOUD }) {
+                // Prefer SoundCloud when YouTube is resting, bot-gated, or stalled.
+                val next = if ((source.youTubeRests || source.youTubeBotGated || ytStalled) && !video && star == null && pool.any { it.site == DjSong.Site.SOUNDCLOUD }) {
                     pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD && freshArtist(it) && freshOpener(it) }
                         .takeIf { it >= 0 } ?: pool.indexOfFirst { it.site == DjSong.Site.SOUNDCLOUD }
                 } else if (unnamed >= AT_START && pool.any { it.site != DjSong.Site.NAMED }) {
@@ -918,17 +1277,23 @@ class DjOnline(
                 } else if (!starting) {
                     pool.indexOfFirst(::freshArtist).takeIf { it >= 0 } ?: 0
                 } else {
-                    pool.indexOfFirst { s -> (s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2) && freshArtist(s) && freshOpener(s) }
-                        .takeIf { it >= 0 }
-                        ?: pool.indexOfFirst { s -> s.site == DjSong.Site.NAMED || coming.count { it.forSet && it.song.site == s.site } < 2 }
+                    pool.indexOfFirst { s -> freshArtist(s) && freshOpener(s) }
+                        .takeIf { it >= 0 } ?: 0
                 }
                 if (next < 0) break
-                val c = Coming(pool.removeAt(next), true)
+                val c = Coming(pool.removeAt(next), forSet = true, video = video)
                 coming += c
-                getting += launch {
+                val priority = when {
+                    starting || mixer.a.track == null -> SequentialDownloadGate.PRIORITY_DECK_A
+                    mixer.b.track == null -> SequentialDownloadGate.PRIORITY_DECK_B
+                    else -> SequentialDownloadGate.PRIORITY_QUEUE
+                }
+                val job = launch {
                     try {
                         // One download that hangs must not keep the others waiting.
-                        val track = withTimeoutOrNull(FETCH_MS) { fetch(c.song, video, { c.percent = it }, true) } ?: error(app.getString(R.string.dj_slow_internet))
+                        val track = withTimeoutOrNull(FETCH_MS) {
+                            fetch(c.song, video, { c.percent = it }, { c.stage = it }, true, priority)
+                        } ?: error(app.getString(R.string.dj_slow_internet))
                         mixer.queue += track
                         mixer.optimizeQueue()
                         good += c.song
@@ -945,6 +1310,7 @@ class DjOnline(
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
+                        if (c.song.site == DjSong.Site.YOUTUBE) ytStalled = true
                         Log.i("KlipzuDj", "skipped ${c.song.site}: ${e.message}")
                         com.klipzu.app.data.Diagnostics.log("dj", "skipped a ${c.song.site.label} song: ${e.message}")
                         lastProblem = e.message ?: lastProblem
@@ -957,6 +1323,8 @@ class DjOnline(
                         coming.remove(c)
                     }
                 }
+                c.job = job
+                getting += job
             }
             if (failed >= GIVE_UP) {
                 // At the start you're waiting for an answer. Later the internet may only be away for a while.
