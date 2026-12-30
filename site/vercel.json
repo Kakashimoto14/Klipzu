@@ -7,13 +7,23 @@
   "cleanUrls": true,
   "rewrites": [
     { "source": "/download", "destination": "/api/download" },
-    { "source": "/download/:abi", "destination": "/api/download?abi=:abi" }
+    { "source": "/download/:abi", "destination": "/api/download?abi=:abi" },
+    { "source": "/studio", "destination": "/studio/index.html" }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
         { "key": "Content-Security-Policy", "value": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    },
+    {
+      "source": "/studio(.*)",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" },
+        { "key": "Permissions-Policy", "value": "midi=(self), microphone=(self), autoplay=(self)" },
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
       ]

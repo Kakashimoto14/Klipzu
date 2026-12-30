@@ -27,6 +27,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Optional USB-OTG MIDI controller support (Pioneer DDJ-FLX4, DDJ-200, generic MIDI). -->
+    <uses-feature android:name="android.software.midi" android:required="false" />
 
     <application
         android:name=".KlipzuApp"
@@ -135,6 +137,14 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:theme="@style/Theme.Klipzu" />
 
+        <!-- CapCut-style Multi-Clip Video Editor & Beat-Synced Auto Edit. -->
+        <activity
+            android:name=".editor.VideoEditorActivity"
+            android:exported="false"
+            android:label="@string/editor_edit_video"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Klipzu.Player" />
+
         <!-- Audio mixer for Klipzu Music: equalizer, tone, balance, presets. -->
         <activity
             android:name=".audio.MixerActivity"
@@ -145,6 +155,11 @@
 
         <service
             android:name=".download.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".editor.EditorExportService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
@@ -224,5 +239,9 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
+        <service
+            android:name=".eq.GlobalEqService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

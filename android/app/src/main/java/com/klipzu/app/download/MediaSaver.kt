@@ -255,7 +255,10 @@ object MediaSaver {
             }
             val uri = resolver.insert(collection, values) ?: error(context.getString(R.string.err_storage))
             try {
-                resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out, COPY_BUFFER_BYTES) } }
+                resolver.openOutputStream(uri)!!.use { out ->
+                    file.inputStream().use { it.copyTo(out, COPY_BUFFER_BYTES) }
+                    out.flush()
+                }
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)

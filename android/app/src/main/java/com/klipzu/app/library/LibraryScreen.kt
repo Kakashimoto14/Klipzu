@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -246,12 +247,24 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
 
     Column(Modifier.fillMaxSize()) {
         if (selected.isNotEmpty()) {
+            val visualSelected = selectedItems.filter { it.kind != LocalMedia.Kind.AUDIO }
             SelectionBar(
                 count = selectedItems.size,
                 allAudio = selectedItems.isNotEmpty() && selectedItems.all { it.kind == LocalMedia.Kind.AUDIO },
                 allFav = selectedItems.isNotEmpty() && selectedItems.all { it.uri.toString() in favorites },
+                canCombine = visualSelected.size >= 2,
                 onClose = { selected = emptySet() },
                 onSelectAll = { selected = shown.map { it.uri.toString() }.toSet() },
+                onCombine = {
+                    com.klipzu.app.editor.VideoEditorActivity.start(
+                        context,
+                        visualSelected.map { it.uri },
+                        visualSelected.map { it.mime },
+                        visualSelected.map { it.title },
+                        autoEdit = true,
+                    )
+                    selected = emptySet()
+                },
                 onShare = { Open.share(context, selectedItems.map { it.uri }, selectedItems.map { it.mime }) },
                 onFavorite = { vm.toggleFavorite(selectedItems) },
                 onPlaylist = { addingToPlaylist = selectedItems },
@@ -267,20 +280,6 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                 if (group != null) IconButton(onClick = { openGroup = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
                 if (tab != LibTab.AUDIO) IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, stringResource(R.string.search)) }
                 if (tab == LibTab.AUDIO) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.clip(CircleShape).clickable { com.klipzu.app.dj.DjStudioActivity.start(context) },
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(Icons.Rounded.Album, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(stringResource(R.string.dj_live), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1)
-                        }
-                    }
                     IconButton(onClick = { com.klipzu.app.audio.MixerActivity.start(context) }) { Icon(Icons.Rounded.GraphicEq, stringResource(R.string.mix_open)) }
                 }
                 if (tab != LibTab.AUDIO) SortMenu(sort) { sort = it }
@@ -413,6 +412,7 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                         onShare = { Open.share(context, listOf(item.uri), listOf(item.mime)) },
                         onRename = { renaming = item },
                         onTrim = { TrimActivity.start(context, item.uri, item.mime, item.title) },
+                        onEdit = { com.klipzu.app.editor.VideoEditorActivity.start(context, listOf(item.uri), listOf(item.mime), listOf(item.title)) },
                         onStudio = { com.klipzu.app.studio.StudioActivity.start(context, item.uri, item.mime, item.title) },
                         onFavorite = { vm.toggleFavorite(listOf(item)) },
                         onPlaylist = { addingToPlaylist = listOf(item) },
@@ -468,12 +468,13 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
 
 @Composable
 private fun SelectionBar(
-    count: Int, allAudio: Boolean, allFav: Boolean,
-    onClose: () -> Unit, onSelectAll: () -> Unit, onShare: () -> Unit, onFavorite: () -> Unit, onPlaylist: () -> Unit, onDelete: () -> Unit,
+    count: Int, allAudio: Boolean, allFav: Boolean, canCombine: Boolean,
+    onClose: () -> Unit, onSelectAll: () -> Unit, onCombine: () -> Unit, onShare: () -> Unit, onFavorite: () -> Unit, onPlaylist: () -> Unit, onDelete: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.s, vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.done_selecting)) }
         Text(stringResource(R.string.n_selected, count), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        if (canCombine) IconButton(onClick = onCombine) { Icon(Icons.Rounded.Movie, stringResource(R.string.editor_combine_auto_edit)) }
         IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, stringResource(R.string.select_all)) }
         IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, stringResource(R.string.share)) }
         IconButton(onClick = onFavorite) {
@@ -609,7 +610,7 @@ private fun ListRow(item: LocalMedia, selected: Boolean, favorite: Boolean, onCl
 @Composable
 private fun ItemMenu(
     item: LocalMedia, favorite: Boolean,
-    onOpenWith: () -> Unit, onShare: () -> Unit, onRename: () -> Unit, onTrim: () -> Unit, onStudio: () -> Unit, onFavorite: () -> Unit,
+    onOpenWith: () -> Unit, onShare: () -> Unit, onRename: () -> Unit, onTrim: () -> Unit, onEdit: () -> Unit, onStudio: () -> Unit, onFavorite: () -> Unit,
     onPlaylist: () -> Unit, onDetails: () -> Unit, onUnimport: () -> Unit, onDelete: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -623,6 +624,7 @@ private fun ItemMenu(
             entry(if (favorite) R.string.lib_unfavorite else R.string.lib_favorite, if (favorite) Icons.Rounded.FavoriteBorder else Icons.Rounded.Favorite, onFavorite)
             if (item.kind == LocalMedia.Kind.AUDIO) entry(R.string.playlist_add_to, Icons.AutoMirrored.Rounded.PlaylistAdd, onPlaylist)
             if (item.kind != LocalMedia.Kind.IMAGE) entry(R.string.trim, Icons.Rounded.ContentCut, onTrim)
+            if (item.kind != LocalMedia.Kind.AUDIO) entry(R.string.editor_edit_video, Icons.Rounded.Movie, onEdit)
             if (item.kind != LocalMedia.Kind.AUDIO) entry(R.string.studio_open, Icons.Rounded.AutoFixHigh, onStudio)
             if (!item.imported) entry(R.string.rename, Icons.Rounded.DriveFileRenameOutline, onRename)
             entry(R.string.details, Icons.Rounded.Info, onDetails)

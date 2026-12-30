@@ -148,17 +148,33 @@ data class DjFxParams(
     /** The song's beat, in ms, and the moment of one of its beats. Effects that move in time go by these. */
     val beat: Float = 0f,
     val beatAt: Float = 0f,
-    /** Real-time 3-band stem levels (1f = normal, 0f = muted). */
+    /** Real-time 4-stem levels (1f = normal, 0f = muted; stemMusic aliases melody for backward compatibility). */
     val stemVocal: Float = 1f,
     val stemDrum: Float = 1f,
     val stemMusic: Float = 1f,
-    /** Split-cue headphone routing: 0 = stereo normal, 1 = mono Master on Left, 2 = mono Cue/PFL on Right. */
+    val stemBass: Float = 1f,
+    val stemMelody: Float = 1f,
+    /** Legacy split-cue routing (0 = stereo, 1 = L, 2 = R) and true Pre-Fader Split Cue (Left = Master, Right = PFL). */
     val cueChannel: Int = 0,
+    val splitCue: Boolean = false,
+    val splitMasterGain: Float = 1f,
+    val splitPflGain: Float = 0f,
+    /** Auto DJ 3-band EQ carving offsets in dB (smoothed via 22 ms eqStepAlpha). */
+    val midCutDb: Float = 0f,
+    val highCutDb: Float = 0f,
+    /** Viral Live Remix: instant synthesized club drum-bed genre flip & beat-synced fader chop gate. */
+    val genreFlip: GenreFlip = GenreFlip.OFF,
+    val chopPattern: ChopPattern = ChopPattern.OFF,
+    val preDropMute: Boolean = false,
+    val deckSpeed: Float = 1f,
 ) {
     val isBypass: Boolean
         get() = unit == null && !noVoice && !orbit && !killLow && !killMid && !killHigh &&
-            cueChannel == 0 && stemVocal >= 0.99f && stemDrum >= 0.99f && stemMusic >= 0.99f &&
+            cueChannel == 0 && !splitCue &&
+            genreFlip == GenreFlip.OFF && chopPattern == ChopPattern.OFF && !preDropMute &&
+            stemVocal >= 0.99f && stemDrum >= 0.99f && stemMusic >= 0.99f && stemBass >= 0.99f && stemMelody >= 0.99f &&
             abs(low) < 0.01f && abs(mid) < 0.01f && abs(high) < 0.01f &&
+            abs(midCutDb) < 0.05f && abs(highCutDb) < 0.05f &&
             bassBoost < 0.01f && spatialWidth < 0.01f && abs(filterSweep) < 0.02f &&
             echoWet < 0.01f && flangerWet < 0.01f && reverbWet < 0.01f && bassOut < 0.01f && cut < 0.01f && abs(trim) < 0.05f
 }
@@ -187,7 +203,15 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private val volumeAlpha = 1f / (0.4f * sampleRate)
     private val sweep = DjSweep(sampleRate, channels)
     private val units = DjUnits(sampleRate)
-    private val stems = StemIsolator(sampleRate)
+    private val stems = FourStemDsp(sampleRate)
+    private val liveRemix = LiveRemixDsp(sampleRate)
+    private val remixBuf = FloatArray(2)
+
+    fun syncRemixPlayback(posMs: Long, speed: Float) = liveRemix.syncPlayback(posMs, speed)
+    fun setProducerTag(pcm: FloatArray?) = liveRemix.setTagPcm(pcm)
+    fun triggerProducerTag() = liveRemix.triggerTag()
+    private var curSplitMaster = 1f
+    private var curSplitPfl = 0f
     private val noVoiceLow = Biquad(1).apply { coefs = lowPass(170.0, 0.707, sampleRate) }
     private val noVoiceHigh = Biquad(1).apply { coefs = highPass(7_500.0, 0.707, sampleRate) }
     private var curNoVoice = 0f
@@ -241,7 +265,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     /** True once every FX smoother, filter, delay tail, and unit has settled to silence. */
     fun isIdle(p: DjFxParams): Boolean =
         p.isBypass && !sweep.on && !units.wants(p.unit) &&
-            stems.isIdle(p.stemVocal, p.stemDrum, p.stemMusic) &&
+            stems.isIdle(p.stemVocal, p.stemDrum, p.stemBass, (p.stemMelody * p.stemMusic).coerceIn(0f, 1.25f)) &&
             curEcho < 0.004f && curFlanger < 0.004f && curReverb < 0.004f &&
             curWidth < 0.004f && curCut < 0.002f && curBass < 0.004f &&
             curNoVoice < 0.004f && curOrbit < 0.004f &&
@@ -251,8 +275,8 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         if (p == applied) return
         val lowSet = if (p.killLow) -28.0 else (p.low.coerceIn(-1f, 1f) * 12.0)
         targetLowDb = lowSet + (-28.0 - lowSet) * p.bassOut.coerceIn(0f, 1f)
-        targetMidDb = if (p.killMid) -28.0 else (p.mid.coerceIn(-1f, 1f) * 12.0)
-        targetHighDb = if (p.killHigh) -28.0 else (p.high.coerceIn(-1f, 1f) * 12.0)
+        targetMidDb = if (p.killMid) -28.0 else (p.mid.coerceIn(-1f, 1f) * 12.0 + p.midCutDb.coerceIn(-18f, 6f)).coerceIn(-28.0, 12.0)
+        targetHighDb = if (p.killHigh) -28.0 else (p.high.coerceIn(-1f, 1f) * 12.0 + p.highCutDb.coerceIn(-18f, 6f)).coerceIn(-28.0, 12.0)
         if (!eqInit) {
             curLowDb = targetLowDb; curMidDb = targetMidDb; curHighDb = targetHighDb
             applyEqCoefs()
@@ -283,6 +307,7 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
         hall.reset(); echoSoftL = 0f; echoSoftR = 0f; echoDeepL = 0f; echoDeepR = 0f; curBeat = 0f
         curLowDb = 0.0; curMidDb = 0.0; curHighDb = 0.0; eqInit = false
         curEcho = 0f; curFlanger = 0f; curReverb = 0f; curWidth = 0f; curCut = 0f; curBass = 0f; curNoVoice = 0f; curOrbit = 0f
+        curSplitMaster = 1f; curSplitPfl = 0f
         limiter.reset()
     }
 
@@ -335,9 +360,13 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
 
             var l = buf[idx]
             var r = if (ch >= 2) buf[idx + 1] else l
-            // Real-time 3-band Stem Isolation (Vocals / Drums / Music) — bypassed at unity.
-            if (!stems.isIdle(p.stemVocal, p.stemDrum, p.stemMusic)) {
-                stems.next(l, r, p.stemVocal, p.stemDrum, p.stemMusic)
+            // Real-time 4-Stem Separation (Vocals / Drums / Bass / Melody) — zero-overhead bypass at unity.
+            val flipOn = p.genreFlip != GenreFlip.OFF
+            val effDrum = if (flipOn) minOf(p.stemDrum, 0.16f) else p.stemDrum
+            val effBass = if (flipOn) minOf(p.stemBass, 0.14f) else p.stemBass
+            val melGain = (p.stemMelody * p.stemMusic).coerceIn(0f, 1.25f)
+            if (!stems.isIdle(p.stemVocal, effDrum, effBass, melGain)) {
+                stems.next(l, r, p.stemVocal, effDrum, effBass, melGain)
                 l = stems.l
                 r = stems.r
             }
@@ -362,21 +391,22 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
                 r = midSig - sideSig
             }
 
-            // 3. Beat-Synced Stereo Quadrature Jet Flanger (90° L/R phase offset for wide club jet)
+            // 3. Beat-Synced Stereo Quadrature Jet Flanger (musical club blend, max wet <= 0.55f, zero tin-can comb harshness)
             if (curFlanger > 0.005f) {
+                val effWet = curFlanger.coerceAtMost(0.55f)
                 val lfoL = 0.5 + 0.5 * sin(flangerPhase)
                 val lfoR = 0.5 + 0.5 * cos(flangerPhase)
                 flangerPhase += flangerInc
                 if (flangerPhase > 2.0 * PI) flangerPhase -= 2.0 * PI
-                val fromL = flangerIdx - (sampleRate * (0.0005 + lfoL * lfoL * 0.0068)).toFloat()
-                val fromR = flangerIdx - (sampleRate * (0.0005 + lfoR * lfoR * 0.0068)).toFloat()
+                val fromL = flangerIdx - (sampleRate * (0.0008 + lfoL * lfoL * 0.0058)).toFloat()
+                val fromR = flangerIdx - (sampleRate * (0.0008 + lfoR * lfoR * 0.0058)).toFloat()
                 val jetL = between(flangerL, fromL)
                 val jetR = between(flangerR, fromR)
-                val fb = curFlanger * 0.72f
+                val fb = effWet * 0.52f
                 flangerL[flangerIdx] = kotlin.math.tanh((l + jetL * fb).toDouble()).toFloat()
                 flangerR[flangerIdx] = kotlin.math.tanh((r + jetR * fb).toDouble()).toFloat()
-                l = l * (1f - curFlanger * 0.42f) + jetL * (curFlanger * 0.58f)
-                r = r * (1f - curFlanger * 0.42f) + jetR * (curFlanger * 0.58f)
+                l = l * (1f - effWet * 0.45f) + jetL * effWet
+                r = r * (1f - effWet * 0.45f) + jetR * effWet
                 flangerIdx = (flangerIdx + 1) % flangerBufSize
             }
 
@@ -431,8 +461,14 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             val gain = limiter.next(if (ch >= 2) max(abs(l), abs(r)) else abs(l))
             var outL = l * gain
             var outR = r * gain
-            // 8. Split-Cue Headphone Routing (1 = mono Master on Left, 2 = mono Cue/PFL on Right)
-            if (ch >= 2 && p.cueChannel != 0) {
+            // 8. True Pre-Fader Split-Cue Headphone Routing (Left = Master Mix, Right = Pre-Fader Cue/PFL)
+            if (ch >= 2 && p.splitCue) {
+                curSplitMaster += (p.splitMasterGain.coerceIn(0f, 1.2f) - curSplitMaster) * smoothAlpha
+                curSplitPfl += (p.splitPflGain.coerceIn(0f, 1.2f) - curSplitPfl) * smoothAlpha
+                val mono = 0.5f * (outL + outR)
+                outL = mono * curSplitMaster
+                outR = mono * curSplitPfl
+            } else if (ch >= 2 && p.cueChannel != 0) {
                 val mono = 0.5f * (outL + outR)
                 if (p.cueChannel == 1) { outL = mono; outR = 0f }
                 else if (p.cueChannel == 2) { outL = 0f; outR = mono }
@@ -540,6 +576,15 @@ class DjAudioProcessor : BaseAudioProcessor() {
     fun stopLoop() = looper.stop()
 
     fun clearLoop() = looper.clear()
+
+    @Volatile private var pendingTagPcm: FloatArray? = null
+    fun syncRemixPlayback(posMs: Long, speed: Float) { dsp?.syncRemixPlayback(posMs, speed) }
+    fun setProducerTag(pcm: FloatArray?) { pendingTagPcm = pcm; dsp?.setProducerTag(pcm) }
+    fun triggerProducerTag() {
+        val d = dsp ?: return
+        pendingTagPcm?.let { d.setProducerTag(it) }
+        d.triggerProducerTag()
+    }
 
     /** A hand on the record: grab it, move it [ms] of song from where you grabbed it, let it go. False when nothing plays. */
     fun grab(): Boolean = vinyl?.also { it.grab() } != null
@@ -873,6 +918,9 @@ class PartyMicRouter(
     private val _speaking = MutableStateFlow(false)
     val speaking: StateFlow<Boolean> = _speaking
 
+    private val _duckGain = MutableStateFlow(1f)
+    val duckGain: StateFlow<Float> = _duckGain
+
     /** Whether you hear yourself. Off, your voice is still recorded, and there's nothing to howl. */
     @Volatile var hear: Boolean = true
     /** Where your voice comes out, or null for where Android plays the music. */
@@ -885,6 +933,8 @@ class PartyMicRouter(
     @Volatile var micHall: Float = MicStyle.BIG.hall
     @Volatile var style: MicStyle = MicStyle.BIG
         private set
+    @Volatile var micPreset: MicPreset = MicPreset.CLEAN
+    @Volatile var micAutoDuck: Boolean = true
     /** Higher or lower, in half steps, and bigger or smaller, -1f..1f. */
     @Volatile var micPitch: Float = 0f
     @Volatile var micSize: Float = 0f
@@ -1057,6 +1107,8 @@ class PartyMicRouter(
             val chunk = ShortArray(256)
             val heard = FloatArray(chunk.size)
             val voice = DjVoice(sampleRate)
+            val presetDsp = MicPresetDsp(sampleRate)
+            val duckEnv = MicDuckEnvelope(sampleRate)
             var playsOn: AudioDeviceInfo? = null
             var heardNow = true
             var quietHold = 0
@@ -1076,10 +1128,12 @@ class PartyMicRouter(
                     val beat = beatMs
                     val pitch = micPitch.coerceIn(-12f, 12f)
                     val size = micSize.coerceIn(-1f, 1f)
+                    val preset = micPreset
                     var sumSq = 0.0
                     for (i in 0 until n) {
                         val dry = (chunk[i].toFloat() / 32768f) * gain
-                        val outF = voice.next(dry, kind, echo, hall, beat, pitch, size).coerceIn(-0.96f, 0.96f)
+                        val fxVoice = voice.next(dry, kind, echo, hall, beat, pitch, size)
+                        val outF = presetDsp.next(fxVoice, preset, beat).coerceIn(-0.96f, 0.96f)
                         sumSq += (dry * dry).toDouble()
                         heard[i] = outF
                         chunk[i] = (outF * Short.MAX_VALUE).toInt().toShort()
@@ -1099,6 +1153,7 @@ class PartyMicRouter(
                         quietHold--
                         if (quietHold == 0) _speaking.value = false
                     }
+                    _duckGain.value = if (micAutoDuck) duckEnv.stepBlock(_speaking.value, n) else 1f
                     onPcm(heard, n, sampleRate)
                     voiceOn.let { if (it !== playsOn) { playsOn = it; runCatching { player.setPreferredDevice(it) } } }
                     if (hear != heardNow) {
@@ -1112,6 +1167,7 @@ class PartyMicRouter(
             } finally {
                 _micLevel.value = 0f
                 _speaking.value = false
+                _duckGain.value = 1f
                 if (activeRecorder === recorder) activeRecorder = null
                 runCatching { recorder.stop() }
                 runCatching { recorder.release() }
@@ -1141,6 +1197,7 @@ class PartyMicRouter(
         }
         _micLevel.value = 0f
         _speaking.value = false
+        _duckGain.value = 1f
         hangUp()
     }
 

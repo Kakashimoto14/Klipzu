@@ -164,12 +164,17 @@ internal class DjBrain(var random: Random = Random.Default) {
         val phaseLocked: Boolean = true,
         val together: Boolean = true,
         val keyLock: Boolean = true,
+        val deckBEarlyVocal: Boolean = false,
+        val deckBDropReady: Boolean = false,
+        val phaseErrMs: Float = 0f,
+        val remixMode: Boolean = false,
     )
 
     /** At most 1 build-up FX and at most 1 Beat-1 drop impact per transition (never stacked). */
     data class TransitionPads(val buildUp: Pad?, val dropImpact: Pad?)
 
     var energy = DjEnergy.SKILLED
+    var persona = DjPersona.CLUB_RESIDENT
     private val wild get() = energy == DjEnergy.AGGRESSIVE
     private val smooth get() = energy == DjEnergy.SMOOTH
 
@@ -406,7 +411,12 @@ internal class DjBrain(var random: Random = Random.Default) {
         }
         val windowMs = (mixOutMs - mixInMs).coerceAtLeast(0f)
         val bpm = if (parts.beat > 0f) 60_000f / parts.beat else 120f
-        val stepBeats = if (bpm < 95f || windowMs <= 75_000f) 16 else SongParts.PHRASE
+        // Aggressive mode and BATTLE_3STYLE / PINOY_FIESTA / WORKOUT check tighter 16-beat (or 8-beat on fast drops) turnarounds.
+        val stepBeats = when {
+            mode == DjEnergy.AGGRESSIVE && persona.allowTurntablistTricks -> 16
+            bpm < 95f || windowMs <= 75_000f -> 16
+            else -> SongParts.PHRASE
+        }
         val allBars = parts.turnaroundBars(mixInMs, mixOutMs, stepBeats)
         if (allBars.isEmpty()) return PerformanceScript(mixInMs, mixOutMs, mode, emptyList())
 
@@ -422,12 +432,12 @@ internal class DjBrain(var random: Random = Random.Default) {
 
         val targetCount = when (mode) {
             DjEnergy.SKILLED -> (windowMs / 50_000f).toInt().coerceIn(1, 3)
-            DjEnergy.AGGRESSIVE -> (windowMs / 22_000f).toInt().coerceIn(2, 5)
+            DjEnergy.AGGRESSIVE -> (windowMs / if (persona.allowTurntablistTricks) 18_000f else 22_000f).toInt().coerceIn(2, 5)
             DjEnergy.SMOOTH -> 0
         }
         val minSpacingMs = when (mode) {
             DjEnergy.SKILLED -> (windowMs / (targetCount + 1.2f)).coerceIn(26_000f, 48_000f)
-            DjEnergy.AGGRESSIVE -> (windowMs / (targetCount + 1.15f)).coerceIn(10_500f, 24_000f)
+            DjEnergy.AGGRESSIVE -> (windowMs / (targetCount + 1.15f)).coerceIn(9_500f, 22_000f)
             DjEnergy.SMOOTH -> 60_000f
         }
 
@@ -447,7 +457,7 @@ internal class DjBrain(var random: Random = Random.Default) {
         val accentCapMs = minOf((32f * parts.beat).toLong(), AGGRESSIVE_ACCENT_CAP_MS)
 
         for (bar in chosenBars) {
-            val pocketSafe = bar.event == MusicalEvent.INSTRUMENTAL_POCKET && parts.beatSure >= MIN_POCKET_BEAT_SURE
+            val pocketSafe = bar.event == MusicalEvent.INSTRUMENTAL_POCKET && parts.beatSure >= MIN_POCKET_BEAT_SURE && !persona.vocalProtectionStrict
             val candidates: List<Trick> = when (mode) {
                 DjEnergy.SKILLED -> when {
                     bar.event == MusicalEvent.VOCAL_END -> listOf(Trick.DUB_ECHO)
@@ -456,8 +466,10 @@ internal class DjBrain(var random: Random = Random.Default) {
                     else -> listOf(Trick.BASS_CUT, Trick.SWEEP, Trick.DUB_ECHO, Trick.DRUMS)
                 }
                 DjEnergy.AGGRESSIVE -> when {
+                    persona == DjPersona.RNB_SELECTOR -> listOf(Trick.DUB_ECHO, Trick.SWEEP, Trick.BASS_CUT, Trick.ECHO)
                     bar.event == MusicalEvent.PRE_DROP -> buildList {
                         if (bar.hasVocalBeforeBeat1) add(Trick.ACAPELLA_FLASH)
+                        if (persona.allowTurntablistTricks) add(Trick.SCRATCH)
                         add(Trick.BASS_CUT)
                         add(Trick.SWEEP)
                         add(Trick.RISE)
@@ -548,11 +560,14 @@ internal class DjBrain(var random: Random = Random.Default) {
             ctx.deckAVocal && !ctx.deckBVocal &&
             ctx.phaseLocked && ctx.together
 
-        val canBeatmatch = ctx.together && minBeatSure >= MIN_BEAT_SURE && bpmAbs <= 0.06f
+        val bankAMaxBpm = if (ctx.keyLock) 0.08f else 0.06f
+        val canBeatmatch = ctx.together && minBeatSure >= MIN_BEAT_SURE && bpmAbs <= bankAMaxBpm
         val keysClash = ctx.keyCompat >= 3
         val canScratchCut = !calm && !ctx.deckAVocal && minBeatSure >= MIN_MASHUP_BEAT_SURE && canBeatmatch
-        // TEMPO_RAMP_BRIDGE is strictly gated on Key Lock ON + moderate 6%-14% BPM gap + confident beatgrid.
-        val canTempoRamp = !calm && ctx.keyLock && minBeatSure >= 0.60f && bpmAbs in 0.06f..0.14f && !keysClash
+        // TEMPO_RAMP_BRIDGE is strictly gated on Key Lock ON + moderate 8%-14% BPM gap + confident beatgrid.
+        val canTempoRamp = !calm && ctx.keyLock && minBeatSure >= 0.60f && bpmAbs in bankAMaxBpm..0.14f && !keysClash
+        val canAcapellaEcho = !calm && ctx.deckAVocal && !ctx.deckBVocal && canBeatmatch && !keysClash
+        val viralEnabled = !calm && (ctx.remixMode || persona == DjPersona.BATTLE_3STYLE || persona == DjPersona.PINOY_FIESTA)
 
         val prevSnapshot = recentMixes.toList()
         val (bank, candidates, reason) = when {
@@ -571,8 +586,16 @@ internal class DjBrain(var random: Random = Random.Default) {
                     DjEnergy.SKILLED -> buildList {
                         add(Mix.WORD_ECHO_OUT); add(Mix.WASH_OUT); add(Mix.LOOP_ROLL_DROP); add(Mix.STOP)
                         if (canTempoRamp) add(Mix.TEMPO_RAMP_BRIDGE)
+                        if (viralEnabled) {
+                            add(Mix.SYLLABLE_STUTTER_SWITCH)
+                            add(Mix.STUTTER_ESCALATE_BREATH_DROP)
+                        }
                     }
                     DjEnergy.AGGRESSIVE -> buildList {
+                        if (viralEnabled) {
+                            add(Mix.SYLLABLE_STUTTER_SWITCH)
+                            add(Mix.STUTTER_ESCALATE_BREATH_DROP)
+                        }
                         add(Mix.WORD_ECHO_OUT); add(Mix.WASH_OUT); add(Mix.LOOP_ROLL_DROP); add(Mix.STOP); add(Mix.SPIN)
                         if (canTempoRamp) add(Mix.TEMPO_RAMP_BRIDGE)
                     }
@@ -583,18 +606,39 @@ internal class DjBrain(var random: Random = Random.Default) {
                 val r = "KEY_CLASH"
                 val list = when (energy) {
                     DjEnergy.SMOOTH -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT)
-                    DjEnergy.SKILLED -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.LOOP_ROLL_DROP, Mix.STOP)
-                    DjEnergy.AGGRESSIVE -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.LOOP_ROLL_DROP, Mix.STOP, Mix.SPIN)
+                    DjEnergy.SKILLED -> buildList {
+                        add(Mix.WORD_ECHO_OUT); add(Mix.WASH_OUT); add(Mix.LOOP_ROLL_DROP); add(Mix.STOP)
+                        if (viralEnabled) add(Mix.SYLLABLE_STUTTER_SWITCH)
+                    }
+                    DjEnergy.AGGRESSIVE -> buildList {
+                        if (viralEnabled) {
+                            add(Mix.SYLLABLE_STUTTER_SWITCH)
+                            add(Mix.STUTTER_ESCALATE_BREATH_DROP)
+                        }
+                        add(Mix.WORD_ECHO_OUT); add(Mix.WASH_OUT); add(Mix.LOOP_ROLL_DROP); add(Mix.STOP); add(Mix.SPIN)
+                    }
                 }
                 Triple("OPEN_FORMAT", list, r)
             }
             else -> when (energy) {
-                DjEnergy.SMOOTH -> Triple("BEATMATCHED", listOf(Mix.BLEND, Mix.FILTER), "SMOOTH_LOCKED")
+                DjEnergy.SMOOTH -> Triple(
+                    "BEATMATCHED",
+                    buildList {
+                        add(Mix.BLEND)
+                        add(Mix.FILTER)
+                        if (ctx.deckBEarlyVocal) add(Mix.INTRO_LOOP_BLEND)
+                    },
+                    if (ctx.deckBEarlyVocal) "SMOOTH_INTRO_LOOP" else "SMOOTH_LOCKED",
+                )
                 DjEnergy.SKILLED -> Triple(
                     "BEATMATCHED",
                     buildList {
                         add(Mix.BLEND)
                         add(Mix.FILTER)
+                        if (ctx.deckBEarlyVocal) add(Mix.INTRO_LOOP_BLEND)
+                        if (ctx.deckBDropReady) add(Mix.RUNNING_DROP_SWAP)
+                        if (canAcapellaEcho) add(Mix.ACAPELLA_ECHO_OUT)
+                        if (viralEnabled) add(Mix.HOOK_TEASE_MASHUP)
                         add(Mix.WORD_ECHO_OUT)
                         if (canMashup) add(Mix.MASHUP_DROP)
                     },
@@ -603,7 +647,16 @@ internal class DjBrain(var random: Random = Random.Default) {
                 DjEnergy.AGGRESSIVE -> Triple(
                     "BEATMATCHED",
                     buildList {
+                        if (viralEnabled) {
+                            add(Mix.HOOK_TEASE_MASHUP)
+                            add(Mix.STUTTER_ESCALATE_BREATH_DROP)
+                            add(Mix.SYLLABLE_STUTTER_SWITCH)
+                        }
                         if (canMashup) add(Mix.MASHUP_DROP)
+                        if (ctx.deckBDropReady) add(Mix.RUNNING_DROP_SWAP)
+                        if (canAcapellaEcho) add(Mix.ACAPELLA_ECHO_OUT)
+                        if (ctx.deckBEarlyVocal) add(Mix.INTRO_LOOP_BLEND)
+                        if (persona == DjPersona.BATTLE_3STYLE || (ctx.deckBDropReady && !ctx.deckAVocal)) add(Mix.TONE_PLAY)
                         add(Mix.BUILD)
                         add(Mix.DROP_SWAP)
                         if (canScratchCut) {
@@ -612,16 +665,26 @@ internal class DjBrain(var random: Random = Random.Default) {
                         }
                         add(Mix.WORD_ECHO_OUT)
                     },
-                    if (canMashup) "ALL_5_GATES_PASS" else if (canScratchCut) "INSTRUMENTAL_CUT_READY" else "AGGRESSIVE_LOCKED",
+                    if (viralEnabled) "VIRAL_REMIX_ACTIVE" else if (canMashup) "ALL_5_GATES_PASS" else if (canScratchCut) "INSTRUMENTAL_CUT_READY" else "AGGRESSIVE_LOCKED",
                 )
             }
         }
 
-        val pool = candidates.filter { it !in recentMixes }
+        // Persona-tailored playbook preference (still strictly respecting Bank A/B compatibility gates).
+        val personaPreferred = when (persona) {
+            DjPersona.CLUB_RESIDENT -> candidates.filter { it in setOf(Mix.BLEND, Mix.FILTER, Mix.INTRO_LOOP_BLEND, Mix.RUNNING_DROP_SWAP, Mix.BUILD, Mix.WORD_ECHO_OUT) }
+            DjPersona.BATTLE_3STYLE -> candidates.filter { it in setOf(Mix.SYLLABLE_STUTTER_SWITCH, Mix.STUTTER_ESCALATE_BREATH_DROP, Mix.HOOK_TEASE_MASHUP, Mix.TONE_PLAY, Mix.SCRATCH, Mix.CHOP, Mix.DROP_SWAP, Mix.LOOP_ROLL_DROP, Mix.SPIN) }
+            DjPersona.RNB_SELECTOR -> candidates.filter { it in setOf(Mix.ACAPELLA_ECHO_OUT, Mix.WORD_ECHO_OUT, Mix.BLEND, Mix.INTRO_LOOP_BLEND, Mix.FILTER) }
+            DjPersona.PINOY_FIESTA -> candidates.filter { it in setOf(Mix.HOOK_TEASE_MASHUP, Mix.STUTTER_ESCALATE_BREATH_DROP, Mix.SYLLABLE_STUTTER_SWITCH, Mix.BUILD, Mix.DROP_SWAP, Mix.LOOP_ROLL_DROP, Mix.TEMPO_RAMP_BRIDGE, Mix.RUNNING_DROP_SWAP) }
+            DjPersona.WORKOUT_ESCALATOR -> candidates.filter { it in setOf(Mix.RUNNING_DROP_SWAP, Mix.BUILD, Mix.DROP_SWAP, Mix.TEMPO_RAMP_BRIDGE, Mix.BLEND) }
+        }.ifEmpty { candidates }
+        val pool = personaPreferred.filter { it !in recentMixes }
+            .ifEmpty { candidates.filter { it !in recentMixes } }
             .ifEmpty { candidates.filter { it != recentMixes.lastOrNull() } }
             .ifEmpty { candidates }
         val chosen = weightedPick(pool, ::mixWeight).also(::rememberMix)
-        lastTransitionTrace = "TRANSITION bank=$bank playbook=$chosen mode=$energy reason=$reason prev=$prevSnapshot"
+        val diag = "beatSureA=${"%.2f".format(ctx.beatSureA)} beatSureB=${"%.2f".format(ctx.beatSureB)} phaseErr=${"%.1f".format(ctx.phaseErrMs)}ms bpmDelta=${"%.1f".format(bpmAbs * 100f)}% keyCompat=${ctx.keyCompat} persona=$persona"
+        lastTransitionTrace = "TRANSITION bank=$bank playbook=$chosen mode=$energy reason=$reason $diag prev=$prevSnapshot"
         return chosen
     }
 
@@ -701,9 +764,63 @@ internal class DjBrain(var random: Random = Random.Default) {
     }
 }
 
+/** 5 selectable Auto DJ Personas shaping transition playbooks, trick density, and set energy arc. */
+enum class DjPersona(
+    val title: String,
+    /** Preferred mix window length in beats. */
+    val preferredMixBeats: Int,
+    /** Strictly avoids overlapping vocals or abrasive tricks over singing. */
+    val vocalProtectionStrict: Boolean,
+    /** Skips sleepy intros/breakdowns aggressively for zero-dead-air momentum. */
+    val skipSleepyIntros: Boolean,
+    /** Actively schedules turntablist mid-track stabs, scratches, and loop cuts. */
+    val allowTurntablistTricks: Boolean,
+    /** Whether hype airhorns / shout pads fit this selector's style. */
+    val allowAirhorns: Boolean,
+    /** Target hook-to-hook span cap in ms when Aggressive mode is active (0 = use user SongLength). */
+    val aggressiveHookSpanMs: Long,
+) {
+    CLUB_RESIDENT("Club Resident", preferredMixBeats = 32, vocalProtectionStrict = true, skipSleepyIntros = false, allowTurntablistTricks = false, allowAirhorns = false, aggressiveHookSpanMs = 75_000L),
+    BATTLE_3STYLE("3Style Battle", preferredMixBeats = 16, vocalProtectionStrict = false, skipSleepyIntros = true, allowTurntablistTricks = true, allowAirhorns = true, aggressiveHookSpanMs = 55_000L),
+    RNB_SELECTOR("90s/00s R&B", preferredMixBeats = 16, vocalProtectionStrict = true, skipSleepyIntros = false, allowTurntablistTricks = false, allowAirhorns = false, aggressiveHookSpanMs = 70_000L),
+    PINOY_FIESTA("Pinoy Fiesta", preferredMixBeats = 16, vocalProtectionStrict = false, skipSleepyIntros = true, allowTurntablistTricks = true, allowAirhorns = true, aggressiveHookSpanMs = 60_000L),
+    WORKOUT_ESCALATOR("Workout", preferredMixBeats = 8, vocalProtectionStrict = false, skipSleepyIntros = true, allowTurntablistTricks = false, allowAirhorns = false, aggressiveHookSpanMs = 55_000L),
+}
+
+/**
+ * Full-set Energy Arc pacing (`Warm-Up -> Build -> Peak Hour -> Groove Reset -> Finale`)
+ * guiding target energy and BPM direction across multi-song sessions.
+ */
+object EnergyArc {
+    enum class Stage(val targetEnergy: Float, val wantBpmClimb: Boolean) {
+        WARM_UP(0.55f, true),
+        BUILD(0.72f, true),
+        PEAK_HOUR(0.90f, false),
+        GROOVE_RESET(0.65f, false),
+        FINALE(0.94f, true),
+    }
+
+    fun stage(playedCount: Int, persona: DjPersona = DjPersona.CLUB_RESIDENT): Stage {
+        if (persona == DjPersona.WORKOUT_ESCALATOR) {
+            return when {
+                playedCount < 2 -> Stage.BUILD
+                playedCount < 6 -> Stage.PEAK_HOUR
+                else -> Stage.FINALE
+            }
+        }
+        return when (playedCount.coerceAtLeast(0) % 10) {
+            0, 1 -> Stage.WARM_UP
+            2, 3 -> Stage.BUILD
+            4, 5, 6 -> Stage.PEAK_HOUR
+            7 -> Stage.GROOVE_RESET
+            else -> Stage.FINALE
+        }
+    }
+}
+
 /**
  * Lookahead Setlist Optimizer: orders unpinned Auto DJ / Live DJ candidate tracks into a smooth harmonic &
- * tempo-staircase chain with 3-track artist cooldown, cross-session freshness bias, and energy-wave pacing.
+ * tempo-staircase chain with 3-track artist cooldown, cross-session freshness bias, and EnergyArc + Persona pacing.
  */
 internal object SetlistOptimizer {
     data class Item<T>(
@@ -729,12 +846,16 @@ internal object SetlistOptimizer {
         to: Item<*>,
         history: List<String>,
         wantLift: Boolean,
+        stage: EnergyArc.Stage,
+        persona: DjPersona,
     ): Float {
         val tempo = if (from.bpm > 0f && to.bpm > 0f) DjMath.syncSpeed(from.bpm, to.bpm) - 1f else null
         val compat = DjKey.compatibility(from.key, to.key)
         val dist = DjKey.camelotDistance(from.key, to.key)
         val recency = recencyOf(to.artist, history)
         val lift = to.energy - from.energy
+        val arcDelta = kotlin.math.abs(to.energy - stage.targetEnergy) * 0.04f
+        val workoutPenalty = if (persona == DjPersona.WORKOUT_ESCALATOR && from.bpm > 0f && to.bpm > 0f && to.bpm < from.bpm - 1f) 0.14f else 0f
         return DjBrain.step(
             tempo = tempo,
             keyFits = compat <= 1,
@@ -746,7 +867,7 @@ internal object SetlistOptimizer {
             camelotDist = dist,
             artistRecency = recency,
             recencyPenalty = to.recencyPenalty,
-        )
+        ) + arcDelta + workoutPenalty
     }
 
     /**
@@ -759,6 +880,7 @@ internal object SetlistOptimizer {
         recentArtists: List<String> = emptyList(),
         playedCount: Int = 0,
         lookahead: Int = 5,
+        persona: DjPersona = DjPersona.CLUB_RESIDENT,
     ): List<T> {
         if (candidates.size <= 1) return candidates.map { it.value }
         val remaining = candidates.toMutableList()
@@ -770,18 +892,20 @@ internal object SetlistOptimizer {
         }
         var stepIdx = playedCount
         while (remaining.isNotEmpty()) {
-            val wantLift = stepIdx % 5 != 4
-            val nextWantLift = (stepIdx + 1) % 5 != 4
+            val stage = EnergyArc.stage(stepIdx, persona)
+            val nextStage = EnergyArc.stage(stepIdx + 1, persona)
+            val wantLift = stage != EnergyArc.Stage.GROOVE_RESET
+            val nextWantLift = nextStage != EnergyArc.Stage.GROOVE_RESET
             val bestIdx = remaining.indices.minBy { i ->
                 val cand = remaining[i]
-                val c1 = pairCost(current, cand, artistHistory, wantLift)
+                val c1 = pairCost(current, cand, artistHistory, wantLift, stage, persona)
                 if (remaining.size == 1 || ordered.size >= lookahead) c1
                 else {
                     val nextHist = cand.artist?.trim()?.takeIf { it.isNotEmpty() }?.let { artistHistory + it } ?: artistHistory
                     var bestNext = Float.MAX_VALUE
                     for (j in remaining.indices) {
                         if (j == i) continue
-                        val c2 = pairCost(cand, remaining[j], nextHist, nextWantLift)
+                        val c2 = pairCost(cand, remaining[j], nextHist, nextWantLift, nextStage, persona)
                         if (c2 < bestNext) bestNext = c2
                     }
                     c1 + 0.45f * bestNext

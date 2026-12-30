@@ -133,6 +133,8 @@ object MusicPlayer {
     }
 
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } } }
+
+    fun pause() { controller?.pause() }
     fun next() { controller?.seekToNext() }
     fun previous() { controller?.seekToPrevious() }
     fun seekTo(ms: Long) { controller?.seekTo(ms.coerceAtLeast(0L)) }

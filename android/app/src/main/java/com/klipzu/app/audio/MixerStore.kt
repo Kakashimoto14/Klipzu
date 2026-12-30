@@ -52,22 +52,18 @@ object Presets {
     private fun p(id: String, vararg b: Float, bass: Float = 0f, treble: Float = 0f, vocal: Float = 0f) =
         MixerPreset(id, id, b.toList(), bass, treble, vocal, builtIn = true, about = id)
 
-    //                    31   62  125  250  500   1k   2k   4k   8k  16k
+    //                     31     62    125    250    500     1k     2k     4k     8k    16k
     val builtIn = listOf(
-        p(FLAT,          0f,  0f,  0f,  0f,  0f,  0f,  0f,  0f,  0f,  0f),
-        p("bass",        5f,  4f,  3f,  1f,  0f,  0f,  0f,  0f,  0f,  0f),
-        p("deep_bass",   5f,  4f,  2f,  0f, -1f,  0f,  0f,  0f,  0f,  0f, bass = 2f),
-        p("balanced",    2f,  1.5f, 1f, 0f, -0.5f, 0f, 0.5f, 1f, 1.5f, 1f),
-        p("vocal",      -2f, -1f,  0f,  1f,  2f,  3f,  3f,  2f,  0f, -1f),
-        p("speech",     -6f, -4f, -2f,  0f,  1f,  3f,  4f,  3f,  0f, -2f, vocal = 0.5f),
-        p("acoustic",    2f,  2f,  1f,  0f,  1f,  1f,  2f,  2f,  1.5f, 1f),
-        p("classical",   3f,  2f,  1f,  0f,  0f,  0f, -1f,  0f,  2f,  3f),
-        p("jazz",        2f,  2f,  1f,  1.5f, -1f, -1f, 0f,  1f,  2f,  2f),
-        p("rock",        4f,  3f,  1f, -1f, -2f,  0f,  2f,  3f,  3f,  3f),
-        p("pop",        -1f,  1f,  2f,  3f,  2f,  0f, -1f, -1f,  1f,  1f),
-        p("electronic",  5f,  4f,  1f,  0f, -2f,  1f,  0f,  1f,  4f,  4f),
-        p("hiphop",      5f,  4f,  2f,  2f, -1f, -1f,  1f,  0f,  1f,  2f),
-        p("treble",      0f,  0f,  0f,  0f,  0f,  1f,  2f,  3f,  4f,  4f),
+        p(FLAT,            0f,    0f,    0f,    0f,    0f,    0f,    0f,    0f,    0f,    0f),
+        p("deep_bass",   4.5f,  4.0f,  2.0f, -1.5f, -0.5f,    0f,    0f,  0.5f,  1.5f,  1.5f),
+        p("rnb",         1.5f,  3.0f,  2.0f, -1.0f,    0f,    0f,    0f,  1.0f,  1.5f,  2.0f),
+        p("vocal",      -0.5f,    0f,    0f, -1.5f,    0f,  0.5f,  1.0f,  2.0f,  1.5f,  0.5f),
+        p("hiphop",      5.0f,  4.0f,  1.5f, -1.0f, -0.5f,    0f,  0.5f,  1.0f,  2.5f,  2.0f),
+        p("electronic",  4.5f,  3.5f,  1.0f, -1.5f, -1.0f,    0f,  0.5f,  1.5f,  3.0f,  3.0f),
+        p("rock",        2.5f,  2.0f,  1.0f, -1.0f, -0.5f,  0.5f,  1.0f,  2.0f,  2.0f,  1.5f),
+        p("acoustic",    1.5f,  2.0f,  1.5f, -0.5f,    0f,    0f,  0.5f,  1.0f,  1.5f,  1.0f),
+        p("late_night",  3.0f,  2.5f,  1.0f, -0.5f,    0f,    0f,    0f,  0.5f,  2.0f,  2.5f),
+        p("phone_spk",  -3.5f, -2.0f,  1.0f, -1.0f,  0.5f,  0.5f,  1.0f,  2.0f,  1.5f,  0.5f),
     )
 
     fun flat(): MixerPreset = builtIn.first()

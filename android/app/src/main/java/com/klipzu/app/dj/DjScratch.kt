@@ -84,9 +84,24 @@ internal object DjScratch {
     val TEAR = listOf(Stroke(0.5f, 1f), Stroke(0.2f, 0.5f), Stroke(0.1f, 0.5f), Stroke(0.2f, 0f))
     /** Let go right on the beat and brought back unheard. Half a beat. */
     val STAB = listOf(Stroke(0.32f, 1f, loose = true), Stroke(0.18f, 0f, all))
+    /** Forward push with motor release, muted pull-back — lands cleanly on Beat 1. */
+    val FORWARD_RELEASE = listOf(Stroke(0.5f, 1f, loose = true), Stroke(0.5f, 0f, all))
     /** Tiny, very fast moves. */
     val SCRIBBLE = List(4) { listOf(Stroke(0.125f, 0.3f), Stroke(0.125f, 0f)) }.flatten()
     private val REST = listOf(Stroke(0.5f, 0f, all))
+
+    /** Named turntablist scratch patterns with crisp 3-5 ms anti-click crossfader gates. */
+    enum class ScratchPattern(val strokes: List<Stroke>) {
+        BABY(DjScratch.BABY),
+        CHIRP(DjScratch.CHIRP),
+        TRANSFORM(DjScratch.TRANSFORM),
+        TWO_CLICK_FLARE(DjScratch.FLARE),
+        FORWARD_RELEASE(DjScratch.FORWARD_RELEASE),
+    }
+
+    /** Builds a quantized [DjHand] for [pattern] locked to [beat] ms. */
+    fun hand(pattern: ScratchPattern, beat: Float, reach: Float = reach(beat), from: Float = 0f): DjHand =
+        hand(pattern.strokes, beat, reach, from)
 
     /** Bars that open a solo, and busier ones that answer them. */
     val CALLS = listOf(

@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import android.util.Rational
 import android.view.ViewGroup
 import androidx.annotation.StringRes
@@ -116,10 +117,15 @@ import com.klipzu.app.data.History
 import com.klipzu.app.data.Settings
 import com.klipzu.app.db.KlipzuDb
 import com.klipzu.app.db.PlaybackEntity
+import com.klipzu.app.media.Ffmpeg
+import com.klipzu.app.music.MusicPlayer
+import com.klipzu.app.playback.PlaybackControl
+import com.klipzu.app.playback.PlaybackUri
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.Open
 import com.klipzu.app.ui.theme.Brand
 import com.klipzu.app.ui.theme.KlipzuTheme
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -143,12 +149,12 @@ class PlayerActivity : ComponentActivity() {
         private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun start(context: Context, uri: Uri, title: String?, playlist: List<Uri> = emptyList()) {
-            context.startActivity(
-                Intent(context, PlayerActivity::class.java).setData(uri)
-                    .putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_LIST, ArrayList(playlist.map { it.toString() }))
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            val intent = Intent(context, PlayerActivity::class.java).setData(uri)
+                .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_LIST, ArrayList(playlist.map { it.toString() }))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            PlaybackUri.attachReadGrant(intent, listOf(uri) + playlist)
+            context.startActivity(intent)
         }
     }
 
@@ -206,7 +212,7 @@ class PlayerActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         volumeControlStream = AudioManager.STREAM_MUSIC
 
-        player = ExoPlayer.Builder(this)
+        player = ExoPlayer.Builder(this, PlaybackControl.renderersFactory(this))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
@@ -218,7 +224,11 @@ class PlayerActivity : ComponentActivity() {
             .build()
 
         player.addListener(object : Player.Listener {
-            override fun onPlayerError(e: PlaybackException) { error = describe(e) }
+            override fun onPlayerError(e: PlaybackException) {
+                PlaybackUri.logPlayFailure(player.currentMediaItem?.localConfiguration?.uri, player.playbackState, e)
+                isPlaying = false
+                error = describe(e)
+            }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val prevId = lastMediaId
                 val newId = mediaItem?.mediaId
@@ -227,7 +237,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 onItemChanged()
                 if (newId != null && newId != prevId && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
-                    lifecycleScope.launch { resumePosition(Uri.parse(newId)) }
+                    lifecycleScope.launch { resumePosition(PlaybackUri.parse(newId)) }
                 }
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -247,11 +257,19 @@ class PlayerActivity : ComponentActivity() {
                 if (!playing) savePosition()
                 updatePip()
             }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && player.playbackState != Player.STATE_BUFFERING) {
+                    isPlaying = false
+                }
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
+                    error = null
                     durationMs = player.duration.coerceAtLeast(0L)
                     lastDurationMs = durationMs
+                } else if (playbackState == Player.STATE_ENDED) {
+                    isPlaying = false
                 }
             }
         })
@@ -271,9 +289,24 @@ class PlayerActivity : ComponentActivity() {
         load(intent)
     }
 
+    private fun togglePlay() {
+        PlaybackControl.togglePlay(
+            player = player,
+            onBeforePlay = { MusicPlayer.pause() },
+            onClearError = { error = null },
+            onRecover = {
+                val curIdx = player.currentMediaItemIndex.coerceIn(0, (uris.size - 1).coerceAtLeast(0))
+                val curPos = player.currentPosition.coerceAtLeast(0L)
+                if (uris.isNotEmpty()) {
+                    player.setMediaItems(uris.map { MediaItem.Builder().setUri(it).setMediaId(it.toString()).build() }, curIdx, curPos)
+                }
+            },
+        )
+    }
+
     private fun load(intent: Intent) {
         val uri = intent.data ?: return finish()
-        val list = intent.getStringArrayListExtra(EXTRA_LIST).orEmpty().map(Uri::parse)
+        val list = intent.getStringArrayListExtra(EXTRA_LIST).orEmpty().map(PlaybackUri::parse)
         uris = if (uri in list) list else listOf(uri)
         playlistSize = uris.size
         externalSubs = null
@@ -283,6 +316,7 @@ class PlayerActivity : ComponentActivity() {
         lastMediaId = null
         lastPositionMs = 0L
         lastDurationMs = 0L
+        MusicPlayer.pause()
         lifecycleScope.launch {
             settings = Settings(applicationContext).current()
             val startIdx = uris.indexOf(uri).coerceAtLeast(0)
@@ -292,6 +326,7 @@ class PlayerActivity : ComponentActivity() {
             player.setPlaybackSpeed(speed)
             player.prepare()
             resumePosition(uri)
+            player.playWhenReady = true
             player.play()
             title = intent.getStringExtra(EXTRA_TITLE) ?: titleOf(uri)
             onItemChanged()
@@ -420,6 +455,15 @@ class PlayerActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         if (isInPictureInPictureMode) controlsVisible = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Re-attach PlayerView surface cleanly after screen lock or orientation change so video never freezes on a black frame.
+        if (::player.isInitialized && playerView != null && playerView?.player !== player) {
+            playerView?.player = player
+        }
+        playerView?.onResume()
     }
 
     override fun onStop() {
@@ -829,7 +873,7 @@ class PlayerActivity : ComponentActivity() {
                             shape = CircleShape,
                             color = Brand.Lime,
                             modifier = Modifier.size(66.dp).clip(CircleShape).clickable {
-                                if (player.isPlaying) player.pause() else player.play()
+                                togglePlay()
                                 bumpControls()
                             },
                         ) {
@@ -973,8 +1017,13 @@ class PlayerActivity : ComponentActivity() {
                                 },
                             )
                             player.currentMediaItem?.mediaId?.let { id ->
-                                val parsed = Uri.parse(id)
+                                val parsed = PlaybackUri.parse(id)
                                 val itemMime = contentResolver.getType(parsed) ?: "video/mp4"
+                                CinemaChip(
+                                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    label = stringResource(R.string.editor_edit_video),
+                                    onClick = { com.klipzu.app.editor.VideoEditorActivity.start(this@PlayerActivity, listOf(parsed), listOf(itemMime), listOfNotNull(title)) },
+                                )
                                 CinemaChip(
                                     icon = Icons.AutoMirrored.Rounded.OpenInNew,
                                     label = "Trim",
@@ -1067,18 +1116,81 @@ class PlayerActivity : ComponentActivity() {
         )
     }
 
+    private var fixingCodec by mutableStateOf(false)
+
+    private fun reencodeAndPlay(uri: Uri) {
+        if (fixingCodec) return
+        fixingCodec = true
+        lifecycleScope.launch {
+            val fixed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val workDir = File(cacheDir, "player_fix").apply { mkdirs() }
+                    val staged = File(workDir, "src_${System.currentTimeMillis()}.mp4")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        staged.outputStream().use { out -> input.copyTo(out) }
+                    } ?: error("Cannot read video")
+                    val outFile = File(workDir, "fixed_${System.currentTimeMillis()}.mp4")
+                    try {
+                        Ffmpeg.encode(applicationContext) { codec ->
+                            listOf("-i", staged.absolutePath) + codec + listOf("-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outFile.absolutePath)
+                        }
+                        outFile
+                    } finally {
+                        staged.delete()
+                    }
+                }.getOrNull()
+            }
+            fixingCodec = false
+            if (fixed != null && fixed.isFile && fixed.length() > 0L) {
+                val fixedUri = Uri.fromFile(fixed)
+                error = null
+                uris = listOf(fixedUri)
+                currentIndex = 0
+                MusicPlayer.pause()
+                player.setMediaItem(MediaItem.Builder().setUri(fixedUri).setMediaId(fixedUri.toString()).build())
+                player.prepare()
+                player.playWhenReady = true
+                player.play()
+            } else {
+                Toast.makeText(this@PlayerActivity, R.string.player_err_title, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     @Composable
     private fun ErrorDialog(message: String) {
+        val curUri = player.currentMediaItem?.mediaId?.let(PlaybackUri::parse)
         AlertDialog(
-            onDismissRequest = { error = null },
+            onDismissRequest = { if (!fixingCodec) error = null },
             title = { Text(stringResource(R.string.player_err_title)) },
-            text = { Column { Text(message) } },
-            confirmButton = { TextButton(onClick = { error = null; finish() }) { Text(stringResource(R.string.close)) } },
-            dismissButton = {
-                player.currentMediaItem?.mediaId?.let { id ->
-                    TextButton(onClick = { Open.external(this@PlayerActivity, Uri.parse(id), contentResolver.getType(Uri.parse(id)) ?: "video/*") }) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, null); Text(" " + stringResource(R.string.open_with))
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(message)
+                    if (fixingCodec) {
+                        Text(stringResource(R.string.player_fixing_codec), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(enabled = !fixingCodec, onClick = { togglePlay() }) {
+                        Text(stringResource(R.string.retry))
+                    }
+                    if (curUri != null) {
+                        TextButton(enabled = !fixingCodec, onClick = { reencodeAndPlay(curUri) }) {
+                            Text(stringResource(R.string.player_fix_reencode))
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (curUri != null) {
+                        TextButton(enabled = !fixingCodec, onClick = { Open.external(this@PlayerActivity, curUri, contentResolver.getType(curUri) ?: "video/*") }) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, null); Text(" " + stringResource(R.string.open_with))
+                        }
+                    }
+                    TextButton(enabled = !fixingCodec, onClick = { error = null; finish() }) { Text(stringResource(R.string.close)) }
                 }
             },
         )

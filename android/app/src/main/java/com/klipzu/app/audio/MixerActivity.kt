@@ -95,6 +95,7 @@ class MixerActivity : ComponentActivity() {
 fun presetName(p: MixerPreset): String = if (!p.builtIn) p.name else stringResource(
     when (p.id) {
         "bass" -> R.string.mix_p_bass; "deep_bass" -> R.string.mix_p_deep_bass; "balanced" -> R.string.mix_p_balanced
+        "rnb" -> R.string.mix_p_rnb; "late_night" -> R.string.mix_p_late_night; "phone_spk" -> R.string.mix_p_phone_spk
         "vocal" -> R.string.mix_p_vocal; "speech" -> R.string.mix_p_speech; "acoustic" -> R.string.mix_p_acoustic
         "classical" -> R.string.mix_p_classical; "jazz" -> R.string.mix_p_jazz; "rock" -> R.string.mix_p_rock
         "pop" -> R.string.mix_p_pop; "electronic" -> R.string.mix_p_electronic; "hiphop" -> R.string.mix_p_hiphop
@@ -106,6 +107,7 @@ fun presetName(p: MixerPreset): String = if (!p.builtIn) p.name else stringResou
 private fun presetAbout(p: MixerPreset): String = if (!p.builtIn) stringResource(R.string.mix_custom_about) else stringResource(
     when (p.id) {
         "bass" -> R.string.mix_a_bass; "deep_bass" -> R.string.mix_a_deep_bass; "balanced" -> R.string.mix_a_balanced
+        "rnb" -> R.string.mix_a_rnb; "late_night" -> R.string.mix_a_late_night; "phone_spk" -> R.string.mix_a_phone_spk
         "vocal" -> R.string.mix_a_vocal; "speech" -> R.string.mix_a_speech; "acoustic" -> R.string.mix_a_acoustic
         "classical" -> R.string.mix_a_classical; "jazz" -> R.string.mix_a_jazz; "rock" -> R.string.mix_a_rock
         "pop" -> R.string.mix_a_pop; "electronic" -> R.string.mix_a_electronic; "hiphop" -> R.string.mix_a_hiphop
@@ -120,6 +122,7 @@ private fun hz(f: Float) = if (f >= 1000) "${(f / 1000).let { if (it % 1f == 0f)
 private fun MixerScreen(onBack: () -> Unit) {
     val state by MixerStore.state.collectAsState()
     val status by MixerStore.status.collectAsState()
+    val globalEq by com.klipzu.app.eq.GlobalEqService.status.collectAsState()
     val now by MusicPlayer.state.collectAsState()
     val p = state.params
     var nameDialog by remember { mutableStateOf<NameDialog?>(null) }
@@ -132,6 +135,34 @@ private fun MixerScreen(onBack: () -> Unit) {
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
     val overviewAndTone: @Composable () -> Unit = {
+        Card(Modifier.fillMaxWidth().padding(horizontal = Space.screen)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.eq_global_toggle), style = MaterialTheme.typography.titleSmall)
+                    val subtitle = when {
+                        !globalEq.running -> stringResource(R.string.eq_global_desc)
+                        globalEq.activeAppName != null -> stringResource(R.string.eq_global_active_on, globalEq.activeAppName!!)
+                        else -> stringResource(R.string.eq_global_ready)
+                    }
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = globalEq.running,
+                    onCheckedChange = { on ->
+                        if (on) {
+                            if (!p.enabled) MixerStore.setEnabled(true)
+                            com.klipzu.app.eq.GlobalEqService.start(context)
+                        } else {
+                            com.klipzu.app.eq.GlobalEqService.stop(context)
+                        }
+                    },
+                )
+            }
+        }
         Text(
             stringResource(if (!p.enabled) R.string.mix_turn_on else if (now.hasMedia) R.string.mix_only_klipzu else R.string.mix_play_something),
             Modifier.padding(horizontal = Space.screen),

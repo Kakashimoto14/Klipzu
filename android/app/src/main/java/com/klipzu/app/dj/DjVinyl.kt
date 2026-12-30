@@ -107,7 +107,15 @@ class DjVinyl(private val sampleRate: Int, private val channels: Int) {
             } else {
                 when (mode) {
                     // The hand has weight: it follows the finger smoothly, not in the little steps the screen reports.
-                    Mode.HAND -> { val w = 130.0 / sampleRate; speed = (speed + w * w * (grabbedAt + moved - at) - 2 * w * speed).coerceIn(-7.0, 7.0) }
+                    Mode.HAND -> {
+                        if (want == Mode.NONE) {
+                            // Realistic turntable motor torque spin-up back toward 1.0x playback speed on release.
+                            speed += (1.0 - speed) * (1.0 - kotlin.math.exp(-1.0 / (0.045 * sampleRate)))
+                        } else {
+                            val w = 135.0 / sampleRate
+                            speed = (speed + w * w * (grabbedAt + moved - at) - 2 * w * speed).coerceIn(-7.0, 7.0)
+                        }
+                    }
                     Mode.BRAKE -> speed = (1.0 - since / (sampleRate * BRAKE_MS / 1000.0)).coerceAtLeast(0.0)
                     Mode.SPIN -> {
                         val x = since / (sampleRate * SPIN_MS / 1000.0)

@@ -102,7 +102,7 @@ class MixerTest {
 
     @Test fun presetsAreSensibleStartingPoints() {
         val ids = Presets.builtIn.map { it.id }
-        assertEquals(14, ids.size)
+        assertEquals(10, ids.size)
         assertEquals(ids.size, ids.toSet().size)
         assertTrue(Presets.flat().applyTo(MixerParams(enabled = true)).isNeutral)
         Presets.builtIn.forEach { preset ->
@@ -185,13 +185,13 @@ class MixerTest {
         assertEquals(mine.id, MixerStore.state.value.selected?.id)
         MixerStore.rename(mine.id, "Car")
         assertEquals("Car", MixerStore.state.value.custom.single().name)
-        MixerStore.duplicate(Presets.builtIn.first { it.id == "jazz" }, "Jazz 2")
+        MixerStore.duplicate(Presets.builtIn.first { it.id == "rnb" }, "R&B 2")
         assertEquals(2, MixerStore.state.value.custom.size)
         assertFalse(MixerStore.state.value.custom.any { it.builtIn })
-        MixerStore.delete("jazz") // built-in: nothing happens
-        assertEquals(14, MixerStore.state.value.all.count { it.builtIn })
+        MixerStore.delete("rnb") // built-in: nothing happens
+        assertEquals(10, MixerStore.state.value.all.count { it.builtIn })
         MixerStore.delete(mine.id)
-        assertEquals(listOf("Jazz 2"), MixerStore.state.value.custom.map { it.name })
+        assertEquals(listOf("R&B 2"), MixerStore.state.value.custom.map { it.name })
         MixerStore.reset()
         assertTrue(MixerStore.state.value.params.isNeutral)
         assertTrue(MixerStore.live.isNeutral)

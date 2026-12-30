@@ -145,13 +145,79 @@ object DjChoice {
         return squash(song.title).let { it.length >= 5 && it == squash(wish) }
     }
 
+    /** Distinguishes specific song/artist lookups ("Alice", "Dilemma") from genre/vibe requests ("90s r&b", "budots"). */
+    enum class QueryIntent { SPECIFIC_SONG_OR_ARTIST, GENRE_OR_VIBE }
+
+    fun classifyIntent(wish: String): QueryIntent {
+        val trimmed = wish.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("http", true)) return QueryIntent.GENRE_OR_VIBE
+        return if (mayBeSong(trimmed)) QueryIntent.SPECIFIC_SONG_OR_ARTIST else QueryIntent.GENRE_OR_VIBE
+    }
+
+    /**
+     * Relevance scorer for specific song/artist queries:
+     * exact title match > starts-with title match > artist match > official popularity,
+     * while penalizing unrelated substring-only matches (e.g. "Her Name Is Alice" for "Alice"),
+     * covers/karaoke/slowed, and >9 min compilation mixes.
+     */
+    fun relevanceScore(song: DjSong, wish: String): Float {
+        val trimmedWish = wish.trim().lowercase()
+        val want = words(wish)
+        if (want.isEmpty()) return quality(song, wish)
+        val cleanTitle = song.title
+            .replace(Regex("\\s*[\\(\\[].*?[\\)\\]]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase()
+        val titleWords = words(cleanTitle)
+        val artistWords = words(song.artist.orEmpty())
+        var score = quality(song, wish)
+
+        // Exact title match beats everything
+        when {
+            cleanTitle == trimmedWish || titleWords == want -> score += 12.0f
+            cleanTitle.startsWith("$trimmedWish ") || cleanTitle.startsWith("$trimmedWish-") ||
+                (titleWords.size >= want.size && titleWords.take(want.size) == want) -> score += 6.0f
+            artistWords == want || artistWords.containsAll(want) -> score += 5.0f
+            titleWords.containsAll(want) -> {
+                // Penalize unrelated leading-phrase substring hits (e.g., "Her Name Is Alice" when user asked for "Alice")
+                val leadingExtra = titleWords.indexOf(want.first()).coerceAtLeast(0)
+                score -= (2.5f + leadingExtra * 1.2f)
+            }
+            else -> score -= 4.0f
+        }
+
+        // Penalize > 9 minute mixes / compilations unless user explicitly asked for a mix
+        if (song.seconds > 540 && !wish.contains("mix", true) && !wish.contains("hour", true)) {
+            score -= 8.0f
+        }
+        if (!fitsSet(song, wish)) score -= 6.0f
+        return score
+    }
+
+    /** Returns top [limit] selectable results ranked by [relevanceScore], deduplicated by song name. */
+    fun rankSpecificResults(found: List<DjSong>, wish: String, limit: Int = 6): List<DjSong> {
+        val ranked = found
+            .filter { it.seconds == 0 || it.seconds <= 540 || wish.contains("mix", true) }
+            .sortedByDescending { relevanceScore(it, wish) }
+        val out = ArrayList<DjSong>(limit)
+        for (s in ranked) {
+            if (out.size >= limit) break
+            if (out.none { sameName(it, s) && (it.artist.orEmpty().equals(s.artist.orEmpty(), true)) }) {
+                out.add(s)
+            }
+        }
+        return out
+    }
+
     /** The one song that is meant by [wish], if it's one. [sure] only takes a proper release that is called so. */
     fun meant(found: List<DjSong>, wish: String, sure: Boolean): DjSong? {
         val good = found.filter { fitsSet(it, wish) && quality(it, wish) >= 0f }
-        good.firstOrNull { it.studio && called(it, wish) }?.let { return it }
+        val studioMatches = good.filter { it.studio && called(it, wish) }
+        if (studioMatches.isNotEmpty()) return studioMatches.maxByOrNull { relevanceScore(it, wish) }
         if (sure) return null
-        // YouTube Music also finds a song by a line from it.
-        return good.filter { called(it, wish) }.maxByOrNull { quality(it, wish) } ?: good.firstOrNull { it.studio }?.takeIf { words(wish).size >= 3 }
+        return good.filter { called(it, wish) }.maxByOrNull { relevanceScore(it, wish) }
+            ?: good.firstOrNull { it.studio }?.takeIf { words(wish).size >= 3 }
     }
 
     /** Another version, or another song with the same name: nobody wants to hear it again right after. */
