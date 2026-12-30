@@ -180,6 +180,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- System-wide Global Equalizer for Spotify, YouTube Music, and other apps. -->
+        <service
+            android:name=".eq.GlobalEqService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <activity
             android:name=".ui.browser.BrowserActivity"
             android:exported="false"
@@ -239,9 +245,5 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
-        <service
-            android:name=".eq.GlobalEqService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

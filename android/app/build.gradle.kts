@@ -11,7 +11,7 @@ plugins {
 
 // One place to bump for a release: CI publishes a GitHub release for every
 // new versionName that lands on main, and the app updates itself from it.
-val appVersionName = "2.2.0"
+val appVersionName = "2.2.1"
 val appVersionCode = appVersionName.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
 
 // Release signing comes from CI (see .github/workflows/android.yml).
@@ -42,6 +42,9 @@ android {
                 storePassword = signing.getProperty("storePassword")
                 keyAlias = signing.getProperty("keyAlias")
                 keyPassword = signing.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

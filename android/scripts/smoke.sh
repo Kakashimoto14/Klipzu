@@ -12,7 +12,9 @@ adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 
 # Android's own tip about full screen would cover the video player.
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
-adb install -r dist/klipzu-*-x86_64.apk || exit 1
+apk=$(ls dist/klipzu-*-x86_64.apk | head -1)
+echo "Installing signed release APK: $apk"
+adb install -r "$apk" || { echo "::error::adb install failed for $apk"; exit 1; }
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
 adb shell am start -W -n $PKG/.ui.MainActivity
 $UI wait "Paste" 60 || fail=1
