@@ -1,5 +1,8 @@
 # Klipzu 2.2.0
 
+- **Global System Equalizer (Spotify, YouTube Music & Other Apps)**: Opt-in 10-band `DynamicsProcessing` / `Equalizer` foreground service with automatic negative preamp compensation and non-"tin can" studio presets (`Flat`, `Club Sub`, `R&B Smooth`, `Vocal Clarity`, `Hip-Hop / Trap`, `EDM / Festival`, `Rock / Live`, `Acoustic / Warm`, `Late Night`, `Phone Speaker`).
+- **Pro Scratch Engine & Tuned Club FX**: Physics-based vinyl motor torque recovery, named turntablist patterns (`Baby`, `Chirp`, `Transform`, `2-Click Flare`, `Forward-Release`) with crisp 3–5 ms anti-click gates, plus warm `>= 240 Hz` HPF / `6.5 kHz` damped club reverb, `250 Hz / 4.5 kHz` analog tape 3/4 dotted echo, and musical flanger scaling.
+- **Smart Live DJ Search & Deep 5 Personas**: Query intent classification and exact-match relevance scoring (so searching a song like "Alice" picks the right track instead of random substring hits), long-press `🎧` Split Cue guide, and deeply differentiated 5 DJ Personas + rapid-fire hook-to-hook `Aggressive` mode.
 - **Single Flagship DJ Entry & Cleaner Library**: Promoted DJ Studio to a dedicated center lime button in the main bottom navigation bar and removed duplicate DJ clutter from Library Audio.
 - **Viral Live Remix Engine**:
   - **Instant Genre Flip Drum Beds**: Pure-DSP, phase-locked club drum beds (`Budots Bounce`, `Dembow`, `Jersey Club`, `House`, `Trap 808`) that auto-duck original drums/bass underneath live vocals & melodies.

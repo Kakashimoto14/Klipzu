@@ -61,11 +61,15 @@ class MixerDsp(private val sampleRate: Int, private val channels: Int) {
         const val MAX_PREAMP_DB = 12f
         /** The limiter keeps peaks at or below this (about -0.5 dBFS). */
         const val LIMIT = 0.944f
-        private const val BAND_Q = 1.41
+        /** Smooth musical Q factor (1.0..1.35) for zero narrow resonant peaks or boxy "tin can" coloration. */
+        private const val BAND_Q = 1.20
         private const val BASS_HZ = 110.0
         private const val TREBLE_HZ = 7000.0
 
         fun dbToGain(db: Double) = 10.0.pow(db / 20.0)
+
+        /** Automatic negative preamp compensation: `-max(0f, maxBandBoostDb)` so boosting never clips or pumps. */
+        fun recommendedPreampDb(bands: List<Float>): Float = -(bands.maxOrNull() ?: 0f).coerceAtLeast(0f)
 
         /** The filters a [MixerParams] asks for (empty when neutral), for [sampleRate]. */
         internal fun design(p: MixerParams, sampleRate: Int): List<Biquad.Coefs> {

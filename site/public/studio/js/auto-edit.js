@@ -1,5 +1,7 @@
 /**
- * Pure Beat-Synced Auto Edit Timeline Planner & YouTube Chapters Formatter.
+ * Pure Beat-Synced Auto Edit Timeline Planner, CapCut-Style Multi-Clip Timeline Ops
+ * (splitClip, reorderClips, duplicateClip, deleteClip, createHistoryStack),
+ * and YouTube Chapters Formatter.
  * Snaps every clip transition within <= 30 ms of detected Beat-1 kicks and Drop timestamps.
  */
 
@@ -27,6 +29,132 @@ export function snapToBeat(targetMs, beatsMs, fallbackBeatMs = 500) {
     }
   }
   return best;
+}
+
+/**
+ * Recalculates contiguous timelineStartMs / timelineEndMs across a timeline array.
+ */
+export function reflowTimeline(segments) {
+  let cursor = 0;
+  return (segments || []).map((seg, idx) => {
+    const dur = Math.max(200, Math.round((seg.durationMs || 1000) * 10) / 10);
+    const next = {
+      ...seg,
+      timelineStartMs: Math.round(cursor * 10) / 10,
+      timelineEndMs: Math.round((cursor + dur) * 10) / 10,
+      durationMs: dur,
+      transition: idx === 0 ? "none" : seg.transition || "crossfade",
+    };
+    cursor += dur;
+    return next;
+  });
+}
+
+/**
+ * Splits timeline segment at `index` at `splitOffsetMs` (relative to segment start).
+ */
+export function splitClip(timeline, index, splitOffsetMs) {
+  if (!Array.isArray(timeline) || index < 0 || index >= timeline.length) return timeline || [];
+  const seg = timeline[index];
+  const minPart = 250;
+  if (seg.durationMs < minPart * 2) return timeline;
+  const cut = Math.max(minPart, Math.min(seg.durationMs - minPart, Number(splitOffsetMs) || seg.durationMs / 2));
+  const speed = seg.speed || 1;
+  const srcSplit = Math.round((seg.trimStartMs || 0) + cut * speed);
+
+  const left = {
+    ...seg,
+    trimEndMs: srcSplit,
+    durationMs: cut,
+  };
+  const right = {
+    ...seg,
+    trimStartMs: srcSplit,
+    durationMs: seg.durationMs - cut,
+    transition: "none",
+    isDrop: false,
+  };
+  const out = [...timeline.slice(0, index), left, right, ...timeline.slice(index + 1)];
+  return reflowTimeline(out);
+}
+
+/**
+ * Reorders a clip segment from `fromIndex` to `toIndex` and reflows timestamps.
+ */
+export function reorderClips(timeline, fromIndex, toIndex) {
+  if (
+    !Array.isArray(timeline) ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= timeline.length ||
+    toIndex >= timeline.length ||
+    fromIndex === toIndex
+  ) {
+    return timeline || [];
+  }
+  const copy = [...timeline];
+  const [moved] = copy.splice(fromIndex, 1);
+  copy.splice(toIndex, 0, moved);
+  return reflowTimeline(copy);
+}
+
+/**
+ * Duplicates a clip segment at `index` immediately after itself and reflows timestamps.
+ */
+export function duplicateClip(timeline, index) {
+  if (!Array.isArray(timeline) || index < 0 || index >= timeline.length) return timeline || [];
+  const seg = timeline[index];
+  const clone = { ...seg, isDrop: false };
+  const copy = [...timeline.slice(0, index + 1), clone, ...timeline.slice(index + 1)];
+  return reflowTimeline(copy);
+}
+
+/**
+ * Removes a clip segment at `index` and reflows timestamps.
+ */
+export function deleteClip(timeline, index) {
+  if (!Array.isArray(timeline) || index < 0 || index >= timeline.length) return timeline || [];
+  const copy = [...timeline.slice(0, index), ...timeline.slice(index + 1)];
+  return reflowTimeline(copy);
+}
+
+/**
+ * Pure immutable Undo/Redo history stack for Video Editor timeline state.
+ */
+export function createHistoryStack(initialState = [], maxDepth = 50) {
+  const clone = (s) => JSON.parse(JSON.stringify(s));
+  let stack = [clone(initialState)];
+  let cursor = 0;
+
+  return {
+    current() {
+      return clone(stack[cursor]);
+    },
+    push(nextState) {
+      stack = stack.slice(0, cursor + 1);
+      stack.push(clone(nextState));
+      if (stack.length > maxDepth) {
+        stack.shift();
+      } else {
+        cursor++;
+      }
+      return this.current();
+    },
+    canUndo() {
+      return cursor > 0;
+    },
+    canRedo() {
+      return cursor < stack.length - 1;
+    },
+    undo() {
+      if (cursor > 0) cursor--;
+      return this.current();
+    },
+    redo() {
+      if (cursor < stack.length - 1) cursor++;
+      return this.current();
+    },
+  };
 }
 
 /**

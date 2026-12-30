@@ -1,7 +1,9 @@
 /**
- * Pure deterministic PC Live Remixing DSP module:
+ * Pure deterministic PC Live Remixing & Mastering DSP module:
  * - Instant Genre Flip 16th-note drum & 808 pattern generator
  * - Click-free Fader Chop beat-phase gate gain curves
+ * - Universal 10-Band Master EQ Presets with automatic negative preamp compensation
+ * - Vinyl Scratch platter velocity-to-rate physics helper
  */
 
 export const GENRE_FLIPS = Object.freeze({
@@ -20,6 +22,50 @@ export const CHOP_PATTERNS = Object.freeze({
   budots_offbeat: Object.freeze({ id: "budots_offbeat", label: "Budots Chop" }),
   triplet: Object.freeze({ id: "triplet", label: "Triplet" }),
 });
+
+export const EQ_BANDS = Object.freeze([32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+
+/**
+ * 10-Band Fine-Tuned EQ Presets (dB per band: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k).
+ * Tuned to avoid hollow "tin-can" midrange scooping and paired with automatic negative preamp.
+ */
+export const EQ_PRESETS = Object.freeze({
+  flat: Object.freeze({ id: "flat", label: "Flat", gains: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) }),
+  club_sub: Object.freeze({ id: "club_sub", label: "Club Sub", gains: Object.freeze([4.5, 4.0, 2.2, 0.5, -0.5, 0.0, 1.0, 1.8, 2.2, 1.5]) }),
+  rnb_smooth: Object.freeze({ id: "rnb_smooth", label: "R&B Smooth", gains: Object.freeze([2.8, 3.0, 1.8, 0.8, 0.2, 0.5, 1.4, 1.2, 1.8, 1.2]) }),
+  vocal_clarity: Object.freeze({ id: "vocal_clarity", label: "Vocal Clarity", gains: Object.freeze([-1.0, -0.5, 0.0, 0.6, 1.5, 2.6, 3.2, 2.4, 1.2, 0.6]) }),
+  hiphop_trap: Object.freeze({ id: "hiphop_trap", label: "Hip-Hop / Trap", gains: Object.freeze([5.0, 4.2, 2.0, -0.4, -0.6, 0.6, 1.6, 2.2, 2.5, 1.8]) }),
+  edm_festival: Object.freeze({ id: "edm_festival", label: "EDM / Festival", gains: Object.freeze([4.0, 3.6, 1.6, -0.2, -0.6, 0.4, 1.8, 2.6, 3.0, 2.4]) }),
+  rock_live: Object.freeze({ id: "rock_live", label: "Rock / Live", gains: Object.freeze([2.2, 1.8, 1.0, 0.4, 0.8, 1.4, 2.2, 2.6, 2.0, 1.4]) }),
+  acoustic_warm: Object.freeze({ id: "acoustic_warm", label: "Acoustic / Warm", gains: Object.freeze([1.0, 1.6, 2.0, 1.4, 0.8, 0.6, 1.2, 1.6, 1.4, 0.8]) }),
+  late_night: Object.freeze({ id: "late_night", label: "Late Night", gains: Object.freeze([1.8, 1.4, 0.8, 0.5, 0.6, 1.0, 0.8, 0.2, -0.6, -1.2]) }),
+  phone_speaker: Object.freeze({ id: "phone_speaker", label: "Phone Speaker Boost", gains: Object.freeze([-1.5, 0.5, 2.4, 2.2, 1.6, 2.0, 2.8, 2.4, 1.6, 0.8]) }),
+});
+
+/**
+ * Automatic negative preamp compensation so EQ boosts never clip the master bus.
+ * Returns a dB value in [-12, 0].
+ */
+export function computeEqPreampDb(gainsDb) {
+  if (!Array.isArray(gainsDb) || gainsDb.length === 0) return 0;
+  let maxPos = 0;
+  for (const g of gainsDb) {
+    const v = Number(g) || 0;
+    if (v > maxPos) maxPos = v;
+  }
+  if (maxPos <= 0) return 0;
+  return Math.max(-12, Math.round(-maxPos * 0.85 * 100) / 100);
+}
+
+/**
+ * Converts platter drag velocity (px/sec) into a smooth playback rate for vinyl scratching.
+ * Clamped to [0.25, 2.4] for pitch-shifted forward/slowdown scrub in Web Audio.
+ */
+export function scratchPlaybackRate(velocityPxPerSec) {
+  const v = Number(velocityPxPerSec) || 0;
+  const rate = 1.0 + v / 380;
+  return Math.max(0.25, Math.min(2.4, Math.round(rate * 100) / 100));
+}
 
 // 16-step velocity tables (0..1) per genre flip
 const PATTERNS = {

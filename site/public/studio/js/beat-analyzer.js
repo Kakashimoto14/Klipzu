@@ -1,14 +1,101 @@
 /**
- * Pure PCM Beatgrid, BPM, Beat-1 Kick Transient, Drop Detector, and RGB Waveform Extractor.
+ * Pure PCM Beatgrid, BPM, Beat-1 Kick Transient, Drop Detector, Camelot Key Estimator,
+ * and RGB Waveform Extractor.
  * Zero browser-only dependencies so it runs identically in Web Audio and Node unit tests.
  */
 
 export const MIN_BPM = 62;
 export const MAX_BPM = 176;
 
+// Pitch class index (0=C..11=B) to Camelot notation
+export const CAMELOT_MAJOR = Object.freeze(["8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B"]);
+export const CAMELOT_MINOR = Object.freeze(["5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A"]);
+
+// Krumhansl-Schmuckler tonal profiles
+const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
+/**
+ * Estimates musical key in Camelot notation ("1A".."12A", "1B".."12B")
+ * using a fast Goertzel chromagram over musical octaves (C2..B5).
+ */
+export function estimateCamelotKey(samples, sampleRate) {
+  if (!samples || samples.length < sampleRate * 0.5) return "8A";
+  // Analyze up to 6 seconds from the middle of the track for speed & tonal stability
+  const maxFrames = Math.min(samples.length, Math.floor(sampleRate * 6));
+  const start = Math.max(0, Math.floor((samples.length - maxFrames) / 2));
+  const step = Math.max(1, Math.floor(sampleRate / 11025)); // downsample to ~11 kHz
+  const effRate = sampleRate / step;
+  const n = Math.min(16384, Math.floor(maxFrames / step));
+  if (n < 256) return "8A";
+
+  const chroma = new Float64Array(12);
+  // Goertzel energy across octaves 2..5 (MIDI 36..83)
+  for (let pc = 0; pc < 12; pc++) {
+    let pcEnergy = 0;
+    for (let oct = 2; oct <= 5; oct++) {
+      const midi = (oct + 1) * 12 + pc;
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+      if (freq >= effRate * 0.45) continue;
+      const w = (2 * Math.PI * freq) / effRate;
+      const coeff = 2 * Math.cos(w);
+      let s0 = 0;
+      let s1 = 0;
+      let s2 = 0;
+      for (let i = 0; i < n; i++) {
+        const x = samples[start + i * step];
+        s0 = x + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+      }
+      const power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+      pcEnergy += Math.max(0, power);
+    }
+    chroma[pc] = Math.sqrt(pcEnergy);
+  }
+
+  let mean = 0;
+  for (let i = 0; i < 12; i++) mean += chroma[i];
+  mean /= 12;
+  if (mean < 1e-6) return "8A";
+
+  const correlate = (profile, root) => {
+    let pMean = 0;
+    for (let i = 0; i < 12; i++) pMean += profile[i];
+    pMean /= 12;
+    let num = 0;
+    let d1 = 0;
+    let d2 = 0;
+    for (let i = 0; i < 12; i++) {
+      const a = chroma[(root + i) % 12] - mean;
+      const b = profile[i] - pMean;
+      num += a * b;
+      d1 += a * a;
+      d2 += b * b;
+    }
+    return d1 > 0 && d2 > 0 ? num / Math.sqrt(d1 * d2) : -1;
+  };
+
+  let bestScore = -Infinity;
+  let bestKey = "8A";
+  for (let root = 0; root < 12; root++) {
+    const maj = correlate(MAJOR_PROFILE, root);
+    if (maj > bestScore) {
+      bestScore = maj;
+      bestKey = CAMELOT_MAJOR[root];
+    }
+    const min = correlate(MINOR_PROFILE, root);
+    if (min > bestScore) {
+      bestScore = min;
+      bestKey = CAMELOT_MINOR[root];
+    }
+  }
+  return bestKey;
+}
+
 /**
  * Analyzes mono or stereo Float32 PCM samples and returns:
- * { bpm, beatMs, beatOffsetMs, dropMs, beatSure, durationMs, beatsMs, waveform: { low, mid, high } }
+ * { bpm, beatMs, beatOffsetMs, dropMs, beatSure, durationMs, beatsMs, camelotKey, waveform: { low, mid, high } }
  */
 export function analyzePcm(samples, sampleRate, buckets = 320) {
   const total = samples.length;
@@ -22,6 +109,7 @@ export function analyzePcm(samples, sampleRate, buckets = 320) {
       beatSure: 0,
       durationMs,
       beatsMs: [],
+      camelotKey: "8A",
       waveform: { low: new Float32Array(buckets), mid: new Float32Array(buckets), high: new Float32Array(buckets) },
     };
   }
@@ -188,6 +276,8 @@ export function analyzePcm(samples, sampleRate, buckets = 320) {
     }
   }
 
+  const camelotKey = estimateCamelotKey(samples, sampleRate);
+
   return {
     bpm,
     beatMs,
@@ -196,6 +286,7 @@ export function analyzePcm(samples, sampleRate, buckets = 320) {
     beatSure: Math.round(beatSure * 100) / 100,
     durationMs: Math.round(durationMs),
     beatsMs,
+    camelotKey,
     waveform: { low: waveLow, mid: waveMid, high: waveHigh },
   };
 }

@@ -35,9 +35,14 @@ internal class DjHall(rate: Int) {
     private val waitL = FloatArray(size(750)) // 17 ms pre-delay: preserves vocal clarity before room tail
     private val waitR = FloatArray(size(750))
     private var at = 0
-    private val low = (1.0 - kotlin.math.exp(-2 * Math.PI * 200 / rate)).toFloat()
+    // >= 240 Hz input HPF so sub/bass never turns club reverb muddy.
+    private val low = (1.0 - kotlin.math.exp(-2 * Math.PI * 240.0 / rate)).toFloat()
+    // Warm 6.5 kHz low-pass output damping so reverb stays lush and never metallic.
+    private val warmA = (1.0 - kotlin.math.exp(-2 * Math.PI * 6_500.0 / rate)).toFloat()
     private var deepL = 0f
     private var deepR = 0f
+    private var warmL = 0f
+    private var warmR = 0f
 
     /** What the room answers, for each ear. */
     var l = 0f; private set
@@ -55,13 +60,15 @@ internal class DjHall(rate: Int) {
         waitL[at] = (inL - deepL) * 0.8f + (inR - deepR) * 0.2f
         waitR[at] = (inR - deepR) * 0.8f + (inL - deepL) * 0.2f
         if (++at == waitL.size) at = 0
-        val back = 0.72f + 0.24f * size
+        val back = 0.72f + 0.22f * size
         var a = 0f; var b = 0f
         for (c in left) a += c.next(xL, back)
         for (c in right) b += c.next(xR, back)
         for (c in leftBlur) a = c.next(a)
         for (c in rightBlur) b = c.next(b)
-        l = a; r = b
+        warmL += (a - warmL) * warmA
+        warmR += (b - warmR) * warmA
+        l = warmL; r = warmR
     }
 
     private val sampleRate = rate
@@ -71,18 +78,22 @@ internal class DjHall(rate: Int) {
     private var dottedIdx = 0
     private var dottedSoftL = 0f
     private var dottedSoftR = 0f
-    private val dottedDamp = (1.0 - kotlin.math.exp(-2 * Math.PI * 4_800 / rate)).toFloat()
+    private var dottedHpL = 0f
+    private var dottedHpR = 0f
+    // Warm analog tape echo: HPF 250 Hz + LPF 4.5 kHz on feedback repeats.
+    private val dottedHpA = (1.0 - kotlin.math.exp(-2 * Math.PI * 250.0 / rate)).toFloat()
+    private val dottedDamp = (1.0 - kotlin.math.exp(-2 * Math.PI * 4_500.0 / rate)).toFloat()
 
     /** Exact sample delay for a tempo-synced 3/4-beat (0.75 * beatMs) dotted echo. */
     fun dottedDelaySamples(beatMs: Float): Int =
         ((beatMs.coerceIn(250f, 1500f) * 0.75 * sampleRate) / 1000.0).toInt().coerceIn(256, dottedMax - 1)
 
-    /** Tempo-synced 3/4-beat dotted stereo echo (HPF'd > 200 Hz, damped ping-pong feedback). */
+    /** Tempo-synced 3/4-beat dotted stereo echo (HPF'd > 250 Hz, 4.5 kHz tape-damped ping-pong feedback). */
     fun dottedNext(inL: Float, inR: Float, beatMs: Float, wet: Float, feedback: Float = 0.56f) {
-        deepL += (inL - deepL) * low
-        deepR += (inR - deepR) * low
-        val cleanL = inL - deepL
-        val cleanR = inR - deepR
+        dottedHpL += (inL - dottedHpL) * dottedHpA
+        dottedHpR += (inR - dottedHpR) * dottedHpA
+        val cleanL = inL - dottedHpL
+        val cleanR = inR - dottedHpR
         val delay = dottedDelaySamples(beatMs)
         var read = dottedIdx - delay
         if (read < 0) read += dottedMax
@@ -90,7 +101,7 @@ internal class DjHall(rate: Int) {
         val tapR = dottedR[read]
         dottedSoftL += (tapL - dottedSoftL) * dottedDamp
         dottedSoftR += (tapR - dottedSoftR) * dottedDamp
-        val fb = feedback.coerceIn(0f, 0.78f)
+        val fb = feedback.coerceIn(0f, 0.76f)
         dottedL[dottedIdx] = kotlin.math.tanh((cleanL + dottedSoftR * fb).toDouble()).toFloat()
         dottedR[dottedIdx] = kotlin.math.tanh((cleanR + dottedSoftL * fb).toDouble()).toFloat()
         if (++dottedIdx == dottedMax) dottedIdx = 0
@@ -104,8 +115,8 @@ internal class DjHall(rate: Int) {
         for (c in right) { c.buf.fill(0f); c.soft = 0f }
         for (c in leftBlur) c.buf.fill(0f)
         for (c in rightBlur) c.buf.fill(0f)
-        waitL.fill(0f); waitR.fill(0f); deepL = 0f; deepR = 0f; l = 0f; r = 0f
-        dottedL.fill(0f); dottedR.fill(0f); dottedIdx = 0; dottedSoftL = 0f; dottedSoftR = 0f
+        waitL.fill(0f); waitR.fill(0f); deepL = 0f; deepR = 0f; warmL = 0f; warmR = 0f; l = 0f; r = 0f
+        dottedL.fill(0f); dottedR.fill(0f); dottedIdx = 0; dottedSoftL = 0f; dottedSoftR = 0f; dottedHpL = 0f; dottedHpR = 0f
     }
 
     private companion object {

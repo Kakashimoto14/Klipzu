@@ -1,9 +1,10 @@
 /**
- * Klipzu Web Local Media Library + Built-In Mini Player:
- * - Supports Audio, Videos, Photos, and Recorded Mixes filter tabs
- * - Universal file & folder import (<input multiple>, webkitdirectory, showDirectoryPicker, drag-and-drop)
- * - 1-click actions: Load Deck A, Load Deck B, Add to DJ Queue, Edit / Auto Edit
- * - Proper URL.revokeObjectURL() cleanup on removal
+ * Klipzu Web Local Media Library — Visual Twin of Android LibraryScreen.kt:
+ * - Emerald underline tabs: Videos · Audio · Photos · More
+ * - Source pills: From Klipzu / On this PC
+ * - Search + Sort + Audio sub-chips (Songs, Albums, Artists, Playlists, Favorites)
+ * - N songs + Shuffle + Emerald Play all + multi-select Combine / Auto Edit
+ * - Clean item cards (no duplicate top-bar DJ buttons) + URL.revokeObjectURL cleanup
  */
 
 function classifyFile(file) {
@@ -21,19 +22,27 @@ function formatSize(bytes) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onActivity, onCountChange }) {
+export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onPlayAudio, onActivity, onCountChange }) {
   const items = [];
-  let activeFilter = "all";
+  const selectedIds = new Set();
+  const favorites = new Set();
+  let activeTab = "audio";
+  let sourceFilter = "klipzu";
+  let audioSub = "songs";
+  let searchQuery = "";
+  let sortMode = "newest";
   let nextId = 1;
 
   const listEl = document.getElementById("library-list");
   const emptyEl = document.getElementById("library-empty");
   const dropZone = document.getElementById("library-dropzone");
+  const countLabel = document.getElementById("lib-count-label");
+  const audioChipsEl = document.getElementById("lib-audio-chips");
+  const combineBtn = document.getElementById("btn-lib-combine");
   const previewWrap = document.getElementById("library-preview");
   const previewTitle = document.getElementById("library-preview-title");
   const previewAudio = document.getElementById("library-preview-audio");
   const previewVideo = document.getElementById("library-preview-video");
-  const autoEditAllBtn = document.getElementById("btn-lib-auto-edit-all");
 
   function notifyCount() {
     onCountChange?.(items.length);
@@ -64,6 +73,7 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onActi
         previewAudio.hidden = false;
         previewAudio.play().catch(() => {});
       }
+      onPlayAudio?.(item);
     } else if (item.kind === "video" || item.kind === "mix") {
       if (previewVideo) {
         previewVideo.src = item.url;
@@ -73,7 +83,7 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onActi
     }
   }
 
-  function addFiles(fileList) {
+  function addFiles(fileList, source = "pc") {
     let added = 0;
     for (const file of Array.from(fileList || [])) {
       const kind = classifyFile(file);
@@ -83,14 +93,17 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onActi
         id: nextId++,
         name: file.name,
         kind,
+        source,
         size: file.size || 0,
+        createdAt: Date.now(),
         file,
         url,
       });
       added++;
     }
     if (added > 0) {
-      onActivity?.(`Imported ${added} local file${added === 1 ? "" : "s"} to Library`);
+      if (source === "pc") sourceFilter = "pc";
+      onActivity?.(`Imported ${added} file${added === 1 ? "" : "s"} to Library`);
       notifyCount();
       render();
     }
@@ -104,11 +117,12 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onActi
       id: nextId++,
       name,
       kind: "mix",
+      source: "klipzu",
       size: blob.size || 0,
+      createdAt: Date.now(),
       file,
       url,
     });
-    onActivity?.(`Saved recorded DJ mix: ${name}`);
     notifyCount();
     render();
   }
@@ -117,101 +131,198 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onActi
     const idx = items.findIndex((i) => i.id === id);
     if (idx < 0) return;
     const [removed] = items.splice(idx, 1);
+    selectedIds.delete(id);
+    favorites.delete(id);
     if (removed?.url) URL.revokeObjectURL(removed.url);
     notifyCount();
     render();
   }
 
   function filteredItems() {
-    if (activeFilter === "all") return items;
-    return items.filter((item) => item.kind === activeFilter);
+    let out = items.filter((item) => {
+      if (activeTab === "audio") return item.kind === "audio";
+      if (activeTab === "video") return item.kind === "video" || item.kind === "mix";
+      if (activeTab === "photo") return item.kind === "photo";
+      return favorites.has(item.id) || item.kind === "mix";
+    });
+    if (sourceFilter === "klipzu") {
+      const fromKlipzu = out.filter((i) => i.source === "klipzu");
+      if (fromKlipzu.length > 0 || items.every((i) => i.source === "klipzu")) out = fromKlipzu;
+    }
+    if (activeTab === "audio" && audioSub === "favorites") {
+      out = out.filter((i) => favorites.has(i.id));
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      out = out.filter((i) => i.name.toLowerCase().includes(q));
+    }
+    if (sortMode === "name") out = [...out].sort((a, b) => a.name.localeCompare(b.name));
+    else if (sortMode === "size") out = [...out].sort((a, b) => b.size - a.size);
+    return out;
   }
 
   function render() {
     if (!listEl) return;
+    if (audioChipsEl) audioChipsEl.hidden = activeTab !== "audio";
+    document.querySelectorAll("[data-lib-source]").forEach((b) => {
+      const active = b.dataset.libSource === sourceFilter;
+      b.classList.toggle("active", active);
+      b.classList.toggle("lime", active);
+    });
+
     const shown = filteredItems();
-    const visualFiles = items.filter((i) => i.kind === "video" || i.kind === "photo").map((i) => i.file);
-    if (autoEditAllBtn) autoEditAllBtn.hidden = visualFiles.length === 0;
+    const unit = activeTab === "audio" ? "song" : activeTab === "video" ? "video" : activeTab === "photo" ? "photo" : "item";
+    if (countLabel) countLabel.textContent = `${shown.length} ${unit}${shown.length === 1 ? "" : "s"}`;
+
+    const selectedVisuals = items.filter((i) => selectedIds.has(i.id) && (i.kind === "video" || i.kind === "photo"));
+    if (combineBtn) combineBtn.hidden = selectedVisuals.length < 2;
+
     if (emptyEl) emptyEl.hidden = shown.length > 0;
     listEl.textContent = "";
 
     for (const item of shown) {
       const card = document.createElement("article");
-      card.className = "lib-card";
+      card.className = `lib-card${selectedIds.has(item.id) ? " selected" : ""}`;
 
       const meta = document.createElement("div");
       meta.className = "lib-meta";
-      const badge = document.createElement("span");
-      badge.className = `lib-badge ${item.kind}`;
-      badge.textContent = item.kind === "mix" ? "MIX" : item.kind.toUpperCase();
+      if (item.kind === "video" || item.kind === "photo") {
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = selectedIds.has(item.id);
+        chk.setAttribute("aria-label", `Select ${item.name}`);
+        chk.addEventListener("change", () => {
+          if (chk.checked) selectedIds.add(item.id);
+          else selectedIds.delete(item.id);
+          render();
+        });
+        meta.appendChild(chk);
+      }
+
+      const titleWrap = document.createElement("div");
+      titleWrap.className = "deck-meta";
       const title = document.createElement("strong");
       title.className = "lib-title";
       title.textContent = item.name;
       const sub = document.createElement("span");
       sub.className = "lib-sub";
-      sub.textContent = formatSize(item.size);
-      meta.append(badge, title, sub);
+      sub.textContent = `${item.kind.toUpperCase()} · ${formatSize(item.size)}`;
+      titleWrap.append(title, sub);
+      meta.appendChild(titleWrap);
 
       const actions = document.createElement("div");
       actions.className = "lib-actions";
 
+      const favBtn = makeBtn(favorites.has(item.id) ? "♥" : "♡", "Favorite", () => {
+        if (favorites.has(item.id)) favorites.delete(item.id);
+        else favorites.add(item.id);
+        render();
+      });
+      actions.appendChild(favBtn);
+
       if (item.kind === "audio") {
-        const playBtn = makeBtn("▶", "Preview", () => previewItem(item));
-        const deckA = makeBtn("Deck A", "Load on Deck A", () => onLoadDeck?.("A", item.file));
-        const deckB = makeBtn("Deck B", "Load on Deck B", () => onLoadDeck?.("B", item.file));
-        const queueBtn = makeBtn("+ Queue", "Add to DJ Queue", () => onQueueTrack?.(item.file));
-        actions.append(playBtn, deckA, deckB, queueBtn);
+        actions.append(
+          makeBtn("▶", "Play", () => previewItem(item)),
+          makeBtn("Deck A", "Load on Deck A", () => onLoadDeck?.("A", item.file)),
+          makeBtn("+ Q", "Add to DJ Queue", () => onQueueTrack?.(item.file)),
+        );
       } else if (item.kind === "video" || item.kind === "photo") {
-        if (item.kind === "video") actions.append(makeBtn("▶", "Preview video", () => previewItem(item)));
-        actions.append(makeBtn("Edit / Auto Edit", "Open in Video Editor", () => onSendToEditor?.([item.file]), true));
+        if (item.kind === "video") actions.append(makeBtn("▶", "Preview", () => previewItem(item)));
+        actions.append(makeBtn("Edit", "Open in Video Editor", () => onSendToEditor?.([item.file]), true));
       } else {
-        actions.append(makeBtn("▶ Play", "Preview mix", () => previewItem(item)));
-        const dl = document.createElement("a");
-        dl.className = "pill";
-        dl.href = item.url;
-        dl.download = item.name;
-        dl.textContent = "Download";
-        actions.append(dl);
+        actions.append(makeBtn("▶", "Preview mix", () => previewItem(item)));
       }
 
-      const delBtn = makeBtn("×", "Remove from Library", () => removeItem(item.id));
-      actions.append(delBtn);
-
+      actions.appendChild(makeBtn("×", "Remove", () => removeItem(item.id)));
       card.append(meta, actions);
       listEl.appendChild(card);
     }
   }
 
-  function makeBtn(label, title, onClick, accent = false) {
+  function makeBtn(label, title, onClick, emerald = false) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = accent ? "pill accent" : "pill";
+    btn.className = emerald ? "btn emerald sm" : "chip";
     btn.textContent = label;
     btn.title = title;
     btn.addEventListener("click", onClick);
     return btn;
   }
 
-  // Filter tabs
-  document.querySelectorAll("[data-lib-filter]").forEach((btn) => {
+  // Underline Tabs
+  document.querySelectorAll("[data-lib-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      activeFilter = btn.dataset.libFilter || "all";
-      document.querySelectorAll("[data-lib-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      activeTab = btn.dataset.libTab || "audio";
+      document.querySelectorAll("[data-lib-tab]").forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
       render();
     });
   });
 
+  // Source pills
+  document.querySelectorAll("[data-lib-source]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sourceFilter = btn.dataset.libSource || "klipzu";
+      render();
+    });
+  });
+
+  // Audio sub-chips
+  document.querySelectorAll("[data-audio-sub]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      audioSub = btn.dataset.audioSub || "songs";
+      document.querySelectorAll("[data-audio-sub]").forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.classList.toggle("mint", active);
+      });
+      render();
+    });
+  });
+
+  // Search & Sort
+  document.getElementById("lib-search")?.addEventListener("input", (e) => {
+    searchQuery = e.target.value;
+    render();
+  });
+  document.getElementById("lib-sort")?.addEventListener("change", (e) => {
+    sortMode = e.target.value;
+    render();
+  });
+
+  // Shuffle, Play All & Combine / Auto Edit
+  document.getElementById("btn-lib-shuffle")?.addEventListener("click", () => {
+    const audio = filteredItems().filter((i) => i.kind === "audio");
+    if (!audio.length) return;
+    const pick = audio[Math.floor(Math.random() * audio.length)];
+    previewItem(pick);
+  });
+  document.getElementById("btn-lib-play-all")?.addEventListener("click", () => {
+    const audio = filteredItems().filter((i) => i.kind === "audio");
+    if (!audio.length) return;
+    previewItem(audio[0]);
+  });
+  combineBtn?.addEventListener("click", () => {
+    const visuals = items.filter((i) => selectedIds.has(i.id) && (i.kind === "video" || i.kind === "photo")).map((i) => i.file);
+    if (visuals.length >= 2) {
+      selectedIds.clear();
+      onSendToEditor?.(visuals);
+      render();
+    }
+  });
+
   // File & Folder pickers
   document.getElementById("lib-add-files")?.addEventListener("change", (e) => {
-    addFiles(e.target.files);
+    addFiles(e.target.files, "pc");
     e.target.value = "";
   });
   document.getElementById("lib-add-folder")?.addEventListener("change", (e) => {
-    addFiles(e.target.files);
+    addFiles(e.target.files, "pc");
     e.target.value = "";
   });
-
-  // Progressive File System Access API folder button (falls back to hidden webkitdirectory input)
   document.getElementById("btn-lib-folder")?.addEventListener("click", async () => {
     if (typeof window.showDirectoryPicker === "function") {
       try {
@@ -220,24 +331,17 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onActi
         for await (const entry of dir.values()) {
           if (entry.kind === "file") picked.push(await entry.getFile());
         }
-        addFiles(picked);
+        addFiles(picked, "pc");
         return;
       } catch {
-        // User cancelled or browser blocked; fall through cleanly
         return;
       }
     }
     document.getElementById("lib-add-folder")?.click();
   });
 
-  autoEditAllBtn?.addEventListener("click", () => {
-    const visualFiles = items.filter((i) => i.kind === "video" || i.kind === "photo").map((i) => i.file);
-    if (visualFiles.length) onSendToEditor?.(visualFiles);
-  });
-
   document.getElementById("btn-lib-preview-close")?.addEventListener("click", closePreview);
 
-  // Drag & Drop anywhere on Library dropzone
   dropZone?.addEventListener("dragover", (e) => {
     e.preventDefault();
     dropZone.classList.add("drag-over");
@@ -246,7 +350,7 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onActi
   dropZone?.addEventListener("drop", (e) => {
     e.preventDefault();
     dropZone.classList.remove("drag-over");
-    addFiles(e.dataTransfer?.files);
+    addFiles(e.dataTransfer?.files, "pc");
   });
 
   render();

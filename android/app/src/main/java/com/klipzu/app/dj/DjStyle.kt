@@ -411,7 +411,12 @@ internal class DjBrain(var random: Random = Random.Default) {
         }
         val windowMs = (mixOutMs - mixInMs).coerceAtLeast(0f)
         val bpm = if (parts.beat > 0f) 60_000f / parts.beat else 120f
-        val stepBeats = if (bpm < 95f || windowMs <= 75_000f) 16 else SongParts.PHRASE
+        // Aggressive mode and BATTLE_3STYLE / PINOY_FIESTA / WORKOUT check tighter 16-beat (or 8-beat on fast drops) turnarounds.
+        val stepBeats = when {
+            mode == DjEnergy.AGGRESSIVE && persona.allowTurntablistTricks -> 16
+            bpm < 95f || windowMs <= 75_000f -> 16
+            else -> SongParts.PHRASE
+        }
         val allBars = parts.turnaroundBars(mixInMs, mixOutMs, stepBeats)
         if (allBars.isEmpty()) return PerformanceScript(mixInMs, mixOutMs, mode, emptyList())
 
@@ -427,12 +432,12 @@ internal class DjBrain(var random: Random = Random.Default) {
 
         val targetCount = when (mode) {
             DjEnergy.SKILLED -> (windowMs / 50_000f).toInt().coerceIn(1, 3)
-            DjEnergy.AGGRESSIVE -> (windowMs / 22_000f).toInt().coerceIn(2, 5)
+            DjEnergy.AGGRESSIVE -> (windowMs / if (persona.allowTurntablistTricks) 18_000f else 22_000f).toInt().coerceIn(2, 5)
             DjEnergy.SMOOTH -> 0
         }
         val minSpacingMs = when (mode) {
             DjEnergy.SKILLED -> (windowMs / (targetCount + 1.2f)).coerceIn(26_000f, 48_000f)
-            DjEnergy.AGGRESSIVE -> (windowMs / (targetCount + 1.15f)).coerceIn(10_500f, 24_000f)
+            DjEnergy.AGGRESSIVE -> (windowMs / (targetCount + 1.15f)).coerceIn(9_500f, 22_000f)
             DjEnergy.SMOOTH -> 60_000f
         }
 
@@ -452,7 +457,7 @@ internal class DjBrain(var random: Random = Random.Default) {
         val accentCapMs = minOf((32f * parts.beat).toLong(), AGGRESSIVE_ACCENT_CAP_MS)
 
         for (bar in chosenBars) {
-            val pocketSafe = bar.event == MusicalEvent.INSTRUMENTAL_POCKET && parts.beatSure >= MIN_POCKET_BEAT_SURE
+            val pocketSafe = bar.event == MusicalEvent.INSTRUMENTAL_POCKET && parts.beatSure >= MIN_POCKET_BEAT_SURE && !persona.vocalProtectionStrict
             val candidates: List<Trick> = when (mode) {
                 DjEnergy.SKILLED -> when {
                     bar.event == MusicalEvent.VOCAL_END -> listOf(Trick.DUB_ECHO)
@@ -461,8 +466,10 @@ internal class DjBrain(var random: Random = Random.Default) {
                     else -> listOf(Trick.BASS_CUT, Trick.SWEEP, Trick.DUB_ECHO, Trick.DRUMS)
                 }
                 DjEnergy.AGGRESSIVE -> when {
+                    persona == DjPersona.RNB_SELECTOR -> listOf(Trick.DUB_ECHO, Trick.SWEEP, Trick.BASS_CUT, Trick.ECHO)
                     bar.event == MusicalEvent.PRE_DROP -> buildList {
                         if (bar.hasVocalBeforeBeat1) add(Trick.ACAPELLA_FLASH)
+                        if (persona.allowTurntablistTricks) add(Trick.SCRATCH)
                         add(Trick.BASS_CUT)
                         add(Trick.SWEEP)
                         add(Trick.RISE)
@@ -758,12 +765,26 @@ internal class DjBrain(var random: Random = Random.Default) {
 }
 
 /** 5 selectable Auto DJ Personas shaping transition playbooks, trick density, and set energy arc. */
-enum class DjPersona(val title: String) {
-    CLUB_RESIDENT("Club Resident"),
-    BATTLE_3STYLE("3Style Battle"),
-    RNB_SELECTOR("90s/00s R&B"),
-    PINOY_FIESTA("Pinoy Fiesta"),
-    WORKOUT_ESCALATOR("Workout"),
+enum class DjPersona(
+    val title: String,
+    /** Preferred mix window length in beats. */
+    val preferredMixBeats: Int,
+    /** Strictly avoids overlapping vocals or abrasive tricks over singing. */
+    val vocalProtectionStrict: Boolean,
+    /** Skips sleepy intros/breakdowns aggressively for zero-dead-air momentum. */
+    val skipSleepyIntros: Boolean,
+    /** Actively schedules turntablist mid-track stabs, scratches, and loop cuts. */
+    val allowTurntablistTricks: Boolean,
+    /** Whether hype airhorns / shout pads fit this selector's style. */
+    val allowAirhorns: Boolean,
+    /** Target hook-to-hook span cap in ms when Aggressive mode is active (0 = use user SongLength). */
+    val aggressiveHookSpanMs: Long,
+) {
+    CLUB_RESIDENT("Club Resident", preferredMixBeats = 32, vocalProtectionStrict = true, skipSleepyIntros = false, allowTurntablistTricks = false, allowAirhorns = false, aggressiveHookSpanMs = 75_000L),
+    BATTLE_3STYLE("3Style Battle", preferredMixBeats = 16, vocalProtectionStrict = false, skipSleepyIntros = true, allowTurntablistTricks = true, allowAirhorns = true, aggressiveHookSpanMs = 55_000L),
+    RNB_SELECTOR("90s/00s R&B", preferredMixBeats = 16, vocalProtectionStrict = true, skipSleepyIntros = false, allowTurntablistTricks = false, allowAirhorns = false, aggressiveHookSpanMs = 70_000L),
+    PINOY_FIESTA("Pinoy Fiesta", preferredMixBeats = 16, vocalProtectionStrict = false, skipSleepyIntros = true, allowTurntablistTricks = true, allowAirhorns = true, aggressiveHookSpanMs = 60_000L),
+    WORKOUT_ESCALATOR("Workout", preferredMixBeats = 8, vocalProtectionStrict = false, skipSleepyIntros = true, allowTurntablistTricks = false, allowAirhorns = false, aggressiveHookSpanMs = 55_000L),
 }
 
 /**

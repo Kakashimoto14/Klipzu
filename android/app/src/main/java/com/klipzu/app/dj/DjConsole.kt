@@ -3,8 +3,10 @@ package com.klipzu.app.dj
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -327,6 +329,7 @@ private fun DeckPanel(d: Deck, mixer: DjMixer, actions: DjActions, modifier: Mod
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StemPflRow(d: Deck, mixer: DjMixer) {
     val haptic = LocalHapticFeedback.current
@@ -356,19 +359,31 @@ private fun StemPflRow(d: Deck, mixer: DjMixer) {
                 Text(label, style = MaterialTheme.typography.labelSmall, color = if (active) tint else DjColors.quiet, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
+        var showPflTip by remember { mutableStateOf(false) }
         Box(
             Modifier
                 .width(28.dp)
                 .fillMaxHeight()
                 .clip(CircleShape)
                 .background(if (d.pflCue && mixer.splitCue) d.accent else DjColors.control)
-                .clickable(role = Role.Button) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    mixer.togglePfl(d)
-                },
+                .combinedClickable(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        mixer.togglePfl(d)
+                    },
+                    onLongClick = { showPflTip = true },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Rounded.Headphones, stringResource(R.string.dj_split_cue), Modifier.size(14.dp), tint = if (d.pflCue && mixer.splitCue) DjColors.onAccent else DjColors.quiet)
+        }
+        if (showPflTip) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showPflTip = false },
+                title = { Text(stringResource(R.string.dj_split_cue)) },
+                text = { Text(stringResource(R.string.dj_split_cue_guide)) },
+                confirmButton = { androidx.compose.material3.TextButton(onClick = { showPflTip = false }) { Text(stringResource(android.R.string.ok)) } },
+            )
         }
     }
 }

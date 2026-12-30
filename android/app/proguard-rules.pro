@@ -39,6 +39,10 @@
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 
+# Keep System-Wide Global Equalizer Service & AudioFX
+-keep class com.klipzu.app.eq.** { *; }
+-keep class android.media.audiofx.** { *; }
+
 # OkHttp / Conscrypt / BouncyCastle optional platform references
 -dontwarn okhttp3.**
 -dontwarn okio.**

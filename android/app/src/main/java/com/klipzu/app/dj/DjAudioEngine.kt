@@ -391,21 +391,22 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
                 r = midSig - sideSig
             }
 
-            // 3. Beat-Synced Stereo Quadrature Jet Flanger (90° L/R phase offset for wide club jet)
+            // 3. Beat-Synced Stereo Quadrature Jet Flanger (musical club blend, max wet <= 0.55f, zero tin-can comb harshness)
             if (curFlanger > 0.005f) {
+                val effWet = curFlanger.coerceAtMost(0.55f)
                 val lfoL = 0.5 + 0.5 * sin(flangerPhase)
                 val lfoR = 0.5 + 0.5 * cos(flangerPhase)
                 flangerPhase += flangerInc
                 if (flangerPhase > 2.0 * PI) flangerPhase -= 2.0 * PI
-                val fromL = flangerIdx - (sampleRate * (0.0005 + lfoL * lfoL * 0.0068)).toFloat()
-                val fromR = flangerIdx - (sampleRate * (0.0005 + lfoR * lfoR * 0.0068)).toFloat()
+                val fromL = flangerIdx - (sampleRate * (0.0008 + lfoL * lfoL * 0.0058)).toFloat()
+                val fromR = flangerIdx - (sampleRate * (0.0008 + lfoR * lfoR * 0.0058)).toFloat()
                 val jetL = between(flangerL, fromL)
                 val jetR = between(flangerR, fromR)
-                val fb = curFlanger * 0.72f
+                val fb = effWet * 0.52f
                 flangerL[flangerIdx] = kotlin.math.tanh((l + jetL * fb).toDouble()).toFloat()
                 flangerR[flangerIdx] = kotlin.math.tanh((r + jetR * fb).toDouble()).toFloat()
-                l = l * (1f - curFlanger * 0.42f) + jetL * (curFlanger * 0.58f)
-                r = r * (1f - curFlanger * 0.42f) + jetR * (curFlanger * 0.58f)
+                l = l * (1f - effWet * 0.45f) + jetL * effWet
+                r = r * (1f - effWet * 0.45f) + jetR * effWet
                 flangerIdx = (flangerIdx + 1) % flangerBufSize
             }
 

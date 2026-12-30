@@ -1,10 +1,11 @@
 /**
- * Pure, testable view router for the 5-view Klipzu Web App Dashboard:
- * home | library | dj | editor | settings
- * Guarantees strictly ONE active view is ever visible at a time.
+ * Pure, testable view router for the 6-view Klipzu Web App Dashboard:
+ * home | downloads | library | dj | editor | settings
+ * Guarantees strictly ONE active view is ever visible AND strictly ONE nav item
+ * per navigation bar is highlighted at any time (zero double-highlight bug).
  */
 
-export const STUDIO_VIEWS = Object.freeze(["home", "library", "dj", "editor", "settings"]);
+export const STUDIO_VIEWS = Object.freeze(["home", "downloads", "library", "dj", "editor", "settings"]);
 
 export function normalizeView(view) {
   return STUDIO_VIEWS.includes(view) ? view : "home";

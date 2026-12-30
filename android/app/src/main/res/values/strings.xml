@@ -1100,4 +1100,16 @@
     <string name="dj_producer_tag">DJ Producer Tag</string>
     <string name="dj_tag_fire">Drop DJ Tag</string>
     <string name="dj_tag_save">Save Tag</string>
+    <string name="mix_p_rnb">R&amp;B Smooth</string>
+    <string name="mix_a_rnb">Warm 62 Hz body, silky low-mids, and gentle top-end sheen.</string>
+    <string name="mix_p_late_night">Late Night</string>
+    <string name="mix_a_late_night">Gentle Fletcher-Munson low and high lift for low-volume listening.</string>
+    <string name="mix_p_phone_spk">Phone Speaker</string>
+    <string name="mix_a_phone_spk">Safe sub-80 Hz roll-off and clear presence for phone speakers.</string>
+    <string name="eq_global_title">Klipzu Global Equalizer</string>
+    <string name="eq_global_toggle">Use on Other Apps (Spotify, YouTube Music, etc.)</string>
+    <string name="eq_global_desc">Apply this 10-band EQ to external music apps without double-EQing Klipzu</string>
+    <string name="eq_global_ready">Ready — start playing in Spotify or another app to attach</string>
+    <string name="eq_global_active_on">Active on %1$s</string>
+    <string name="dj_split_cue_guide">Pre-listen to the cued deck privately in your headphones using a mono DJ splitter cable (Left = Speaker, Right = Headphones).</string>
 </resources>

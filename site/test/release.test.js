@@ -72,6 +72,15 @@ test("landing page showcases v2.2 features with zero stale v1.6 hashes or inline
   assert.match(html, /Chrome, Brave, or Edge/);
   assert.match(js, /Chrome, Brave, or Edge/);
 
+  // Updated feature highlights (Global System EQ, Pro Scratch, 10-Band EQ, Smart Search, 5 Personas + Aggressive, Viral Remix, Responsive Web App)
+  assert.match(html, /Global System EQ/);
+  assert.match(html, /Pro Scratch Engine/);
+  assert.match(html, /10-Band Fine-Tuned/i);
+  assert.match(html, /Smart Live DJ Search/);
+  assert.match(html, /Aggressive Mode/);
+  assert.match(html, /Viral Live Remix Engine/);
+  assert.match(html, /Responsive Klipzu Web App/);
+
   // Strict CSP compliance: zero inline scripts or inline style attributes
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
   assert.doesNotMatch(html, /\bstyle=/i);

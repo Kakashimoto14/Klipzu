@@ -1,16 +1,42 @@
 /**
- * Dual-Deck Web Audio DJ Engine:
- * - 3-Band Isolator EQ + Resonant Filter Sweep
- * - Real-Time 4-Stem Kills (VOC, DRM, BAS, MEL) via crossover + Mid/Side center cancellation
- * - Tempo-Synced 3/4 Dotted Echo + Algorithmic Reverb + Master Peak Limiter
+ * Dual-Deck Web Audio DJ Engine (Klipzu Web App):
+ * - 3-Band Isolator EQ + Resonant Filter Sweep + Per-Deck AnalyserNode LED VU Meter
+ * - Real-Time 4-Stem Kills (VOC, DRM, BAS, MEL)
+ * - Universal 10-Band Master EQ with automatic negative preamp compensation (zero tin-can clipping)
+ * - Studio FX Sends (Algorithmic Reverb, 3/4 Dotted Echo, Phaser, Flanger)
+ * - Vinyl Platter Scratch Physics + Smooth Torque Release
+ * - Pro Tricks (Bass Drop, Backspin, Vinyl Stop, Pro Scratch, Filter Wash, 3/4 Echo Out, Hook Tease, Stutter Roll)
+ * - Quantized Auto Loops (1/8..16 beats, Half/Double, Exit, Rhythmic 1->1/2->1->1/4 Loop Roll)
  * - True Pre-Fader Split Cue (Left = Master Mix, Right = Pre-Fader Cued Deck)
- * - 8 Colored Quantized Hot Cues, Beat Jump, Live Slicer, Instant Doubles
- * - Auto DJ Co-Pilot (Drop Now, Switch Move, +8 Bars) + Track Chapter Logger
+ * - 8 Colored Quantized Hot Cues, Beat Jump, Live Slicer, Pure Web Audio Club SFX Pads, Instant Doubles
+ * - Live Browser MC Mic (Clean, Club Reverb, Slapback Echo, Megaphone) + -8 dB Smooth Auto-Duck
+ * - Record/Play DJ Producer Tag + Continuous Auto DJ Scheduler + Track Chapter Logger
  */
 import { analyzePcm, synthesizeDemoTrack } from "/studio/js/beat-analyzer.js";
-import { CHOP_PATTERNS, chopGateGain, drumEventsForStep, GENRE_FLIPS } from "/studio/js/remix-dsp.js";
+import { AutoDjScheduler } from "/studio/js/auto-dj.js";
+import {
+  CHOP_PATTERNS,
+  chopGateGain,
+  computeEqPreampDb,
+  drumEventsForStep,
+  EQ_BANDS,
+  EQ_PRESETS,
+  GENRE_FLIPS,
+  scratchPlaybackRate,
+} from "/studio/js/remix-dsp.js";
 
-const COPILOT_MOVES = ["Running Drop Swap", "Acapella Echo Out", "Intro Loop Blend", "Loop Roll Drop", "Tone Play Intro", "Club Bass Swap"];
+const COPILOT_MOVES = [
+  "Running Drop Swap",
+  "Acapella Echo Out",
+  "Intro Loop Blend",
+  "Loop Roll Drop",
+  "Tone Play Intro",
+  "Club Bass Swap",
+];
+
+function dbToLinear(db) {
+  return Math.pow(10, db / 20);
+}
 
 export class WebDjDeck {
   constructor(id, engine) {
@@ -29,13 +55,24 @@ export class WebDjDeck {
     this.speed = 1.0;
     this.volume = 1.0;
     this.synced = false;
+    this.keyLock = true;
     this.pflCue = id === "B";
     this.hotCues = new Array(8).fill(null);
     this.cueSec = 0;
     this.stems = { voc: true, drm: true, bas: true, mel: true };
     this._genreDuck = false;
 
-    // Audio graph: input -> 3-band EQ -> Filter -> 4-Stem Router -> Echo/Reverb Send -> Master & PFL splits
+    // Loop state
+    this.loopBeats = 0;
+    this.loopStartSec = 0;
+    this.loopEndSec = 0;
+
+    // Scratch state
+    this.scratching = false;
+    this._wasPlayingBeforeScratch = false;
+    this.platterAngle = 0;
+
+    // Audio graph: input -> 3-band EQ -> Filter -> 4-Stem Router -> Echo -> Master & PFL + Deck Analyser
     this.input = this.ctx.createGain();
     this.eqLow = this.ctx.createBiquadFilter();
     this.eqLow.type = "lowshelf";
@@ -53,7 +90,7 @@ export class WebDjDeck {
     this.filter.frequency.value = 1000;
     this.filter.Q.value = 1.8;
 
-    // 4-Stem parallel band + Mid/Side vocal attenuation network
+    // 4-Stem parallel band network
     this.stemBassFilter = this.ctx.createBiquadFilter();
     this.stemBassFilter.type = "lowpass";
     this.stemBassFilter.frequency.value = 220;
@@ -83,9 +120,14 @@ export class WebDjDeck {
     this.echoDelay = this.ctx.createDelay(2.0);
     this.echoDelay.delayTime.value = 0.375;
     this.echoFeedback = this.ctx.createGain();
-    this.echoFeedback.gain.value = 0.42;
+    this.echoFeedback.gain.value = 0.44;
     this.echoWet = this.ctx.createGain();
     this.echoWet.gain.value = 0;
+
+    // Per-deck AnalyserNode for live LED VU meter
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 256;
+    this._meterBuf = new Uint8Array(this.analyser.fftSize);
 
     // Pre-fader tap -> PFL cue & Master channel fader
     this.masterGain = this.ctx.createGain();
@@ -98,11 +140,9 @@ export class WebDjDeck {
     this.eqMid.connect(this.eqHigh);
     this.eqHigh.connect(this.filter);
 
-    // Dry bypass path (active when all 4 stems are ON for exact unity)
     this.filter.connect(this.stemDryBypass);
     this.stemDryBypass.connect(this.stemOut);
 
-    // Stem isolation branches (active when any stem is killed)
     this.filter.connect(this.stemBassFilter);
     this.stemBassFilter.connect(this.stemBassGain);
     this.stemBassGain.connect(this.stemOut);
@@ -128,6 +168,7 @@ export class WebDjDeck {
     // Outputs
     this.stemOut.connect(this.masterGain);
     this.echoWet.connect(this.masterGain);
+    this.masterGain.connect(this.analyser);
     this.stemOut.connect(this.pflGain);
 
     this.updateStemGains();
@@ -141,11 +182,35 @@ export class WebDjDeck {
     if (!this.buffer) return 0;
     if (!this.playing) return Math.min(this.durationSec, Math.max(0, this.offsetSec));
     const elapsed = (this.ctx.currentTime - this.startedAt) * this.speed;
-    return Math.min(this.durationSec, Math.max(0, this.offsetSec + elapsed));
+    let pos = this.offsetSec + elapsed;
+    if (this.loopBeats > 0 && this.loopEndSec > this.loopStartSec && pos >= this.loopStartSec) {
+      const span = this.loopEndSec - this.loopStartSec;
+      pos = this.loopStartSec + ((pos - this.loopStartSec) % span);
+    }
+    return Math.min(this.durationSec, Math.max(0, pos));
+  }
+
+  get remainingSec() {
+    return Math.max(0, this.durationSec - this.currentTimeSec);
   }
 
   get liveBpm() {
     return this.analysis ? this.analysis.bpm * this.speed : 0;
+  }
+
+  get camelotKey() {
+    return this.analysis?.camelotKey || "8A";
+  }
+
+  getMeterLevel() {
+    if (!this.playing) return 0;
+    this.analyser.getByteTimeDomainData(this._meterBuf);
+    let sumSq = 0;
+    for (let i = 0; i < this._meterBuf.length; i++) {
+      const v = (this._meterBuf[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    return Math.min(1, Math.sqrt(sumSq / this._meterBuf.length) * 2.6);
   }
 
   async loadFile(file) {
@@ -161,7 +226,7 @@ export class WebDjDeck {
 
   loadDemo(bpm = 128, rootHz = 110, title = "Klipzu Club Groove") {
     this.stop();
-    const synth = synthesizeDemoTrack(bpm, 24, this.ctx.sampleRate, rootHz);
+    const synth = synthesizeDemoTrack(bpm, 28, this.ctx.sampleRate, rootHz);
     const buf = this.ctx.createBuffer(2, synth.left.length, synth.sampleRate);
     buf.copyToChannel(synth.left, 0);
     buf.copyToChannel(synth.right, 1);
@@ -177,11 +242,13 @@ export class WebDjDeck {
     this.cueSec = 0;
     this.speed = 1.0;
     this.synced = false;
+    this.loopBeats = 0;
+    this.loopStartSec = 0;
+    this.loopEndSec = 0;
     this.hotCues.fill(null);
     this.stems = { voc: true, drm: true, bas: true, mel: true };
     this.updateStemGains();
 
-    // Mix down to mono for fast beat/BPM/RGB analysis
     const len = buffer.length;
     const mono = new Float32Array(len);
     const ch0 = buffer.getChannelData(0);
@@ -205,6 +272,11 @@ export class WebDjDeck {
     const src = this.ctx.createBufferSource();
     src.buffer = this.buffer;
     src.playbackRate.value = this.speed;
+    if (this.loopBeats > 0 && this.loopEndSec > this.loopStartSec) {
+      src.loop = true;
+      src.loopStart = this.loopStartSec;
+      src.loopEnd = this.loopEndSec;
+    }
     src.connect(this.input);
     src.onended = () => {
       if (this.source === src) {
@@ -276,6 +348,74 @@ export class WebDjDeck {
     this.speed = clamped;
   }
 
+  // Vinyl platter scratch interaction with smooth torque release
+  beginScratch() {
+    if (!this.buffer) return;
+    this.engine.resume();
+    this.scratching = true;
+    this._wasPlayingBeforeScratch = this.playing;
+    if (!this.playing) this.play(this.currentTimeSec);
+  }
+
+  moveScratch(deltaSec, velocityPxPerSec) {
+    if (!this.scratching || !this.buffer) return;
+    const targetSec = Math.max(0, Math.min(this.durationSec - 0.05, this.currentTimeSec + deltaSec));
+    const rate = scratchPlaybackRate(velocityPxPerSec);
+    if (deltaSec < -0.025 || deltaSec > 0.06) {
+      this.play(targetSec);
+    }
+    if (this.source) {
+      this.source.playbackRate.setTargetAtTime(rate, this.ctx.currentTime, 0.015);
+    }
+  }
+
+  endScratch() {
+    if (!this.scratching) return;
+    this.scratching = false;
+    if (this._wasPlayingBeforeScratch) {
+      if (this.source) {
+        this.source.playbackRate.setTargetAtTime(this.speed, this.ctx.currentTime, 0.06);
+      }
+    } else {
+      this.pause();
+    }
+  }
+
+  // Quantized Auto Loops
+  setLoop(beats) {
+    if (!this.buffer) return;
+    const beatSec = (this.analysis?.beatMs || 468.75) / 1000;
+    const offSec = (this.analysis?.beatOffsetMs || 0) / 1000;
+    const cur = this.currentTimeSec;
+    const snapped = Math.max(0, offSec + Math.floor((cur - offSec) / beatSec) * beatSec);
+    const span = Math.max(0.08, beats * beatSec);
+    this.loopBeats = beats;
+    this.loopStartSec = Math.min(this.durationSec - 0.1, snapped);
+    this.loopEndSec = Math.min(this.durationSec, this.loopStartSec + span);
+    if (this.source) {
+      this.source.loop = true;
+      this.source.loopStart = this.loopStartSec;
+      this.source.loopEnd = this.loopEndSec;
+    }
+  }
+
+  halfLoop() {
+    if (this.loopBeats <= 0) return this.setLoop(2);
+    this.setLoop(Math.max(0.125, this.loopBeats / 2));
+  }
+
+  doubleLoop() {
+    if (this.loopBeats <= 0) return this.setLoop(4);
+    this.setLoop(Math.min(16, this.loopBeats * 2));
+  }
+
+  exitLoop() {
+    this.loopBeats = 0;
+    this.loopStartSec = 0;
+    this.loopEndSec = 0;
+    if (this.source) this.source.loop = false;
+  }
+
   setEq(band, normMinus1To1) {
     const db = Math.max(-1, Math.min(1, normMinus1To1)) * 12;
     const node = band === "low" ? this.eqLow : band === "mid" ? this.eqMid : this.eqHigh;
@@ -290,11 +430,11 @@ export class WebDjDeck {
     }
     if (s < 0) {
       this.filter.type = "lowpass";
-      const freq = 200 * Math.pow(90, 1 + s); // 200 Hz .. 18 kHz
+      const freq = 200 * Math.pow(90, 1 + s);
       this.filter.frequency.setTargetAtTime(Math.min(18000, Math.max(120, freq)), this.ctx.currentTime, 0.02);
     } else {
       this.filter.type = "highpass";
-      const freq = 80 * Math.pow(100, s); // 80 Hz .. 8 kHz
+      const freq = 80 * Math.pow(100, s);
       this.filter.frequency.setTargetAtTime(Math.min(8000, Math.max(60, freq)), this.ctx.currentTime, 0.02);
     }
   }
@@ -360,9 +500,9 @@ export class WebDjEngine {
   constructor() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AudioCtx();
-    this.crossfader = 0; // 0 = A, 1 = B
+    this.crossfader = 0;
     this.splitCue = false;
-    this.autoDj = false;
+    this.autoDjScheduler = new AutoDjScheduler();
     this.copilotMoveIdx = 0;
     this.extendedBars = 0;
     this.recording = false;
@@ -372,15 +512,89 @@ export class WebDjEngine {
     this.chopPattern = "off";
     this._remixTimer = null;
     this._lastRemixStep = -1;
+    this._autoTransitioning = false;
 
-    // Master Limiter + Fader Chop Gate + Drum Synth Bus + Analyser + Recording Stream Destination
+    // 10-Band Master EQ state
+    this.eqPreset = "flat";
+    this.eqGains = [...EQ_PRESETS.flat.gains];
+    this.eqPreampDb = 0;
+
+    // Studio FX state
+    this.studioFx = { reverb: 0, echo: 0, phaser: 0, flanger: 0 };
+
+    // MC Mic state
+    this.micActive = false;
+    this.micFxMode = "clean";
+    this._micStream = null;
+    this._micSource = null;
+    this._micGain = this.ctx.createGain();
+    this._micGain.gain.value = 1.0;
+
+    // Producer Tag state
+    this.tagBuffer = null;
+    this.recordingTag = false;
+    this._tagRecorder = null;
+
+    // Master bus -> Duck Gain -> Chop Gain -> 10-Band EQ Preamp -> 10 Biquads -> Limiter -> Output
     this.masterBus = this.ctx.createGain();
+    this.duckGain = this.ctx.createGain();
+    this.duckGain.gain.value = 1.0;
     this.chopGain = this.ctx.createGain();
     this.chopGain.gain.value = 1.0;
     this.drumBus = this.ctx.createGain();
     this.drumBus.gain.value = 0.85;
     this._noiseBuffer = this._createNoiseBuffer();
     this.pflBus = this.ctx.createGain();
+
+    // 10-Band Master EQ chain with automatic negative preamp compensation
+    this.eqPreamp = this.ctx.createGain();
+    this.eqPreamp.gain.value = 1.0;
+    this.eqFilters = EQ_BANDS.map((freq, idx) => {
+      const f = this.ctx.createBiquadFilter();
+      f.type = idx === 0 ? "lowshelf" : idx === EQ_BANDS.length - 1 ? "highshelf" : "peaking";
+      f.frequency.value = freq;
+      f.Q.value = 1.1;
+      f.gain.value = 0;
+      return f;
+    });
+
+    // Studio FX parallel sends (Reverb, Echo, Phaser, Flanger)
+    this.reverbConvolver = this.ctx.createConvolver();
+    this.reverbConvolver.buffer = this._createReverbImpulse(1.8, 2.4);
+    this.reverbWet = this.ctx.createGain();
+    this.reverbWet.gain.value = 0;
+
+    this.masterEchoDelay = this.ctx.createDelay(2.0);
+    this.masterEchoDelay.delayTime.value = 0.35;
+    this.masterEchoFb = this.ctx.createGain();
+    this.masterEchoFb.gain.value = 0.4;
+    this.masterEchoWet = this.ctx.createGain();
+    this.masterEchoWet.gain.value = 0;
+
+    this.phaserFilter = this.ctx.createBiquadFilter();
+    this.phaserFilter.type = "allpass";
+    this.phaserFilter.frequency.value = 900;
+    this.phaserWet = this.ctx.createGain();
+    this.phaserWet.gain.value = 0;
+
+    this.flangerDelay = this.ctx.createDelay(0.05);
+    this.flangerDelay.delayTime.value = 0.005;
+    this.flangerWet = this.ctx.createGain();
+    this.flangerWet.gain.value = 0;
+
+    // LFO modulating phaser + flanger
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.value = 0.65;
+    const phaserDepth = this.ctx.createGain();
+    phaserDepth.gain.value = 600;
+    const flangerDepth = this.ctx.createGain();
+    flangerDepth.gain.value = 0.003;
+    lfo.connect(phaserDepth);
+    phaserDepth.connect(this.phaserFilter.frequency);
+    lfo.connect(flangerDepth);
+    flangerDepth.connect(this.flangerDelay.delayTime);
+    lfo.start();
+
     this.limiter = this.ctx.createDynamicsCompressor();
     this.limiter.threshold.value = -1.5;
     this.limiter.knee.value = 3;
@@ -390,6 +604,7 @@ export class WebDjEngine {
 
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 256;
+    this._masterMeterBuf = new Uint8Array(this.analyser.fftSize);
     this.recordDest = this.ctx.createMediaStreamDestination();
 
     // Split Cue Merger (Left = Master Mono, Right = PFL Mono)
@@ -406,9 +621,41 @@ export class WebDjEngine {
     this.deckA.pflGain.connect(this.pflBus);
     this.deckB.pflGain.connect(this.pflBus);
 
-    this.masterBus.connect(this.chopGain);
-    this.drumBus.connect(this.chopGain);
-    this.chopGain.connect(this.limiter);
+    this.masterBus.connect(this.duckGain);
+    this.drumBus.connect(this.duckGain);
+    this.duckGain.connect(this.chopGain);
+
+    // Wire 10-band EQ in series
+    this.chopGain.connect(this.eqPreamp);
+    let node = this.eqPreamp;
+    for (const f of this.eqFilters) {
+      node.connect(f);
+      node = f;
+    }
+    node.connect(this.limiter);
+
+    // Parallel Studio FX sends from post-EQ
+    node.connect(this.reverbConvolver);
+    this.reverbConvolver.connect(this.reverbWet);
+    this.reverbWet.connect(this.limiter);
+
+    node.connect(this.masterEchoDelay);
+    this.masterEchoDelay.connect(this.masterEchoFb);
+    this.masterEchoFb.connect(this.masterEchoDelay);
+    this.masterEchoDelay.connect(this.masterEchoWet);
+    this.masterEchoWet.connect(this.limiter);
+
+    node.connect(this.phaserFilter);
+    this.phaserFilter.connect(this.phaserWet);
+    this.phaserWet.connect(this.limiter);
+
+    node.connect(this.flangerDelay);
+    this.flangerDelay.connect(this.flangerWet);
+    this.flangerWet.connect(this.limiter);
+
+    // Mic bus -> Limiter
+    this._micGain.connect(this.limiter);
+
     this.limiter.connect(this.analyser);
     this.limiter.connect(this.recordDest);
 
@@ -425,12 +672,359 @@ export class WebDjEngine {
     this.applyCrossfader();
   }
 
+  get autoDj() {
+    return this.autoDjScheduler.enabled;
+  }
+
+  set autoDj(v) {
+    this.autoDjScheduler.setEnabled(v);
+  }
+
   _createNoiseBuffer() {
-    const len = Math.max(1, Math.floor(this.ctx.sampleRate * 0.25));
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * 0.3));
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     return buf;
+  }
+
+  _createReverbImpulse(seconds, decay) {
+    const len = Math.floor(this.ctx.sampleRate * seconds);
+    const impulse = this.ctx.createBuffer(2, len, this.ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return impulse;
+  }
+
+  getMasterLevel() {
+    this.analyser.getByteTimeDomainData(this._masterMeterBuf);
+    let sumSq = 0;
+    for (let i = 0; i < this._masterMeterBuf.length; i++) {
+      const v = (this._masterMeterBuf[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    return Math.min(1, Math.sqrt(sumSq / this._masterMeterBuf.length) * 2.5);
+  }
+
+  // 10-Band Master EQ with automatic negative preamp compensation
+  applyEqPreset(presetKey) {
+    const preset = EQ_PRESETS[presetKey] || EQ_PRESETS.flat;
+    this.eqPreset = preset.id;
+    this.eqGains = [...preset.gains];
+    this._applyEqGains();
+    return preset;
+  }
+
+  setEqBand(index, gainDb) {
+    if (index < 0 || index >= this.eqFilters.length) return;
+    this.eqGains[index] = Math.max(-12, Math.min(12, Number(gainDb) || 0));
+    this.eqPreset = "custom";
+    this._applyEqGains();
+  }
+
+  _applyEqGains() {
+    const t = this.ctx.currentTime;
+    this.eqPreampDb = computeEqPreampDb(this.eqGains);
+    this.eqPreamp.gain.setTargetAtTime(dbToLinear(this.eqPreampDb), t, 0.02);
+    for (let i = 0; i < this.eqFilters.length; i++) {
+      this.eqFilters[i].gain.setTargetAtTime(this.eqGains[i], t, 0.02);
+    }
+  }
+
+  // Studio FX Sends
+  setStudioFx(name, wet) {
+    const w = Math.max(0, Math.min(0.85, Number(wet) || 0));
+    this.studioFx[name] = w;
+    const t = this.ctx.currentTime;
+    if (name === "reverb") this.reverbWet.gain.setTargetAtTime(w, t, 0.025);
+    if (name === "echo") {
+      const bpm = this.leadingDeck()?.liveBpm || 128;
+      this.masterEchoDelay.delayTime.setTargetAtTime((60 / bpm) * 0.75, t, 0.02);
+      this.masterEchoWet.gain.setTargetAtTime(w, t, 0.025);
+    }
+    if (name === "phaser") this.phaserWet.gain.setTargetAtTime(w * 0.7, t, 0.025);
+    if (name === "flanger") this.flangerWet.gain.setTargetAtTime(w * 0.7, t, 0.025);
+  }
+
+  // Pro Tricks
+  triggerTrick(name) {
+    this.resume();
+    const deck = this.leadingDeck();
+    const t = this.ctx.currentTime;
+    if (!deck || !deck.buffer) return;
+    switch (name) {
+      case "bass_drop":
+        this.playSfx("subdrop");
+        deck.setEq("low", -1);
+        setTimeout(() => deck.setEq("low", 0.35), 420);
+        setTimeout(() => deck.setEq("low", 0), 1200);
+        break;
+      case "backspin":
+        if (deck.source) {
+          deck.source.playbackRate.setTargetAtTime(2.2, t, 0.04);
+          setTimeout(() => deck.source?.playbackRate.setTargetAtTime(0.35, this.ctx.currentTime, 0.08), 180);
+          setTimeout(() => deck.source?.playbackRate.setTargetAtTime(deck.speed, this.ctx.currentTime, 0.08), 520);
+        }
+        break;
+      case "vinyl_stop":
+        if (deck.source) {
+          deck.source.playbackRate.setTargetAtTime(0.05, t, 0.14);
+          setTimeout(() => {
+            deck.pause();
+            deck.setSpeed(deck.speed);
+          }, 620);
+        }
+        break;
+      case "pro_scratch":
+        this.playSfx("scratch_hit");
+        if (deck.source) {
+          deck.source.playbackRate.setValueAtTime(1.65, t);
+          deck.source.playbackRate.setValueAtTime(0.55, t + 0.09);
+          deck.source.playbackRate.setValueAtTime(1.5, t + 0.18);
+          deck.source.playbackRate.setTargetAtTime(deck.speed, t + 0.27, 0.04);
+        }
+        break;
+      case "filter_wash":
+        deck.setFilter(0.75);
+        deck.setEchoWet(0.55);
+        setTimeout(() => {
+          deck.setFilter(0);
+          deck.setEchoWet(0);
+        }, 1200);
+        break;
+      case "echo_out":
+        deck.setEchoWet(0.72);
+        setTimeout(() => deck.pause(), 350);
+        setTimeout(() => deck.setEchoWet(0), 1800);
+        break;
+      case "hook_tease":
+        deck.setLoop(1);
+        setTimeout(() => deck.exitLoop(), 1600);
+        break;
+      case "stutter_roll":
+        this.loopRoll(deck);
+        break;
+    }
+  }
+
+  // Rhythmic 1 -> 1/2 -> 1 -> 1/4 Loop Roll
+  loopRoll(deck = this.leadingDeck()) {
+    if (!deck || !deck.buffer) return;
+    const beatMs = deck.analysis?.beatMs || 468.75;
+    deck.setLoop(1);
+    setTimeout(() => deck.setLoop(0.5), beatMs);
+    setTimeout(() => deck.setLoop(1), beatMs * 2);
+    setTimeout(() => deck.setLoop(0.25), beatMs * 3);
+    setTimeout(() => deck.exitLoop(), beatMs * 4);
+  }
+
+  // Pure Web Audio Club SFX Pads
+  playSfx(kind) {
+    this.resume();
+    const t = this.ctx.currentTime;
+    if (kind === "airhorn") {
+      [440, 554.37, 659.25].forEach((freq) => {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0.16, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+        osc.connect(g);
+        g.connect(this.drumBus);
+        osc.start(t);
+        osc.stop(t + 0.68);
+      });
+    } else if (kind === "siren") {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(520, t);
+      osc.frequency.linearRampToValueAtTime(1180, t + 0.35);
+      osc.frequency.linearRampToValueAtTime(520, t + 0.7);
+      g.gain.setValueAtTime(0.28, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.75);
+      osc.connect(g);
+      g.connect(this.drumBus);
+      osc.start(t);
+      osc.stop(t + 0.78);
+    } else if (kind === "riser") {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(180, t);
+      osc.frequency.exponentialRampToValueAtTime(1600, t + 1.1);
+      g.gain.setValueAtTime(0.02, t);
+      g.gain.linearRampToValueAtTime(0.26, t + 1.0);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
+      osc.connect(g);
+      g.connect(this.drumBus);
+      osc.start(t);
+      osc.stop(t + 1.18);
+    } else if (kind === "laser") {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(1900, t);
+      osc.frequency.exponentialRampToValueAtTime(140, t + 0.25);
+      g.gain.setValueAtTime(0.32, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.27);
+      osc.connect(g);
+      g.connect(this.drumBus);
+      osc.start(t);
+      osc.stop(t + 0.28);
+    } else if (kind === "subdrop") {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(110, t);
+      osc.frequency.exponentialRampToValueAtTime(32, t + 0.9);
+      g.gain.setValueAtTime(0.65, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
+      osc.connect(g);
+      g.connect(this.drumBus);
+      osc.start(t);
+      osc.stop(t + 0.98);
+    } else if (kind === "scratch_hit") {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this._noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(900, t);
+      bp.frequency.exponentialRampToValueAtTime(3200, t + 0.08);
+      bp.frequency.exponentialRampToValueAtTime(700, t + 0.18);
+      bp.Q.value = 3.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.45, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      noise.connect(bp);
+      bp.connect(g);
+      g.connect(this.drumBus);
+      noise.start(t);
+      noise.stop(t + 0.22);
+    } else {
+      // clap / crowd noise burst
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this._noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = kind === "crowd" ? 1100 : 1850;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.35, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (kind === "crowd" ? 0.4 : 0.14));
+      noise.connect(bp);
+      bp.connect(g);
+      g.connect(this.drumBus);
+      noise.start(t);
+      noise.stop(t + (kind === "crowd" ? 0.42 : 0.16));
+    }
+  }
+
+  // Live Browser MC Mic + Voice FX + -8 dB Smooth Auto-Duck
+  async toggleMic() {
+    this.resume();
+    if (this.micActive) {
+      this._stopMic();
+      return false;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) return false;
+    try {
+      this._micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this._micSource = this.ctx.createMediaStreamSource(this._micStream);
+      this._wireMicFx();
+      this.micActive = true;
+      // Smooth -8 dB Auto-Duck on master music bus
+      this.duckGain.gain.setTargetAtTime(dbToLinear(-8), this.ctx.currentTime, 0.08);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _stopMic() {
+    try {
+      this._micSource?.disconnect();
+      this._micStream?.getTracks().forEach((tr) => tr.stop());
+    } catch {
+      // ignore
+    }
+    this._micSource = null;
+    this._micStream = null;
+    this.micActive = false;
+    this.duckGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.12);
+  }
+
+  setMicFx(mode) {
+    this.micFxMode = mode || "clean";
+    if (this.micActive && this._micSource) this._wireMicFx();
+  }
+
+  _wireMicFx() {
+    try { this._micSource.disconnect(); } catch { /* ignore */ }
+    if (this.micFxMode === "megaphone") {
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 1600;
+      bp.Q.value = 2.4;
+      this._micSource.connect(bp);
+      bp.connect(this._micGain);
+    } else if (this.micFxMode === "reverb") {
+      this._micSource.connect(this._micGain);
+      this._micSource.connect(this.reverbConvolver);
+      this.reverbWet.gain.setTargetAtTime(0.45, this.ctx.currentTime, 0.03);
+    } else if (this.micFxMode === "echo") {
+      this._micSource.connect(this._micGain);
+      this._micSource.connect(this.masterEchoDelay);
+      this.masterEchoWet.gain.setTargetAtTime(0.42, this.ctx.currentTime, 0.03);
+    } else {
+      this._micSource.connect(this._micGain);
+    }
+  }
+
+  // Record / Play DJ Producer Tag
+  async toggleRecordTag() {
+    this.resume();
+    if (this.recordingTag && this._tagRecorder) {
+      this._tagRecorder.stop();
+      this.recordingTag = false;
+      return false;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") return false;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks = [];
+      const rec = new MediaRecorder(stream);
+      rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const arr = await blob.arrayBuffer();
+        this.tagBuffer = await this.ctx.decodeAudioData(arr).catch(() => null);
+      };
+      this._tagRecorder = rec;
+      this.recordingTag = true;
+      rec.start();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  playProducerTag() {
+    this.resume();
+    if (!this.tagBuffer) {
+      this.playSfx("airhorn");
+      return false;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.tagBuffer;
+    src.connect(this.drumBus);
+    src.start(0);
+    return true;
   }
 
   _syncGenreDucking() {
@@ -657,13 +1251,16 @@ export class WebDjEngine {
     }
   }
 
-  // Co-Pilot Overrides
+  // Co-Pilot Overrides & Continuous Auto DJ
   get nextMoveName() {
-    return COPILOT_MOVES[this.copilotMoveIdx % COPILOT_MOVES.length];
+    return this.autoDjScheduler.enabled
+      ? this.autoDjScheduler.chooseTransitionMove(this.copilotMoveIdx)
+      : COPILOT_MOVES[this.copilotMoveIdx % COPILOT_MOVES.length];
   }
 
   switchNextMove() {
     this.copilotMoveIdx = (this.copilotMoveIdx + 1) % COPILOT_MOVES.length;
+    this.autoDjScheduler.advanceMove();
     return this.nextMoveName;
   }
 
@@ -672,21 +1269,36 @@ export class WebDjEngine {
     return this.extendedBars;
   }
 
-  dropNow() {
+  dropNow(onDone = null) {
+    if (this._autoTransitioning) return false;
     const from = this.leadingDeck();
     const to = from === this.deckA ? this.deckB : this.deckA;
     if (!to.buffer) return false;
-    if (from.analysis?.bpm && to.analysis?.bpm) this.syncDeck(to.id);
-    if (!to.playing) to.play(to.analysis?.dropMs ? Math.max(0, to.analysis.dropMs / 1000 - 2) : 0);
+    this._autoTransitioning = true;
+    const plan = this.autoDjScheduler.planBeat1Transition(from, to);
+    if (from.analysis?.bpm && to.analysis?.bpm) {
+      to.setSpeed(plan.targetSpeed);
+      to.synced = true;
+    }
+    if (plan.viralGenreFlip !== "off") {
+      this.setGenreFlip(plan.viralGenreFlip);
+    }
+    if (!to.playing) to.play(plan.startAtSec);
     const targetXf = to === this.deckB ? 1 : 0;
     const startXf = this.crossfader;
     const start = performance.now();
-    const dur = 2400;
+    const dur = plan.durationMs || 2400;
     const step = (now) => {
       const p = Math.min(1, (now - start) / dur);
       this.setCrossfader(startXf + (targetXf - startXf) * p);
-      if (p < 1) requestAnimationFrame(step);
-      else from.pause();
+      if (p < 1) {
+        requestAnimationFrame(step);
+      } else {
+        from.pause();
+        this.extendedBars = 0;
+        this._autoTransitioning = false;
+        onDone?.(from, to);
+      }
     };
     requestAnimationFrame(step);
     return true;

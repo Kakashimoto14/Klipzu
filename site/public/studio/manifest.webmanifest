@@ -1,12 +1,12 @@
 {
-  "name": "Klipzu Web Studio",
-  "short_name": "Klipzu Studio",
-  "description": "PC Browser Pro DJ Studio & Beat-Synced Video Editor with 4-Stem Separation, Web MIDI, and Offline Export.",
+  "name": "Klipzu Web App",
+  "short_name": "Klipzu",
+  "description": "Responsive Klipzu Web App: Local Library, Pro DJ Party Studio with Continuous Auto DJ, 4-Stem Kills, 10-Band EQ, Web MIDI, and CapCut-Style Video Editor.",
   "start_url": "/studio/",
   "scope": "/studio/",
   "display": "standalone",
-  "background_color": "#090B0E",
-  "theme_color": "#090B0E",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
   "icons": [
     {
       "src": "/studio/icons/icon-192.png",
