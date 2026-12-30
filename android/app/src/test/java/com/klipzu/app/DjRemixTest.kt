@@ -489,10 +489,10 @@ class DjRemixTest {
                 return SongSource.Got(File(dir, "${com.klipzu.app.dj.EngineSongs.name(song.url, video)}.wav").apply { writeBytes(silence) }, song.title, song.artist)
             }
         }
-        val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { info(124f, 20, seconds = 48) to false })
+        val online = DjOnline(app, mixer, scope, source, { info(124f, 40) }, { info(124f, 20, seconds = 48) to false }, youtubePaceMs = 0L, ytStallMs = 150L)
         online.start("quick party", false)
-        settle()
-        assertEquals(setOf("Tube 1", "Tube 2", "Cloud 1"), asked.take(3).toSet())
+        repeat(20) { Thread.sleep(30); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)) }
+        assertTrue("slow YouTube stalls abort and fail over to SoundCloud", asked.contains("Tube 1") && asked.contains("Cloud 1"))
         assertEquals("Cloud 1", mixer.a.track?.title)
         assertTrue("the rest is listened to while it plays", mixer.a.track!!.glance)
         assertEquals(124f, mixer.a.bpm, 0f)

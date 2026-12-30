@@ -23,24 +23,118 @@ export const CHOP_PATTERNS = Object.freeze({
   triplet: Object.freeze({ id: "triplet", label: "Triplet" }),
 });
 
-export const EQ_BANDS = Object.freeze([32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+export const EQ_BANDS = Object.freeze([31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+
+export const EQ_CATEGORIES = Object.freeze([
+  Object.freeze({ id: "all", label: "All" }),
+  Object.freeze({ id: "club_bass", label: "Club & Bass" }),
+  Object.freeze({ id: "genres", label: "Genres" }),
+  Object.freeze({ id: "devices", label: "Devices & Utility" }),
+]);
 
 /**
- * 10-Band Fine-Tuned EQ Presets (dB per band: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k).
- * Tuned to avoid hollow "tin-can" midrange scooping and paired with automatic negative preamp.
+ * 25 Curated 10-Band Fine-Tuned EQ Presets (dB per band: 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz).
+ * Tuned to avoid hollow "tin-can" midrange scooping and paired with automatic negative preamp compensation.
  */
 export const EQ_PRESETS = Object.freeze({
-  flat: Object.freeze({ id: "flat", label: "Flat", gains: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) }),
-  club_sub: Object.freeze({ id: "club_sub", label: "Club Sub", gains: Object.freeze([4.5, 4.0, 2.2, 0.5, -0.5, 0.0, 1.0, 1.8, 2.2, 1.5]) }),
-  rnb_smooth: Object.freeze({ id: "rnb_smooth", label: "R&B Smooth", gains: Object.freeze([2.8, 3.0, 1.8, 0.8, 0.2, 0.5, 1.4, 1.2, 1.8, 1.2]) }),
-  vocal_clarity: Object.freeze({ id: "vocal_clarity", label: "Vocal Clarity", gains: Object.freeze([-1.0, -0.5, 0.0, 0.6, 1.5, 2.6, 3.2, 2.4, 1.2, 0.6]) }),
-  hiphop_trap: Object.freeze({ id: "hiphop_trap", label: "Hip-Hop / Trap", gains: Object.freeze([5.0, 4.2, 2.0, -0.4, -0.6, 0.6, 1.6, 2.2, 2.5, 1.8]) }),
-  edm_festival: Object.freeze({ id: "edm_festival", label: "EDM / Festival", gains: Object.freeze([4.0, 3.6, 1.6, -0.2, -0.6, 0.4, 1.8, 2.6, 3.0, 2.4]) }),
-  rock_live: Object.freeze({ id: "rock_live", label: "Rock / Live", gains: Object.freeze([2.2, 1.8, 1.0, 0.4, 0.8, 1.4, 2.2, 2.6, 2.0, 1.4]) }),
-  acoustic_warm: Object.freeze({ id: "acoustic_warm", label: "Acoustic / Warm", gains: Object.freeze([1.0, 1.6, 2.0, 1.4, 0.8, 0.6, 1.2, 1.6, 1.4, 0.8]) }),
-  late_night: Object.freeze({ id: "late_night", label: "Late Night", gains: Object.freeze([1.8, 1.4, 0.8, 0.5, 0.6, 1.0, 0.8, 0.2, -0.6, -1.2]) }),
-  phone_speaker: Object.freeze({ id: "phone_speaker", label: "Phone Speaker Boost", gains: Object.freeze([-1.5, 0.5, 2.4, 2.2, 1.6, 2.0, 2.8, 2.4, 1.6, 0.8]) }),
+  // Reference & Club/Bass (5)
+  flat: Object.freeze({ id: "flat", label: "Flat (Reference)", category: "club_bass", gains: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) }),
+  club_sub: Object.freeze({ id: "club_sub", label: "Club Sub / Deep Bass", category: "club_bass", gains: Object.freeze([5.0, 4.5, 2.8, 0.8, -0.4, 0.0, 0.8, 1.5, 2.0, 1.4]) }),
+  budots_fiesta: Object.freeze({ id: "budots_fiesta", label: "Budots / Fiesta Bass", category: "club_bass", gains: Object.freeze([5.5, 5.0, 3.2, 1.0, -0.3, 0.5, 1.4, 2.2, 2.4, 1.6]) }),
+  sound_system_pa: Object.freeze({ id: "sound_system_pa", label: "Sound System / PA", category: "club_bass", gains: Object.freeze([4.2, 4.0, 2.5, 0.5, -0.5, 0.4, 1.6, 2.4, 2.2, 1.5]) }),
+  dubstep_sub: Object.freeze({ id: "dubstep_sub", label: "Dubstep Sub-Monster", category: "club_bass", gains: Object.freeze([6.0, 5.2, 3.0, 0.4, -0.6, 0.2, 1.5, 2.4, 2.8, 2.0]) }),
+
+  // Genres (14)
+  rnb_smooth: Object.freeze({ id: "rnb_smooth", label: "R&B Smooth", category: "genres", gains: Object.freeze([2.8, 3.0, 1.8, 0.8, 0.2, 0.5, 1.4, 1.2, 1.8, 1.2]) }),
+  hiphop_trap: Object.freeze({ id: "hiphop_trap", label: "Hip-Hop / Trap", category: "genres", gains: Object.freeze([5.0, 4.2, 2.0, -0.4, -0.6, 0.6, 1.6, 2.2, 2.5, 1.8]) }),
+  edm_festival: Object.freeze({ id: "edm_festival", label: "EDM / Festival", category: "genres", gains: Object.freeze([4.0, 3.6, 1.6, -0.2, -0.6, 0.4, 1.8, 2.6, 3.0, 2.4]) }),
+  deep_house: Object.freeze({ id: "deep_house", label: "Deep House", category: "genres", gains: Object.freeze([3.8, 3.4, 2.0, 0.6, -0.2, 0.2, 1.0, 1.6, 2.2, 1.6]) }),
+  reggaeton_dembow: Object.freeze({ id: "reggaeton_dembow", label: "Reggaeton / Dembow", category: "genres", gains: Object.freeze([4.4, 4.0, 2.4, 0.6, 0.0, 0.8, 1.6, 2.0, 2.2, 1.4]) }),
+  afrobeats_amapiano: Object.freeze({ id: "afrobeats_amapiano", label: "Afrobeats / Amapiano", category: "genres", gains: Object.freeze([4.2, 3.8, 2.4, 1.0, 0.2, 0.6, 1.4, 1.8, 2.0, 1.2]) }),
+  opm_ballad: Object.freeze({ id: "opm_ballad", label: "OPM Ballad / Warm", category: "genres", gains: Object.freeze([1.6, 2.0, 2.2, 1.4, 0.8, 1.2, 1.8, 1.4, 1.2, 0.8]) }),
+  kpop_crisp: Object.freeze({ id: "kpop_crisp", label: "K-Pop Crisp", category: "genres", gains: Object.freeze([2.6, 2.4, 1.2, 0.2, 0.4, 1.2, 2.2, 2.8, 3.0, 2.4]) }),
+  anime_jpop: Object.freeze({ id: "anime_jpop", label: "Anime / J-Pop", category: "genres", gains: Object.freeze([2.2, 2.0, 1.0, 0.4, 0.8, 1.6, 2.4, 2.6, 2.8, 2.0]) }),
+  lofi_chill: Object.freeze({ id: "lofi_chill", label: "Lo-Fi Chill", category: "genres", gains: Object.freeze([2.0, 2.4, 2.2, 1.6, 1.0, 0.4, -0.4, -1.2, -2.0, -2.6]) }),
+  rock_live: Object.freeze({ id: "rock_live", label: "Rock / Live", category: "genres", gains: Object.freeze([2.2, 1.8, 1.0, 0.4, 0.8, 1.4, 2.2, 2.6, 2.0, 1.4]) }),
+  acoustic: Object.freeze({ id: "acoustic", label: "Acoustic", category: "genres", gains: Object.freeze([1.0, 1.6, 2.0, 1.4, 0.8, 0.6, 1.2, 1.6, 1.4, 0.8]) }),
+  jazz: Object.freeze({ id: "jazz", label: "Jazz", category: "genres", gains: Object.freeze([1.6, 1.8, 1.6, 1.2, 0.6, 0.8, 1.2, 1.6, 1.8, 1.2]) }),
+  classical: Object.freeze({ id: "classical", label: "Classical", category: "genres", gains: Object.freeze([1.4, 1.2, 0.8, 0.4, 0.2, 0.4, 0.8, 1.4, 2.0, 1.8]) }),
+
+  // Devices & Utility (6)
+  vocal_clarity: Object.freeze({ id: "vocal_clarity", label: "Vocal Clarity", category: "devices", gains: Object.freeze([-1.0, -0.5, 0.0, 0.6, 1.5, 2.6, 3.2, 2.4, 1.2, 0.6]) }),
+  podcast_voice: Object.freeze({ id: "podcast_voice", label: "Podcast / Clear Voice", category: "devices", gains: Object.freeze([-2.0, -1.0, 0.4, 1.2, 2.0, 2.8, 3.0, 2.2, 0.8, 0.0]) }),
+  phone_speaker: Object.freeze({ id: "phone_speaker", label: "Phone Speaker Boost", category: "devices", gains: Object.freeze([-1.5, 0.5, 2.4, 2.2, 1.6, 2.0, 2.8, 2.4, 1.6, 0.8]) }),
+  earbuds_iem: Object.freeze({ id: "earbuds_iem", label: "Earbuds / IEM Bass", category: "devices", gains: Object.freeze([3.2, 2.8, 1.4, 0.2, 0.0, 0.4, 1.0, 1.4, 1.8, 1.4]) }),
+  car_audio: Object.freeze({ id: "car_audio", label: "Car Audio", category: "devices", gains: Object.freeze([3.4, 2.8, 1.2, -0.4, 0.0, 0.8, 1.6, 2.2, 2.4, 1.6]) }),
+  late_night: Object.freeze({ id: "late_night", label: "Late Night / Loudness", category: "devices", gains: Object.freeze([1.8, 1.4, 0.8, 0.5, 0.6, 1.0, 0.8, 0.2, -0.6, -1.2]) }),
 });
+
+export const CUSTOM_EQ_STORAGE_KEY = "klipzu_custom_eq_presets_v1";
+
+function sanitizeGains(gains) {
+  return Array.from({ length: EQ_BANDS.length }, (_, i) => {
+    const v = Number(gains?.[i]);
+    return Number.isFinite(v) ? Math.max(-12, Math.min(12, Math.round(v * 2) / 2)) : 0;
+  });
+}
+
+export function loadCustomEqPresets(storage) {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(CUSTOM_EQ_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((p) => p && typeof p.id === "string" && typeof p.label === "string" && Array.isArray(p.gains))
+      .map((p) => ({
+        id: p.id,
+        label: p.label.trim().slice(0, 32) || "Custom EQ",
+        category: "custom",
+        gains: sanitizeGains(p.gains),
+        custom: true,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomEqPreset(storage, name, gains) {
+  const label = String(name || "").trim().slice(0, 32);
+  if (!label) return null;
+  const list = loadCustomEqPresets(storage);
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "preset";
+  const id = `custom_${slug}_${Date.now().toString(36)}`;
+  const entry = {
+    id,
+    label,
+    category: "custom",
+    gains: sanitizeGains(gains),
+    custom: true,
+  };
+  const next = [entry, ...list.filter((p) => p.label.toLowerCase() !== label.toLowerCase())].slice(0, 24);
+  if (storage) {
+    try {
+      storage.setItem(CUSTOM_EQ_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Storage quota or private browsing
+    }
+  }
+  return { entry, list: next };
+}
+
+export function deleteCustomEqPreset(storage, id) {
+  const list = loadCustomEqPresets(storage);
+  const next = list.filter((p) => p.id !== id);
+  if (storage) {
+    try {
+      storage.setItem(CUSTOM_EQ_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Storage quota or private browsing
+    }
+  }
+  return next;
+}
 
 /**
  * Automatic negative preamp compensation so EQ boosts never clip the master bus.

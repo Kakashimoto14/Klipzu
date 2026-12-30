@@ -705,8 +705,7 @@ class DjMixer(
 
                 override fun onPlayerError(error: PlaybackException) {
                     d.track?.let(onCantPlay)
-                    d.fresh = false
-                    d.track = null
+                    clearDeck(d)
                     failures++
                     // A broken file must not end the party.
                     if (autoDj && fade == null && !other(d).isPlaying) ranOut = true
@@ -1936,6 +1935,50 @@ class DjMixer(
         settle(deck, all)
     }
 
+    /** Completely clears [d] back to an empty state so no stale BPM, key, time, or waveform leaks. */
+    fun clearDeck(d: Deck) {
+        d.analysis?.cancel()
+        d.analysis = null
+        d.fetching?.cancel()
+        d.fetching = null
+        d.coming = null
+        d.track = null
+        d.fresh = false
+        d.isPlaying = false
+        d.posMs = 0L
+        d.durMs = 0L
+        d.bpm = 0f
+        d.beatMs = 0f
+        d.speed = 1f
+        d.ownKey = DjKey.UNKNOWN
+        d.pitch = 0
+        d.synced = false
+        d.analyzing = false
+        d.peaks = null
+        d.bass = null
+        d.highs = null
+        d.mids = null
+        d.parts = null
+        d.script = null
+        d.anchors = null
+        d.executedScriptBars.clear()
+        d.loopBeats = 0f
+        d.rollBeats = 0f
+        d.loopStart = 0L
+        d.loopLength = 0L
+        d.cueMs = 0L
+        d.meter = 0f
+        d.hand = 0f
+        d.ending = null
+        d.endingAt = 0L
+        d.mixOutExtendMs = 0f
+        d.onAirRecorded = false
+        d.onAirMs = 0L
+        for (i in d.hotCues.indices) d.hotCues[i] = null
+        d.player.stop()
+        d.player.clearMediaItems()
+    }
+
     /** Takes [track] out of [coming]. Auto DJ gets another one ready if it was next. */
     fun drop(track: DjTrack) {
         val deck = upNext
@@ -1943,11 +1986,7 @@ class DjMixer(
             deck.fresh = false
             hurrySince = 0L
             val replacement = nextSong()
-            if (replacement != null) load(deck, replacement) else {
-                deck.analysis?.cancel()
-                deck.track = null
-                deck.player.clearMediaItems()
-            }
+            if (replacement != null) load(deck, replacement) else clearDeck(deck)
         } else queue.remove(track)
     }
 

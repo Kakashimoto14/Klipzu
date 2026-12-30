@@ -516,6 +516,7 @@ export class WebDjEngine {
 
     // 10-Band Master EQ state
     this.eqPreset = "flat";
+    this.eqPresetLabel = EQ_PRESETS.flat.label;
     this.eqGains = [...EQ_PRESETS.flat.gains];
     this.eqPreampDb = 0;
 
@@ -714,7 +715,17 @@ export class WebDjEngine {
   applyEqPreset(presetKey) {
     const preset = EQ_PRESETS[presetKey] || EQ_PRESETS.flat;
     this.eqPreset = preset.id;
+    this.eqPresetLabel = preset.label;
     this.eqGains = [...preset.gains];
+    this._applyEqGains();
+    return preset;
+  }
+
+  applyCustomEqPreset(preset) {
+    if (!preset || !Array.isArray(preset.gains)) return this.applyEqPreset("flat");
+    this.eqPreset = preset.id || "custom";
+    this.eqPresetLabel = preset.label || "Custom";
+    this.eqGains = EQ_BANDS.map((_, i) => Math.max(-12, Math.min(12, Number(preset.gains[i]) || 0)));
     this._applyEqGains();
     return preset;
   }
@@ -723,6 +734,7 @@ export class WebDjEngine {
     if (index < 0 || index >= this.eqFilters.length) return;
     this.eqGains[index] = Math.max(-12, Math.min(12, Number(gainDb) || 0));
     this.eqPreset = "custom";
+    this.eqPresetLabel = "Custom";
     this._applyEqGains();
   }
 

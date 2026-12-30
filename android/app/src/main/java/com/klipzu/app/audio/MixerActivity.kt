@@ -92,7 +92,7 @@ class MixerActivity : ComponentActivity() {
 }
 
 @Composable
-fun presetName(p: MixerPreset): String = if (!p.builtIn) p.name else stringResource(
+fun presetName(p: MixerPreset): String = if (p.name.isNotBlank() && p.name != p.id) p.name else if (!p.builtIn) p.name else stringResource(
     when (p.id) {
         "bass" -> R.string.mix_p_bass; "deep_bass" -> R.string.mix_p_deep_bass; "balanced" -> R.string.mix_p_balanced
         "rnb" -> R.string.mix_p_rnb; "late_night" -> R.string.mix_p_late_night; "phone_spk" -> R.string.mix_p_phone_spk
@@ -104,16 +104,20 @@ fun presetName(p: MixerPreset): String = if (!p.builtIn) p.name else stringResou
 )
 
 @Composable
-private fun presetAbout(p: MixerPreset): String = if (!p.builtIn) stringResource(R.string.mix_custom_about) else stringResource(
-    when (p.id) {
-        "bass" -> R.string.mix_a_bass; "deep_bass" -> R.string.mix_a_deep_bass; "balanced" -> R.string.mix_a_balanced
-        "rnb" -> R.string.mix_a_rnb; "late_night" -> R.string.mix_a_late_night; "phone_spk" -> R.string.mix_a_phone_spk
-        "vocal" -> R.string.mix_a_vocal; "speech" -> R.string.mix_a_speech; "acoustic" -> R.string.mix_a_acoustic
-        "classical" -> R.string.mix_a_classical; "jazz" -> R.string.mix_a_jazz; "rock" -> R.string.mix_a_rock
-        "pop" -> R.string.mix_a_pop; "electronic" -> R.string.mix_a_electronic; "hiphop" -> R.string.mix_a_hiphop
-        "treble" -> R.string.mix_a_treble; else -> R.string.mix_a_flat
-    }
-)
+private fun presetAbout(p: MixerPreset): String = when {
+    !p.builtIn -> stringResource(R.string.mix_custom_about)
+    p.about.isNotBlank() && p.about != p.id -> p.about
+    else -> stringResource(
+        when (p.id) {
+            "bass" -> R.string.mix_a_bass; "deep_bass" -> R.string.mix_a_deep_bass; "balanced" -> R.string.mix_a_balanced
+            "rnb" -> R.string.mix_a_rnb; "late_night" -> R.string.mix_a_late_night; "phone_spk" -> R.string.mix_a_phone_spk
+            "vocal" -> R.string.mix_a_vocal; "speech" -> R.string.mix_a_speech; "acoustic" -> R.string.mix_a_acoustic
+            "classical" -> R.string.mix_a_classical; "jazz" -> R.string.mix_a_jazz; "rock" -> R.string.mix_a_rock
+            "pop" -> R.string.mix_a_pop; "electronic" -> R.string.mix_a_electronic; "hiphop" -> R.string.mix_a_hiphop
+            "treble" -> R.string.mix_a_treble; else -> R.string.mix_a_flat
+        }
+    )
+}
 
 private fun db(v: Float) = String.format(Locale.US, "%+.1f dB", v)
 private fun hz(f: Float) = if (f >= 1000) "${(f / 1000).let { if (it % 1f == 0f) it.toInt().toString() else it.toString() }} kHz" else "${f.toInt()} Hz"
@@ -128,6 +132,7 @@ private fun MixerScreen(onBack: () -> Unit) {
     var nameDialog by remember { mutableStateOf<NameDialog?>(null) }
     var confirmDelete by remember { mutableStateOf<MixerPreset?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf(PresetCategory.ALL) }
     val context = LocalContext.current
     val selected = state.selected
     fun set(change: (MixerParams) -> MixerParams) = MixerStore.setParams(change(p))
@@ -176,9 +181,12 @@ private fun MixerScreen(onBack: () -> Unit) {
 
         Curve(p, Modifier.padding(horizontal = Space.screen, vertical = Space.m).fillMaxWidth().height(120.dp))
 
-        // Presets
+        // Presets header + direct "+ Save Custom Preset" button
         Row(Modifier.padding(start = Space.screen, end = Space.s), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.mix_presets), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            TextButton(onClick = { nameDialog = NameDialog.Save }) {
+                Text("+ Save Custom Preset", maxLines = 1)
+            }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more)) }
                 DropdownMenu(menu, { menu = false }) {
@@ -194,16 +202,52 @@ private fun MixerScreen(onBack: () -> Unit) {
                 }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.screen), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            state.all.forEach { preset ->
-                FilterChip(selected = selected?.id == preset.id, onClick = { MixerStore.choose(preset) }, label = { Text(presetName(preset), maxLines = 1) })
+        // Category filter chips: All, Club & Bass, Genres, Devices & Utility
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.screen),
+            horizontalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            PresetCategory.entries.forEach { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { Text(cat.label, maxLines = 1) },
+                )
             }
         }
-        Text(
-            selected?.let { presetAbout(it) } ?: stringResource(R.string.mix_custom_unsaved),
-            Modifier.padding(horizontal = Space.screen, vertical = Space.s),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // Curated presets + custom user presets
+        val visiblePresets = remember(selectedCategory, state.custom) {
+            val built = Presets.byCategory(selectedCategory)
+            if (selectedCategory == PresetCategory.ALL) state.custom + built else built
+        }
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.screen, vertical = Space.xs),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            visiblePresets.forEach { preset ->
+                FilterChip(
+                    selected = selected?.id == preset.id,
+                    onClick = { MixerStore.choose(preset) },
+                    label = { Text(presetName(preset), maxLines = 1) },
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            Text(
+                selected?.let { presetAbout(it) } ?: stringResource(R.string.mix_custom_unsaved),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (selected != null && !selected.builtIn) {
+                TextButton(onClick = { confirmDelete = selected }) {
+                    Text(stringResource(R.string.mix_delete))
+                }
+            }
+        }
     }
 
     val eqBands: @Composable () -> Unit = {

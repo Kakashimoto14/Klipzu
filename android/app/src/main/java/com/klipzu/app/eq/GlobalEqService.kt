@@ -244,13 +244,22 @@ class GlobalEqService : Service() {
     private fun applyToDynamicsProcessing(dp: DynamicsProcessing, params: MixerParams) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val clamped = params.clamped()
-        val preamp = clamped.preampDb + if (clamped.autoLevel) MixerDsp.recommendedPreampDb(clamped.bands) else 0f
+        val effectiveBands = List(MixerDsp.BANDS_HZ.size) { idx ->
+            var g = clamped.bands.getOrElse(idx) { 0f }
+            if (clamped.bassDb > 0f && idx <= 2) g += clamped.bassDb * (if (idx < 2) 0.75f else 0.45f)
+            if (clamped.trebleDb > 0f && idx >= 8) g += clamped.trebleDb * 0.75f
+            if (clamped.vocal > 0f) {
+                if (idx == 3) g -= 2.0f * clamped.vocal
+                if (idx == 7) g += 3.5f * clamped.vocal
+            }
+            g.coerceIn(-MixerDsp.MAX_BAND_DB, MixerDsp.MAX_BAND_DB)
+        }
+        val preamp = clamped.preampDb + if (clamped.autoLevel) MixerDsp.recommendedPreampDb(effectiveBands) else 0f
         dp.setInputGainAllChannelsTo(preamp.coerceIn(-12f, 6f))
         val eq = DynamicsProcessing.Eq(true, true, MixerDsp.BANDS_HZ.size)
         MixerDsp.BANDS_HZ.forEachIndexed { idx, hz ->
             val cutoff = if (idx < MixerDsp.BANDS_HZ.lastIndex) (hz + MixerDsp.BANDS_HZ[idx + 1]) * 0.5f else 20_000f
-            val gain = clamped.bands.getOrElse(idx) { 0f }
-            eq.setBand(idx, DynamicsProcessing.EqBand(true, cutoff, gain))
+            eq.setBand(idx, DynamicsProcessing.EqBand(true, cutoff, effectiveBands[idx]))
         }
         dp.setPreEqAllChannelsTo(eq)
         val limiter = DynamicsProcessing.Limiter(true, true, 0, 2f, 80f, 4f, -0.5f, 0f)

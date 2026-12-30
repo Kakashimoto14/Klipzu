@@ -449,6 +449,10 @@ internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier:
             },
     ) {
         val mid = size.height / 2
+        if (deck.track == null) {
+            drawLine(DjColors.line, Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx())
+            return@Canvas
+        }
         // Song time shown: more of a song that plays faster, so beats in time also look it.
         val window = WINDOW_MS * deck.speed
         val pos = deck.posMs.toFloat()
@@ -576,6 +580,7 @@ internal fun SongOverview(deck: Deck, mixer: DjMixer, description: String, modif
                 setProgress { if (deck.durMs > 0) mixer.seek(deck, (it * deck.durMs).toLong()); true }
             },
     ) {
+        if (deck.track == null) return@Canvas
         val here = if (durMs > 0) deck.posMs.toFloat() / durMs * size.width else 0f
         val mid = size.height / 2
         val step = 3.dp.toPx()

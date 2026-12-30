@@ -185,6 +185,8 @@ class StudioActivity : ComponentActivity() {
     private var progress by mutableStateOf(0f)
     private var error by mutableStateOf<String?>(null)
     private var note by mutableStateOf<String?>(null)
+    private var exportQuality by mutableStateOf(ExportQuality.HIGH)
+    private var exportSummary by mutableStateOf<String?>(null)
     private var saved by mutableStateOf<SavedFile?>(null)
     private var smoothAvailable by mutableStateOf(true)
     private var shapeAvailable by mutableStateOf(true)
@@ -556,28 +558,42 @@ class StudioActivity : ComponentActivity() {
         progress = 0f
         error = null
         note = null
+        exportSummary = null
+        val chosenQuality = exportQuality
+        val chosenOp = op
+        val chosenRegion = region
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val h = Ffmpeg.Handle().also { handle = it }
         job = lifecycleScope.launch {
             try {
-                val out = withContext(Dispatchers.IO) {
+                val (out, outBytes) = withContext(Dispatchers.IO) {
                     val ctx = currentCoroutineContext()
                     val cancelled = { !ctx.isActive }
-                    if (src.isVideo) {
+                    val file = if (src.isVideo) {
                         val f = File(dir, "out.mp4").apply { delete() }
-                        exportVideo(src, f, h)
+                        exportVideo(src, f, h, chosenQuality)
                         f
                     } else {
                         exportImage(src, cancelled)
                     }.also { f ->
                         if (!f.exists() || f.length() == 0L) throw Ffmpeg.Failed(getString(R.string.err_empty_output))
                     }
+                    file to file.length()
                 }
                 val name = StudioOps.outputName(src.title, out.extension, getString(R.string.studio_suffix))
                 val result = withContext(Dispatchers.IO) {
                     MediaSaver.save(this@StudioActivity, out, name, MediaSaver.Options.from(settings).copy(duplicate = DuplicateMode.KEEP_BOTH))
                 }
                 saved = result.file
+                val outRect = if (chosenOp == StudioOp.CROP) StudioOps.pixels(chosenRegion, src.width, src.height, chosenOp) else null
+                exportSummary = StudioOps.formatExportSummary(
+                    beforeBytes = src.size,
+                    afterBytes = outBytes,
+                    width = outRect?.w ?: src.width,
+                    height = outRect?.h ?: src.height,
+                    isVideo = src.isVideo,
+                    cropped = chosenOp == StudioOp.CROP,
+                )
                 rememberSpot(src)
                 note = listOfNotNull(note, result.note).joinToString(" ").ifBlank { null }
                 phase = Phase.DONE
@@ -602,7 +618,7 @@ class StudioActivity : ComponentActivity() {
         }
     }
 
-    private fun exportVideo(src: Source, out: File, h: Ffmpeg.Handle) {
+    private fun exportVideo(src: Source, out: File, h: Ffmpeg.Handle, quality: ExportQuality) {
         val input = src.localFile
         if (!input.exists()) throw Ffmpeg.Failed(getString(R.string.studio_err_read))
         checkSpace(src.size)
@@ -621,7 +637,7 @@ class StudioActivity : ComponentActivity() {
                     StudioOps.videoArgs(
                         input.absolutePath, out.absolutePath, op, rect, codec,
                         overlay, cover, blurStrength = blurStrength,
-                        reencodeAudio = reencode, markFile = mark,
+                        reencodeAudio = reencode, markFile = mark, quality = quality,
                     )
                 }
                 if (reencode) {
@@ -953,6 +969,23 @@ class StudioActivity : ComponentActivity() {
             }
         }
 
+        if (src.isVideo) {
+            Heading("Export Quality")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                ExportQuality.entries.forEach { q ->
+                    FilterChip(
+                        selected = exportQuality == q,
+                        onClick = { exportQuality = q },
+                        label = { Text(q.label, maxLines = 1) },
+                    )
+                }
+            }
+            Text(
+                exportQuality.detail,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         Boundaries()
         Row(
             Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { confirmed = !confirmed }
@@ -1219,6 +1252,19 @@ class StudioActivity : ComponentActivity() {
     private fun Done(onSaveCopy: () -> Unit, onAnother: () -> Unit) {
         val file = saved ?: return
         Text(stringResource(R.string.studio_saved, file.name), style = MaterialTheme.typography.titleMedium)
+        exportSummary?.let { summary ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            ) {
+                Text(
+                    summary,
+                    Modifier.padding(Space.l),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
         Text(stringResource(R.string.studio_original_kept), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -1226,7 +1272,7 @@ class StudioActivity : ComponentActivity() {
             OutlinedButton(onClick = { Open.share(this@StudioActivity, listOf(Uri.parse(file.uri)), listOf(file.mime)) }) { Text(stringResource(R.string.share)) }
         }
         OutlinedButton(onClick = onSaveCopy) { Text(stringResource(R.string.studio_save_copy)) }
-        TextButton(onClick = { phase = Phase.EDIT; saved = null; note = null }) { Text(stringResource(R.string.studio_edit_again)) }
+        TextButton(onClick = { phase = Phase.EDIT; saved = null; note = null; exportSummary = null }) { Text(stringResource(R.string.studio_edit_again)) }
         TextButton(onClick = onAnother) { Text(stringResource(R.string.studio_pick_other)) }
     }
 }

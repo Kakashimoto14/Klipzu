@@ -410,6 +410,15 @@ kbd { background: var(--surface-soft); border: 1px solid var(--border); border-r
 .xy-readout-row { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
 .fx-sends-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .eq10-box { display: flex; flex-direction: column; gap: 10px; }
+.eq-cat-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.eq-preset-row { max-height: 132px; overflow-y: auto; padding-right: 4px; }
+.eq-custom-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.eq-custom-input { flex: 1 1 160px; min-width: 140px; }
+.eq-preset-chip-wrap { display: inline-flex; align-items: center; gap: 2px; }
+.eq-del-btn { background: transparent; border: none; color: inherit; cursor: pointer; font-weight: 800; padding: 0 4px; opacity: 0.72; }
+.eq-del-btn:hover { opacity: 1; }
+.midi-retry-btn { cursor: pointer; font: inherit; transition: border-color 0.15s ease, background 0.15s ease; }
+.midi-retry-btn:hover { border-color: var(--emerald); }
 .eq10-sliders { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; align-items: end; background: #0B0E14; border: 1px solid var(--dj-border); border-radius: 12px; padding: 10px 8px; }
 .eq-band-col { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 0.68rem; color: var(--dj-muted); }
 

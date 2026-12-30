@@ -149,6 +149,9 @@ export class MidiMapper {
   }
 }
 
+export const MIDI_CONNECT_PROMPT = "USB MIDI: Connect Controller";
+export const MIDI_TIMEOUT_MS = 1500;
+
 export class WebMidiController {
   constructor(mapper, onAction, onStatus) {
     this.mapper = mapper;
@@ -157,24 +160,38 @@ export class WebMidiController {
     this.access = null;
   }
 
-  async connect() {
+  async connect(timeoutMs = MIDI_TIMEOUT_MS) {
     if (typeof navigator === "undefined" || typeof navigator.requestMIDIAccess !== "function") {
-      this.onStatus?.(null, "Web MIDI requires Chrome, Brave, or Edge");
+      this.onStatus?.(null, MIDI_CONNECT_PROMPT);
       return false;
     }
+    let timer = null;
     try {
-      this.access = await navigator.requestMIDIAccess({ sysex: false });
+      const requestPromise = Promise.resolve().then(() => navigator.requestMIDIAccess({ sysex: false }));
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Web MIDI timeout")), timeoutMs);
+      });
+      this.access = await Promise.race([requestPromise, timeoutPromise]);
+      if (!this.access || !this.access.inputs) {
+        this.onStatus?.(null, MIDI_CONNECT_PROMPT);
+        return false;
+      }
       this.bindInputs();
       this.access.onstatechange = () => this.bindInputs();
       return true;
     } catch {
-      this.onStatus?.(null, "MIDI access denied or unavailable");
+      this.onStatus?.(null, MIDI_CONNECT_PROMPT);
       return false;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
   }
 
   bindInputs() {
-    if (!this.access) return;
+    if (!this.access || !this.access.inputs) {
+      this.onStatus?.(null, MIDI_CONNECT_PROMPT);
+      return;
+    }
     const names = [];
     for (const input of this.access.inputs.values()) {
       names.push(input.name || "USB MIDI Controller");
@@ -184,6 +201,6 @@ export class WebMidiController {
         if (action) this.onAction(action);
       };
     }
-    this.onStatus?.(names[0] || null, names.length ? `Connected: ${names[0]}` : "USB MIDI ready (DDJ-FLX4 / DDJ-200)");
+    this.onStatus?.(names[0] || null, names.length ? `Connected: ${names[0]}` : MIDI_CONNECT_PROMPT);
   }
 }

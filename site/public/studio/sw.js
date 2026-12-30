@@ -1,4 +1,4 @@
-const CACHE_NAME = "klipzu-studio-v2-4-0";
+const CACHE_NAME = "klipzu-studio-v2-5-0";
 const APP_SHELL = [
   "/studio/",
   "/studio/index.html",
@@ -44,8 +44,15 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || !url.pathname.startsWith("/studio")) return;
 
-  // Network-first with offline cache fallback for HTML navigation
-  if (req.mode === "navigate" || url.pathname === "/studio" || url.pathname === "/studio/" || url.pathname.endsWith(".html")) {
+  const isHtml =
+    req.mode === "navigate" ||
+    url.pathname === "/studio" ||
+    url.pathname === "/studio/" ||
+    url.pathname.endsWith(".html");
+  const isCodeOrStyle = url.pathname.endsWith(".js") || url.pathname.endsWith(".css");
+
+  // Network-first with offline cache fallback for HTML, JS, and CSS so updates apply immediately
+  if (isHtml || isCodeOrStyle) {
     event.respondWith(
       fetch(req)
         .then((res) => {
@@ -55,12 +62,14 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match("/studio/index.html"))),
+        .catch(() =>
+          caches.match(req).then((hit) => hit || (isHtml ? caches.match("/studio/index.html") : undefined)),
+        ),
     );
     return;
   }
 
-  // Cache-first for static studio JS/CSS/icons
+  // Cache-first for static studio icons & manifest
   event.respondWith(
     caches.match(req).then(
       (cached) =>
