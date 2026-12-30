@@ -330,15 +330,6 @@ fun MusicScreen(
                             modifier = Modifier.weight(1f),
                         )
                         FilledTonalButton(
-                            onClick = { com.klipzu.app.dj.DjStudioActivity.start(context) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(34.dp),
-                        ) {
-                            Icon(Icons.Rounded.Album, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("DJ", style = MaterialTheme.typography.labelMedium)
-                        }
-                        FilledTonalButton(
                             onClick = { play(list, (list.indices).random(), shuffle = true) },
                             enabled = list.isNotEmpty(),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),

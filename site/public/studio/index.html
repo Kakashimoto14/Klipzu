@@ -27,7 +27,7 @@
       <button type="button" class="nav-item" data-nav-view="library">
         <span class="nav-ico" aria-hidden="true">▤</span><span>Library</span>
       </button>
-      <button type="button" class="nav-item" data-nav-view="dj">
+      <button type="button" class="nav-item flagship-dj" data-nav-view="dj">
         <span class="nav-ico" aria-hidden="true">◉</span><span>DJ Studio</span>
       </button>
       <button type="button" class="nav-item" data-nav-view="editor">
@@ -101,6 +101,24 @@
             <strong>Get Android APK (v2.2.0)</strong>
             <span>Adds built-in online Live DJ streaming, multi-site downloader &amp; Watermark Studio.</span>
           </a>
+        </div>
+
+        <div id="web-downloader-card" class="panel web-dl-card">
+          <div class="panel-head">
+            <div>
+              <strong>Built-In Web Downloader</strong>
+              <p class="hint">Paste a direct MP4/MP3/WAV link to import straight into your Library, or a TikTok / YouTube / Instagram / Facebook URL.</p>
+            </div>
+            <span class="card-tag">WEB IMPORT</span>
+          </div>
+          <div class="web-dl-row">
+            <input id="web-dl-url" class="text-input web-dl-input" type="url" placeholder="https://example.com/track.mp3 or social video link…" aria-label="Media URL to fetch or import">
+            <button type="button" id="btn-web-dl-fetch" class="pill accent">Fetch / Import</button>
+          </div>
+          <div class="web-dl-foot">
+            <p id="web-dl-status" class="hint" role="status" aria-live="polite"></p>
+            <a id="web-dl-apk-cta" class="pill accent" href="/" hidden>Get Klipzu Android APK →</a>
+          </div>
         </div>
 
         <div class="panel">
@@ -258,6 +276,31 @@
             <option value="16:9">16:9 YouTube</option>
           </select>
           <button type="button" id="btn-rec-mix" class="pill">● Record Mix Video</button>
+        </div>
+
+        <!-- Live Remix: Instant Genre Flip & Fader Chop -->
+        <div id="live-remix-bar" class="panel remix-bar" aria-label="Live Remix Genre Flip and Fader Chop">
+          <div class="remix-group">
+            <span class="remix-label">GENRE FLIP</span>
+            <div class="pill-group">
+              <button type="button" class="pill active" data-genre-flip="off">Off</button>
+              <button type="button" class="pill" data-genre-flip="budots">Budots</button>
+              <button type="button" class="pill" data-genre-flip="dembow">Dembow</button>
+              <button type="button" class="pill" data-genre-flip="jersey">Jersey</button>
+              <button type="button" class="pill" data-genre-flip="house">House</button>
+              <button type="button" class="pill" data-genre-flip="trap808">Trap 808</button>
+            </div>
+          </div>
+          <div class="remix-group">
+            <span class="remix-label">FADER CHOP</span>
+            <div class="pill-group">
+              <button type="button" class="pill active" data-chop-pattern="off">Off</button>
+              <button type="button" class="pill" data-chop-pattern="half">1/2</button>
+              <button type="button" class="pill" data-chop-pattern="quarter">1/4</button>
+              <button type="button" class="pill" data-chop-pattern="budots_offbeat">Budots Chop</button>
+              <button type="button" class="pill" data-chop-pattern="triplet">Triplet</button>
+            </div>
+          </div>
         </div>
 
         <!-- Up Next Queue (populated from Library "+ Queue") -->
@@ -434,8 +477,8 @@
     <button type="button" class="bnav-item" data-nav-view="library">
       <span aria-hidden="true">▤</span><span>Library</span>
     </button>
-    <button type="button" class="bnav-item" data-nav-view="dj">
-      <span aria-hidden="true">◉</span><span>DJ</span>
+    <button type="button" class="bnav-item flagship-dj" data-nav-view="dj">
+      <span aria-hidden="true">◉</span><span>DJ Studio</span>
     </button>
     <button type="button" class="bnav-item" data-nav-view="editor">
       <span aria-hidden="true">✂</span><span>Editor</span>

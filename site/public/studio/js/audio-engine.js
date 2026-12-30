@@ -8,6 +8,7 @@
  * - Auto DJ Co-Pilot (Drop Now, Switch Move, +8 Bars) + Track Chapter Logger
  */
 import { analyzePcm, synthesizeDemoTrack } from "/studio/js/beat-analyzer.js";
+import { CHOP_PATTERNS, chopGateGain, drumEventsForStep, GENRE_FLIPS } from "/studio/js/remix-dsp.js";
 
 const COPILOT_MOVES = ["Running Drop Swap", "Acapella Echo Out", "Intro Loop Blend", "Loop Roll Drop", "Tone Play Intro", "Club Bass Swap"];
 
@@ -32,6 +33,7 @@ export class WebDjDeck {
     this.hotCues = new Array(8).fill(null);
     this.cueSec = 0;
     this.stems = { voc: true, drm: true, bas: true, mel: true };
+    this._genreDuck = false;
 
     // Audio graph: input -> 3-band EQ -> Filter -> 4-Stem Router -> Echo/Reverb Send -> Master & PFL splits
     this.input = this.ctx.createGain();
@@ -308,13 +310,14 @@ export class WebDjDeck {
   }
 
   updateStemGains() {
-    const allOn = this.stems.voc && this.stems.drm && this.stems.bas && this.stems.mel;
+    const ducked = this._genreDuck;
+    const allOn = !ducked && this.stems.voc && this.stems.drm && this.stems.bas && this.stems.mel;
     const t = this.ctx.currentTime;
     this.stemDryBypass.gain.setTargetAtTime(allOn ? 1 : 0, t, 0.025);
-    this.stemBassGain.gain.setTargetAtTime(allOn ? 0 : this.stems.bas ? 1 : 0, t, 0.025);
-    this.stemVocGain.gain.setTargetAtTime(allOn ? 0 : this.stems.voc ? 0.85 : 0, t, 0.025);
-    this.stemDrmGain.gain.setTargetAtTime(allOn ? 0 : this.stems.drm ? 0.55 : 0, t, 0.025);
-    this.stemMelGain.gain.setTargetAtTime(allOn ? 0 : this.stems.mel ? 0.5 : 0, t, 0.025);
+    this.stemBassGain.gain.setTargetAtTime(allOn ? 0 : ducked ? 0.06 : this.stems.bas ? 1 : 0, t, 0.025);
+    this.stemVocGain.gain.setTargetAtTime(allOn ? 0 : this.stems.voc ? 0.88 : 0, t, 0.025);
+    this.stemDrmGain.gain.setTargetAtTime(allOn ? 0 : ducked ? 0.08 : this.stems.drm ? 0.55 : 0, t, 0.025);
+    this.stemMelGain.gain.setTargetAtTime(allOn ? 0 : this.stems.mel ? 0.55 : 0, t, 0.025);
   }
 
   hotCue(index) {
@@ -365,9 +368,18 @@ export class WebDjEngine {
     this.recording = false;
     this.recordStartMs = 0;
     this.chapters = [];
+    this.genreFlip = "off";
+    this.chopPattern = "off";
+    this._remixTimer = null;
+    this._lastRemixStep = -1;
 
-    // Master Limiter + Analyser + Recording Stream Destination
+    // Master Limiter + Fader Chop Gate + Drum Synth Bus + Analyser + Recording Stream Destination
     this.masterBus = this.ctx.createGain();
+    this.chopGain = this.ctx.createGain();
+    this.chopGain.gain.value = 1.0;
+    this.drumBus = this.ctx.createGain();
+    this.drumBus.gain.value = 0.85;
+    this._noiseBuffer = this._createNoiseBuffer();
     this.pflBus = this.ctx.createGain();
     this.limiter = this.ctx.createDynamicsCompressor();
     this.limiter.threshold.value = -1.5;
@@ -394,7 +406,9 @@ export class WebDjEngine {
     this.deckA.pflGain.connect(this.pflBus);
     this.deckB.pflGain.connect(this.pflBus);
 
-    this.masterBus.connect(this.limiter);
+    this.masterBus.connect(this.chopGain);
+    this.drumBus.connect(this.chopGain);
+    this.chopGain.connect(this.limiter);
     this.limiter.connect(this.analyser);
     this.limiter.connect(this.recordDest);
 
@@ -409,6 +423,152 @@ export class WebDjEngine {
     this.splitOut.connect(this.ctx.destination);
 
     this.applyCrossfader();
+  }
+
+  _createNoiseBuffer() {
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * 0.25));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+
+  _syncGenreDucking() {
+    const lead = this.leadingDeck();
+    const active = this.genreFlip !== "off";
+    for (const d of [this.deckA, this.deckB]) {
+      const shouldDuck = active && d === lead;
+      if (d._genreDuck !== shouldDuck) {
+        d._genreDuck = shouldDuck;
+        d.updateStemGains();
+      }
+    }
+  }
+
+  setGenreFlip(key) {
+    const next = key && key in GENRE_FLIPS ? key : "off";
+    this.genreFlip = next;
+    this._lastRemixStep = -1;
+    this._syncGenreDucking();
+    this._ensureRemixLoop();
+    return this.genreFlip;
+  }
+
+  setChopPattern(key) {
+    const next = key && key in CHOP_PATTERNS ? key : "off";
+    this.chopPattern = next;
+    if (next === "off") {
+      this.chopGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.012);
+    }
+    this._ensureRemixLoop();
+    return this.chopPattern;
+  }
+
+  _ensureRemixLoop() {
+    const needsLoop = this.genreFlip !== "off" || this.chopPattern !== "off";
+    if (needsLoop && !this._remixTimer) {
+      this._remixTimer = setInterval(() => this._tickRemix(), 20);
+    } else if (!needsLoop && this._remixTimer) {
+      clearInterval(this._remixTimer);
+      this._remixTimer = null;
+      this._lastRemixStep = -1;
+    }
+  }
+
+  _tickRemix() {
+    const lead = this.leadingDeck();
+    const t = this.ctx.currentTime;
+    if (!lead || !lead.playing) {
+      if (this.chopPattern !== "off") {
+        this.chopGain.gain.setTargetAtTime(1.0, t, 0.015);
+      }
+      this._lastRemixStep = -1;
+      return;
+    }
+
+    const bpm = lead.liveBpm > 0 ? lead.liveBpm : 128;
+    const beatSec = 60 / bpm;
+    const offsetSec = (lead.analysis?.beatOffsetMs || 0) / 1000;
+    const relBeats = Math.max(0, (lead.currentTimeSec - offsetSec) / beatSec);
+
+    if (this.chopPattern !== "off") {
+      const beatPhase = relBeats % 1;
+      const gain = chopGateGain(this.chopPattern, beatPhase);
+      this.chopGain.gain.setTargetAtTime(gain, t, 0.008);
+    }
+
+    if (this.genreFlip !== "off") {
+      const totalStep = Math.floor(relBeats * 4);
+      if (totalStep !== this._lastRemixStep) {
+        this._lastRemixStep = totalStep;
+        const step16 = ((totalStep % 16) + 16) % 16;
+        const ev = drumEventsForStep(this.genreFlip, step16);
+        this._triggerDrumStep(ev, beatSec);
+      }
+    }
+  }
+
+  _triggerDrumStep(ev, beatSec) {
+    const t = this.ctx.currentTime;
+    if (ev.kick > 0) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(this.genreFlip === "budots" ? 165 : 145, t);
+      osc.frequency.exponentialRampToValueAtTime(42, t + 0.11);
+      gain.gain.setValueAtTime(ev.kick * 0.9, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(this.drumBus);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    }
+    if (ev.snare > 0) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this._noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = this.genreFlip === "house" ? 1800 : 1400;
+      bp.Q.value = 0.9;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(ev.snare * 0.55, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      noise.connect(bp);
+      bp.connect(gain);
+      gain.connect(this.drumBus);
+      noise.start(t);
+      noise.stop(t + 0.13);
+    }
+    if (ev.hat > 0) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this._noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 7200;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(ev.hat * 0.28, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      noise.connect(hp);
+      hp.connect(gain);
+      gain.connect(this.drumBus);
+      noise.start(t);
+      noise.stop(t + 0.06);
+    }
+    if (ev.bass808 > 0) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "sine";
+      const baseHz = this.genreFlip === "trap808" ? 46 : 55;
+      osc.frequency.setValueAtTime(baseHz * 1.15, t);
+      osc.frequency.exponentialRampToValueAtTime(baseHz, t + 0.06);
+      const decay = Math.min(0.45, beatSec * 0.75);
+      gain.gain.setValueAtTime(ev.bass808 * 0.55, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + decay);
+      osc.connect(gain);
+      gain.connect(this.drumBus);
+      osc.start(t);
+      osc.stop(t + decay + 0.02);
+    }
   }
 
   resume() {
@@ -429,6 +589,7 @@ export class WebDjEngine {
   setCrossfader(val) {
     this.crossfader = Math.max(0, Math.min(1, val));
     this.applyCrossfader();
+    if (this.genreFlip !== "off") this._syncGenreDucking();
   }
 
   applyCrossfader() {

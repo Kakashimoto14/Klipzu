@@ -96,6 +96,96 @@ document.getElementById("home-import-files")?.addEventListener("change", (e) => 
   if (added > 0) navigate("library");
 });
 
+// Built-In Web Downloader Card on Home
+const webDlInput = document.getElementById("web-dl-url");
+const webDlBtn = document.getElementById("btn-web-dl-fetch");
+const webDlStatus = document.getElementById("web-dl-status");
+const webDlApkCta = document.getElementById("web-dl-apk-cta");
+
+function isDirectMediaUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return /\.(mp4|mp3|wav|webm|ogg)$/i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+async function handleWebDownload() {
+  const raw = (webDlInput?.value || "").trim();
+  if (webDlApkCta) webDlApkCta.hidden = true;
+  if (!raw || !/^https?:\/\//i.test(raw)) {
+    if (webDlStatus) webDlStatus.textContent = "Paste a valid http:// or https:// media URL first.";
+    return;
+  }
+
+  if (webDlBtn) webDlBtn.disabled = true;
+  try {
+    if (isDirectMediaUrl(raw)) {
+      if (webDlStatus) webDlStatus.textContent = "Fetching direct media file into your local Library…";
+      try {
+        const res = await fetch(raw);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const urlObj = new URL(raw);
+        const filename = decodeURIComponent(urlObj.pathname.split("/").pop() || "web_media.mp3");
+        const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
+        const added = libraryUi.addFiles([file]);
+        if (added > 0) {
+          if (webDlStatus) webDlStatus.textContent = `Imported "${filename}" into your Local Library.`;
+          recordActivity(`Fetched direct URL: ${filename}`);
+          navigate("library");
+        } else {
+          if (webDlStatus) webDlStatus.textContent = "Downloaded file format is not a supported audio/video type.";
+        }
+      } catch {
+        if (webDlStatus) {
+          webDlStatus.textContent =
+            "That host blocked direct browser fetch (CORS/CSP). Save the file to your PC and drop it into Library, or use the Klipzu Android APK.";
+        }
+        if (webDlApkCta) webDlApkCta.hidden = false;
+      }
+      return;
+    }
+
+    if (webDlStatus) webDlStatus.textContent = "Checking link with Klipzu Web Downloader…";
+    const res = await fetch("/api/web-download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "info", url: raw }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data?.configured === false) {
+      if (webDlStatus) {
+        webDlStatus.textContent =
+          "TikTok, YouTube, Instagram & Facebook links need the Klipzu Android APK (or a configured Render backend). Download the APK below for built-in multi-site downloading.";
+      }
+      if (webDlApkCta) webDlApkCta.hidden = false;
+      return;
+    }
+    if (!res.ok || data?.error) {
+      if (webDlStatus) webDlStatus.textContent = data?.error || "Could not inspect that link right now.";
+      return;
+    }
+    const title = data.title || data.filename || "Media ready";
+    if (webDlStatus) webDlStatus.textContent = `Found: ${title}`;
+    recordActivity(`Checked link: ${title}`);
+  } catch {
+    if (webDlStatus) webDlStatus.textContent = "Network error contacting /api/web-download. Try the Klipzu Android APK for social links.";
+    if (webDlApkCta) webDlApkCta.hidden = false;
+  } finally {
+    if (webDlBtn) webDlBtn.disabled = false;
+  }
+}
+
+webDlBtn?.addEventListener("click", handleWebDownload);
+webDlInput?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    handleWebDownload();
+  }
+});
+
 // Resume AudioContext cleanly on first user interaction
 const unlockAudio = () => engine.resume();
 window.addEventListener("pointerdown", unlockAudio, { once: true });

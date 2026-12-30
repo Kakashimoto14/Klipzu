@@ -162,10 +162,16 @@ data class DjFxParams(
     /** Auto DJ 3-band EQ carving offsets in dB (smoothed via 22 ms eqStepAlpha). */
     val midCutDb: Float = 0f,
     val highCutDb: Float = 0f,
+    /** Viral Live Remix: instant synthesized club drum-bed genre flip & beat-synced fader chop gate. */
+    val genreFlip: GenreFlip = GenreFlip.OFF,
+    val chopPattern: ChopPattern = ChopPattern.OFF,
+    val preDropMute: Boolean = false,
+    val deckSpeed: Float = 1f,
 ) {
     val isBypass: Boolean
         get() = unit == null && !noVoice && !orbit && !killLow && !killMid && !killHigh &&
             cueChannel == 0 && !splitCue &&
+            genreFlip == GenreFlip.OFF && chopPattern == ChopPattern.OFF && !preDropMute &&
             stemVocal >= 0.99f && stemDrum >= 0.99f && stemMusic >= 0.99f && stemBass >= 0.99f && stemMelody >= 0.99f &&
             abs(low) < 0.01f && abs(mid) < 0.01f && abs(high) < 0.01f &&
             abs(midCutDb) < 0.05f && abs(highCutDb) < 0.05f &&
@@ -198,6 +204,12 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
     private val sweep = DjSweep(sampleRate, channels)
     private val units = DjUnits(sampleRate)
     private val stems = FourStemDsp(sampleRate)
+    private val liveRemix = LiveRemixDsp(sampleRate)
+    private val remixBuf = FloatArray(2)
+
+    fun syncRemixPlayback(posMs: Long, speed: Float) = liveRemix.syncPlayback(posMs, speed)
+    fun setProducerTag(pcm: FloatArray?) = liveRemix.setTagPcm(pcm)
+    fun triggerProducerTag() = liveRemix.triggerTag()
     private var curSplitMaster = 1f
     private var curSplitPfl = 0f
     private val noVoiceLow = Biquad(1).apply { coefs = lowPass(170.0, 0.707, sampleRate) }
@@ -349,9 +361,12 @@ class DjDsp(private val sampleRate: Int, private val channels: Int) {
             var l = buf[idx]
             var r = if (ch >= 2) buf[idx + 1] else l
             // Real-time 4-Stem Separation (Vocals / Drums / Bass / Melody) — zero-overhead bypass at unity.
+            val flipOn = p.genreFlip != GenreFlip.OFF
+            val effDrum = if (flipOn) minOf(p.stemDrum, 0.16f) else p.stemDrum
+            val effBass = if (flipOn) minOf(p.stemBass, 0.14f) else p.stemBass
             val melGain = (p.stemMelody * p.stemMusic).coerceIn(0f, 1.25f)
-            if (!stems.isIdle(p.stemVocal, p.stemDrum, p.stemBass, melGain)) {
-                stems.next(l, r, p.stemVocal, p.stemDrum, p.stemBass, melGain)
+            if (!stems.isIdle(p.stemVocal, effDrum, effBass, melGain)) {
+                stems.next(l, r, p.stemVocal, effDrum, effBass, melGain)
                 l = stems.l
                 r = stems.r
             }
@@ -560,6 +575,15 @@ class DjAudioProcessor : BaseAudioProcessor() {
     fun stopLoop() = looper.stop()
 
     fun clearLoop() = looper.clear()
+
+    @Volatile private var pendingTagPcm: FloatArray? = null
+    fun syncRemixPlayback(posMs: Long, speed: Float) { dsp?.syncRemixPlayback(posMs, speed) }
+    fun setProducerTag(pcm: FloatArray?) { pendingTagPcm = pcm; dsp?.setProducerTag(pcm) }
+    fun triggerProducerTag() {
+        val d = dsp ?: return
+        pendingTagPcm?.let { d.setProducerTag(it) }
+        d.triggerProducerTag()
+    }
 
     /** A hand on the record: grab it, move it [ms] of song from where you grabbed it, let it go. False when nothing plays. */
     fun grab(): Boolean = vinyl?.also { it.grab() } != null

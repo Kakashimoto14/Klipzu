@@ -185,6 +185,7 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal var parts: SongParts? = null
     /** Pre-planned deterministic track-level remix script for the current play window. */
     internal var script: DjBrain.PerformanceScript? = null
+    internal var anchors: RemixAnchors? = null
     /** Bars already executed or skipped in [script] (seek-safe duplicate guard). */
     internal val executedScriptBars = HashSet<Int>()
     /** True once this track has been audible on-air long enough to record in [DjPlayHistory]. */
@@ -493,6 +494,55 @@ class DjMixer(
         mic.micPreset = to
     }
 
+    /** Viral Live Remix: instant pure-DSP club drum-bed genre flip, beat-synced fader chop, and custom DJ producer tag. */
+    var genreFlip by mutableStateOf(GenreFlip.OFF)
+        private set
+    fun selectGenreFlip(to: GenreFlip) {
+        genreFlip = if (genreFlip == to) GenreFlip.OFF else to
+        decks.forEach(::pushFx)
+    }
+
+    var chopPattern by mutableStateOf(ChopPattern.OFF)
+        private set
+    fun selectChopPattern(to: ChopPattern) {
+        chopPattern = if (chopPattern == to) ChopPattern.OFF else to
+        decks.forEach(::pushFx)
+    }
+
+    var preDropMute by mutableStateOf(false)
+        private set
+    fun togglePreDropMute(on: Boolean) {
+        if (preDropMute != on) {
+            preDropMute = on
+            decks.forEach(::pushFx)
+        }
+    }
+
+    var viralRemixMode by mutableStateOf(prefs.getBoolean("viral_remix", false))
+        private set
+    fun toggleViralRemixMode() {
+        viralRemixMode = !viralRemixMode
+        prefs.edit().putBoolean("viral_remix", viralRemixMode).apply()
+    }
+
+    var hasProducerTag by mutableStateOf(DjTagStore.hasTag(app))
+        private set
+
+    fun triggerProducerTag() {
+        val lead = if (crossfader <= 0.5f) a else b
+        lead.processor.triggerProducerTag()
+    }
+
+    fun saveDefaultOrCustomTag(pcm: FloatArray? = null) {
+        scope.launch(Dispatchers.IO) {
+            val raw = pcm ?: DjTagStore.synthesizeDefaultTag()
+            val processed = DjTagStore.savePcm(DjTagStore.tagFile(app), raw, micPreset)
+            a.processor.setProducerTag(processed)
+            b.processor.setProducerTag(processed)
+            withContext(Dispatchers.Main) { hasProducerTag = true }
+        }
+    }
+
     /** Live Co-Pilot HUD state shown above the crossfader while Auto DJ is active. */
     internal data class CoPilotState(
         val beatsUntilMix: Int,
@@ -507,6 +557,9 @@ class DjMixer(
     private var forcedNextMix: Mix? = null
     private val copilotCycle = listOf(
         Mix.RUNNING_DROP_SWAP,
+        Mix.HOOK_TEASE_MASHUP,
+        Mix.SYLLABLE_STUTTER_SWITCH,
+        Mix.STUTTER_ESCALATE_BREATH_DROP,
         Mix.ACAPELLA_ECHO_OUT,
         Mix.INTRO_LOOP_BLEND,
         Mix.BUILD,
@@ -620,6 +673,11 @@ class DjMixer(
     private var glideAt = 0L
 
     init {
+        scope.launch(Dispatchers.IO) {
+            val loaded = DjTagStore.loadPcm(DjTagStore.tagFile(app)) ?: DjTagStore.synthesizeDefaultTag()
+            a.processor.setProducerTag(loaded)
+            b.processor.setProducerTag(loaded)
+        }
         scope.launch {
             mic.outputs.collect { all ->
                 checkSpeakers(all)
@@ -738,7 +796,19 @@ class DjMixer(
         d.mids = info.mids.takeIf { it.isNotEmpty() }
         if (!d.tapped) { d.bpm = info.bpm; d.beatMs = info.beatMs }
         d.beatSure = info.beatSure
-        if (all) d.parts = SongParts.of(info)
+        if (all) {
+            val sp = SongParts.of(info)
+            d.parts = sp
+            val baseAnchors = DjMotifFinder.find(info, sp)
+            d.anchors = baseAnchors
+            val tr = d.track
+            if (tr != null && info.bpm > 0f) {
+                scope.launch {
+                    val refined = DjMotifFinder.fetchSyncedLrcAnchors(tr.title, tr.artist, baseAnchors, info.beatMs, 60_000f / info.bpm)
+                    if (d.track === tr) d.anchors = refined
+                }
+            }
+        }
         d.ownKey = info.key
         d.loudness = info.loudness
         d.trim = info.trim
@@ -1348,6 +1418,7 @@ class DjMixer(
     private fun pushFx(d: Deck) {
         val fx = d.fx.copy(unit = d.unit, unitAmount = d.unitAmount, beat = if (d.bpm > 0f) d.beatLength else 0f, beatAt = d.parts?.drop ?: d.beatMs)
         val ridden = fx.copy(bpm = (if (d.bpm > 0f) d.bpm else 120f).toInt()).let(d.ride::on).let(vibe::on)
+        val isLead = if (crossfader <= 0.5f) d === a else d === b
         d.processor.params = ridden.copy(
             // Combine Auto DJ stem automation with manual 4-stem live kills.
             stemVocal = (ridden.stemVocal * d.stemVocal).coerceIn(0f, 1.25f),
@@ -1362,6 +1433,10 @@ class DjMixer(
             splitMasterGain = if (splitCue) d.gain else 1f,
             splitPflGain = if (splitCue && d.pflCue) 1f else 0f,
             cueChannel = 0,
+            genreFlip = if (isLead) genreFlip else GenreFlip.OFF,
+            chopPattern = if (isLead) chopPattern else ChopPattern.OFF,
+            preDropMute = if (isLead) preDropMute else false,
+            deckSpeed = d.speed,
         )
     }
 
@@ -1498,6 +1573,7 @@ class DjMixer(
                     deckBEarlyVocal = deckBEarlyVocal,
                     deckBDropReady = deckBDropReady,
                     phaseErrMs = phaseErrMs,
+                    remixMode = viralRemixMode,
                 )
             )
         } else if (together) Mix.BLEND else null
@@ -2115,7 +2191,12 @@ class DjMixer(
     // ----
 
     /** Positions for the screen, as often as it draws. */
-    fun refresh() = decks.forEach { d -> if (d.isPlaying) d.posMs = d.position() }
+    fun refresh() = decks.forEach { d ->
+        if (d.isPlaying) {
+            d.posMs = d.position()
+            d.processor.syncRemixPlayback(d.posMs, d.speed)
+        }
+    }
 
     fun tick() {
         if (energy != lastScriptEnergy || songLength != lastScriptLength || jokes != lastScriptJokes) {

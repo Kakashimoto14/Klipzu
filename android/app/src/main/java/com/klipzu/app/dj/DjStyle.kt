@@ -167,6 +167,7 @@ internal class DjBrain(var random: Random = Random.Default) {
         val deckBEarlyVocal: Boolean = false,
         val deckBDropReady: Boolean = false,
         val phaseErrMs: Float = 0f,
+        val remixMode: Boolean = false,
     )
 
     /** At most 1 build-up FX and at most 1 Beat-1 drop impact per transition (never stacked). */
@@ -559,6 +560,7 @@ internal class DjBrain(var random: Random = Random.Default) {
         // TEMPO_RAMP_BRIDGE is strictly gated on Key Lock ON + moderate 8%-14% BPM gap + confident beatgrid.
         val canTempoRamp = !calm && ctx.keyLock && minBeatSure >= 0.60f && bpmAbs in bankAMaxBpm..0.14f && !keysClash
         val canAcapellaEcho = !calm && ctx.deckAVocal && !ctx.deckBVocal && canBeatmatch && !keysClash
+        val viralEnabled = !calm && (ctx.remixMode || persona == DjPersona.BATTLE_3STYLE || persona == DjPersona.PINOY_FIESTA)
 
         val prevSnapshot = recentMixes.toList()
         val (bank, candidates, reason) = when {
@@ -577,8 +579,16 @@ internal class DjBrain(var random: Random = Random.Default) {
                     DjEnergy.SKILLED -> buildList {
                         add(Mix.WORD_ECHO_OUT); add(Mix.WASH_OUT); add(Mix.LOOP_ROLL_DROP); add(Mix.STOP)
                         if (canTempoRamp) add(Mix.TEMPO_RAMP_BRIDGE)
+                        if (viralEnabled) {
+                            add(Mix.SYLLABLE_STUTTER_SWITCH)
+                            add(Mix.STUTTER_ESCALATE_BREATH_DROP)
+                        }
                     }
                     DjEnergy.AGGRESSIVE -> buildList {
+                        if (viralEnabled) {
+                            add(Mix.SYLLABLE_STUTTER_SWITCH)
+                            add(Mix.STUTTER_ESCALATE_BREATH_DROP)
+                        }
                         add(Mix.WORD_ECHO_OUT); add(Mix.WASH_OUT); add(Mix.LOOP_ROLL_DROP); add(Mix.STOP); add(Mix.SPIN)
                         if (canTempoRamp) add(Mix.TEMPO_RAMP_BRIDGE)
                     }
@@ -589,8 +599,17 @@ internal class DjBrain(var random: Random = Random.Default) {
                 val r = "KEY_CLASH"
                 val list = when (energy) {
                     DjEnergy.SMOOTH -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT)
-                    DjEnergy.SKILLED -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.LOOP_ROLL_DROP, Mix.STOP)
-                    DjEnergy.AGGRESSIVE -> listOf(Mix.WORD_ECHO_OUT, Mix.WASH_OUT, Mix.LOOP_ROLL_DROP, Mix.STOP, Mix.SPIN)
+                    DjEnergy.SKILLED -> buildList {
+                        add(Mix.WORD_ECHO_OUT); add(Mix.WASH_OUT); add(Mix.LOOP_ROLL_DROP); add(Mix.STOP)
+                        if (viralEnabled) add(Mix.SYLLABLE_STUTTER_SWITCH)
+                    }
+                    DjEnergy.AGGRESSIVE -> buildList {
+                        if (viralEnabled) {
+                            add(Mix.SYLLABLE_STUTTER_SWITCH)
+                            add(Mix.STUTTER_ESCALATE_BREATH_DROP)
+                        }
+                        add(Mix.WORD_ECHO_OUT); add(Mix.WASH_OUT); add(Mix.LOOP_ROLL_DROP); add(Mix.STOP); add(Mix.SPIN)
+                    }
                 }
                 Triple("OPEN_FORMAT", list, r)
             }
@@ -612,6 +631,7 @@ internal class DjBrain(var random: Random = Random.Default) {
                         if (ctx.deckBEarlyVocal) add(Mix.INTRO_LOOP_BLEND)
                         if (ctx.deckBDropReady) add(Mix.RUNNING_DROP_SWAP)
                         if (canAcapellaEcho) add(Mix.ACAPELLA_ECHO_OUT)
+                        if (viralEnabled) add(Mix.HOOK_TEASE_MASHUP)
                         add(Mix.WORD_ECHO_OUT)
                         if (canMashup) add(Mix.MASHUP_DROP)
                     },
@@ -620,6 +640,11 @@ internal class DjBrain(var random: Random = Random.Default) {
                 DjEnergy.AGGRESSIVE -> Triple(
                     "BEATMATCHED",
                     buildList {
+                        if (viralEnabled) {
+                            add(Mix.HOOK_TEASE_MASHUP)
+                            add(Mix.STUTTER_ESCALATE_BREATH_DROP)
+                            add(Mix.SYLLABLE_STUTTER_SWITCH)
+                        }
                         if (canMashup) add(Mix.MASHUP_DROP)
                         if (ctx.deckBDropReady) add(Mix.RUNNING_DROP_SWAP)
                         if (canAcapellaEcho) add(Mix.ACAPELLA_ECHO_OUT)
@@ -633,7 +658,7 @@ internal class DjBrain(var random: Random = Random.Default) {
                         }
                         add(Mix.WORD_ECHO_OUT)
                     },
-                    if (canMashup) "ALL_5_GATES_PASS" else if (canScratchCut) "INSTRUMENTAL_CUT_READY" else "AGGRESSIVE_LOCKED",
+                    if (viralEnabled) "VIRAL_REMIX_ACTIVE" else if (canMashup) "ALL_5_GATES_PASS" else if (canScratchCut) "INSTRUMENTAL_CUT_READY" else "AGGRESSIVE_LOCKED",
                 )
             }
         }
@@ -641,9 +666,9 @@ internal class DjBrain(var random: Random = Random.Default) {
         // Persona-tailored playbook preference (still strictly respecting Bank A/B compatibility gates).
         val personaPreferred = when (persona) {
             DjPersona.CLUB_RESIDENT -> candidates.filter { it in setOf(Mix.BLEND, Mix.FILTER, Mix.INTRO_LOOP_BLEND, Mix.RUNNING_DROP_SWAP, Mix.BUILD, Mix.WORD_ECHO_OUT) }
-            DjPersona.BATTLE_3STYLE -> candidates.filter { it in setOf(Mix.TONE_PLAY, Mix.SCRATCH, Mix.CHOP, Mix.DROP_SWAP, Mix.LOOP_ROLL_DROP, Mix.SPIN) }
+            DjPersona.BATTLE_3STYLE -> candidates.filter { it in setOf(Mix.SYLLABLE_STUTTER_SWITCH, Mix.STUTTER_ESCALATE_BREATH_DROP, Mix.HOOK_TEASE_MASHUP, Mix.TONE_PLAY, Mix.SCRATCH, Mix.CHOP, Mix.DROP_SWAP, Mix.LOOP_ROLL_DROP, Mix.SPIN) }
             DjPersona.RNB_SELECTOR -> candidates.filter { it in setOf(Mix.ACAPELLA_ECHO_OUT, Mix.WORD_ECHO_OUT, Mix.BLEND, Mix.INTRO_LOOP_BLEND, Mix.FILTER) }
-            DjPersona.PINOY_FIESTA -> candidates.filter { it in setOf(Mix.BUILD, Mix.DROP_SWAP, Mix.LOOP_ROLL_DROP, Mix.TEMPO_RAMP_BRIDGE, Mix.RUNNING_DROP_SWAP) }
+            DjPersona.PINOY_FIESTA -> candidates.filter { it in setOf(Mix.HOOK_TEASE_MASHUP, Mix.STUTTER_ESCALATE_BREATH_DROP, Mix.SYLLABLE_STUTTER_SWITCH, Mix.BUILD, Mix.DROP_SWAP, Mix.LOOP_ROLL_DROP, Mix.TEMPO_RAMP_BRIDGE, Mix.RUNNING_DROP_SWAP) }
             DjPersona.WORKOUT_ESCALATOR -> candidates.filter { it in setOf(Mix.RUNNING_DROP_SWAP, Mix.BUILD, Mix.DROP_SWAP, Mix.TEMPO_RAMP_BRIDGE, Mix.BLEND) }
         }.ifEmpty { candidates }
         val pool = personaPreferred.filter { it !in recentMixes }

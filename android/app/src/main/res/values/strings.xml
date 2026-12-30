@@ -1078,4 +1078,26 @@
     <string name="dj_midi_connected">USB MIDI: %1$s</string>
     <string name="dj_midi_ready">USB-OTG MIDI ready (DDJ-FLX4 / DDJ-200)</string>
     <string name="dj_midi_learn">MIDI Learn</string>
+    <string name="tab_dj">DJ</string>
+    <string name="dj_remix_off">Off</string>
+    <string name="dj_flip_budots">Budots</string>
+    <string name="dj_flip_dembow">Dembow</string>
+    <string name="dj_flip_jersey">Jersey</string>
+    <string name="dj_flip_house">House</string>
+    <string name="dj_flip_trap">Trap 808</string>
+    <string name="dj_chop_half">1/2</string>
+    <string name="dj_chop_quarter">1/4</string>
+    <string name="dj_chop_budots">Budots</string>
+    <string name="dj_chop_triplet">Triplet</string>
+    <string name="dj_now_hook_tease">Hook tease mashup</string>
+    <string name="dj_now_syllable_switch">Vocal stutter switch</string>
+    <string name="dj_now_breath_drop">Stutter breath drop</string>
+    <string name="dj_remix_section">Viral Live Remix</string>
+    <string name="dj_viral_mode">Viral remix transitions</string>
+    <string name="dj_viral_mode_desc">Unlock hook-tease mashups, vocal stutter switch-ups, and breath-drop slams</string>
+    <string name="dj_genre_flip">Instant Genre Flip (Live Club Drum Bed)</string>
+    <string name="dj_fader_chop">Beat-Synced Fader Chop</string>
+    <string name="dj_producer_tag">DJ Producer Tag</string>
+    <string name="dj_tag_fire">Drop DJ Tag</string>
+    <string name="dj_tag_save">Save Tag</string>
 </resources>

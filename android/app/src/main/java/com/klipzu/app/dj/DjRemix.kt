@@ -534,6 +534,12 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
     ACAPELLA_ECHO_OUT(R.string.dj_now_acapella_echo),
     /** Battle-DJ Tone Play Intro: 4-step quantized Deck B Beat-1 hook stab (1 -> 1 -> 1/2 -> 1/2) leading straight into full drop. */
     TONE_PLAY(R.string.dj_now_tone_play),
+    /** Viral Hook-Tease Mashup: loops Deck B's motif with bass killed & fader-chop gate over Deck A, tightens loop + HPF riser, then slams Beat-1 drop. */
+    HOOK_TEASE_MASHUP(R.string.dj_now_hook_tease),
+    /** Viral Syllable Stutter Switch: strips Deck A drums & bass, fires quantized vocal stutter chop into echo tail, then hard-cuts onto Deck B's hook Beat 1 (crosses any BPM gap). */
+    SYLLABLE_STUTTER_SWITCH(R.string.dj_now_syllable_switch, true),
+    /** Viral Stutter-Escalate Breath Drop: accelerating roll (1/2->1/4->1/8->1/16) + rising HPF, 1-2 beat dead-air breath cut + producer tag, then 100% Beat-1 drop slam. */
+    STUTTER_ESCALATE_BREATH_DROP(R.string.dj_now_breath_drop, true),
     /** The old song stutters faster and faster, then the new one drops. */
     BUILD(R.string.dj_now_build),
     /** The last bar of the old song goes round and round under the new one. */
@@ -565,8 +571,8 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
 
     /** How long it takes at most, in beats. Half a minute of quick cuts would be tiring. */
     val beats get() = when (this) {
-        SLAM, ECHO, SPIN, STOP, WASH_OUT, WORD_ECHO_OUT, LOOP_ROLL_DROP -> 8
-        BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP, TEMPO_RAMP_BRIDGE, INTRO_LOOP_BLEND, RUNNING_DROP_SWAP, ACAPELLA_ECHO_OUT, TONE_PLAY -> 16
+        SLAM, ECHO, SPIN, STOP, WASH_OUT, WORD_ECHO_OUT, LOOP_ROLL_DROP, SYLLABLE_STUTTER_SWITCH, STUTTER_ESCALATE_BREATH_DROP -> 8
+        BUILD, CHOP, SCRATCH, DROP_SWAP, MASHUP_DROP, TEMPO_RAMP_BRIDGE, INTRO_LOOP_BLEND, RUNNING_DROP_SWAP, ACAPELLA_ECHO_OUT, TONE_PLAY, HOOK_TEASE_MASHUP -> 16
         else -> 64
     }
 
@@ -577,9 +583,11 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
         if (b >= len) return when (this) {
             WASH_OUT -> DjRide(cut = 1f, echo = 0.65f, reverb = 0.72f, unit = DjUnit.SPACE, unitAmount = 0.75f, ringOut = true)
             WORD_ECHO_OUT -> DjRide(cut = 1f, echo = 0.68f, reverb = 0.48f, unit = DjUnit.DUB_ECHO, unitAmount = 0.62f, ringOut = true)
+            SYLLABLE_STUTTER_SWITCH -> DjRide(cut = 1f, echo = 0.65f, reverb = 0.35f, stemVocal = 1f, stemDrum = 0f, stemMusic = 0.15f, ringOut = true)
+            STUTTER_ESCALATE_BREATH_DROP -> DjRide(cut = 1f, echo = 0.45f, reverb = 0.68f, ringOut = true)
             // Single clean 3/4-beat dotted echo path (no double-echo stacking with DjUnit.DUB_ECHO).
             ACAPELLA_ECHO_OUT -> DjRide(cut = 1f, echo = 0.72f, reverb = 0.35f, stemVocal = 1f, stemDrum = 0.12f, stemMusic = 0.22f, ringOut = true)
-            DROP_SWAP, MASHUP_DROP, LOOP_ROLL_DROP -> DjRide(cut = 1f, echo = 0.55f, unit = DjUnit.DUB_ECHO, unitAmount = 0.50f, ringOut = true)
+            DROP_SWAP, MASHUP_DROP, LOOP_ROLL_DROP, HOOK_TEASE_MASHUP -> DjRide(cut = 1f, echo = 0.55f, unit = DjUnit.DUB_ECHO, unitAmount = 0.50f, ringOut = true)
             else -> DjRide(cut = 1f, echo = if (this == SLAM || this == ECHO || this == BUILD) 0.6f else 0f, ringOut = true)
         }
         return when (this) {
@@ -650,6 +658,46 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
                     midCutDb = if (left <= 3f) -6f else 0f,
                     echo = if (left <= 1f) 0.45f else 0f,
                     cut = if (left <= 3f) 0.88f else 0f,
+                )
+            }
+            HOOK_TEASE_MASHUP -> {
+                // Keep Deck A groove under Deck B's chopped motif loop, rise HPF in final 4 beats, then slam Beat 1.
+                val left = len - b
+                DjRide(
+                    filter = if (left <= 4f) 0.14f + 0.62f * ((4f - left) / 4f) else 0f,
+                    bassOut = if (left <= 2f) 1f else 0f,
+                    midCutDb = if (left <= 8f) -3.5f else 0f,
+                    echo = if (left <= 1f) 0.48f else 0f,
+                    cut = if (left <= 0.25f) 0.85f else 0f,
+                )
+            }
+            SYLLABLE_STUTTER_SWITCH -> {
+                // Strip Deck A drums & bass, fire quantized vocal stutter chop into echo tail (erasing prior tempo), then hard-cut to Deck B Beat 1.
+                val left = len - b
+                val inTail = left <= 1.5f
+                DjRide(
+                    bassOut = 1f,
+                    stemVocal = 1f,
+                    stemDrum = 0f,
+                    stemMusic = 0.15f,
+                    filter = 0.12f + 0.45f * x,
+                    echo = if (left <= 3.5f) 0.68f else 0.25f,
+                    reverb = 0.30f,
+                    ringOut = inTail,
+                    cut = if (inTail) 0.90f else if (chopped(b, len)) 0.85f else 0f,
+                )
+            }
+            STUTTER_ESCALATE_BREATH_DROP -> {
+                // Accelerating roll (1/2 -> 1/4 -> 1/8 -> 1/16) + rising HPF, then 1.5-beat dead-air breath cut (reverb tail + producer tag) before 100% Beat-1 drop!
+                val left = len - b
+                val inBreath = left <= 1.5f
+                DjRide(
+                    filter = if (inBreath) 0.65f else 0.10f + 0.68f * (b / (len - 1.5f).coerceAtLeast(1f)).coerceIn(0f, 1f),
+                    bassOut = if (left <= 4f) 1f else 0f,
+                    echo = if (left <= 2.2f) 0.50f else 0f,
+                    reverb = if (inBreath) 0.68f else 0.22f * x,
+                    ringOut = inBreath,
+                    cut = if (inBreath) 1f else 0f,
                 )
             }
             MASHUP_DROP -> {
@@ -806,6 +854,11 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
                 val left = len - b
                 if (left <= 3f) DjRide(cut = 0f, bassOut = 0f) else DjRide(cut = 1f)
             }
+            HOOK_TEASE_MASHUP -> {
+                // Tease Deck B's motif loop with bass cut & fader-chop rhythmic pulse over Deck A, then slam full Beat-1 drop (b >= len).
+                val pulse = if (((b * 2f).toInt() % 2) == 0) 0.15f else 0.72f
+                DjRide(cut = pulse, bassOut = 1f, midCutDb = -1f, stemVocal = 0.85f)
+            }
             MASHUP_DROP -> DjRide(
                 // Incoming beat/bass/music enters at full groove while Deck B vocals stay tucked until the Beat-1 drop.
                 cut = fade(1f - (4f * x).coerceAtMost(1f)) * 0.65f,
@@ -817,7 +870,7 @@ internal enum class Mix(val label: Int, val apart: Boolean = false) {
             CHOP -> DjRide(cut = if (chopped(b, len)) 0f else 1f)
             // The bass stays with the old song until the drop.
             SCRATCH -> if (len - b <= SCRATCH_BEATS) DjRide(bassOut = 0.6f) else DjRide(cut = 1f)
-            BUILD, DROP_SWAP, LOOP_ROLL_DROP, WORD_ECHO_OUT, WASH_OUT, SLAM, ECHO, SPIN, STOP -> DjRide(cut = 1f)
+            BUILD, DROP_SWAP, LOOP_ROLL_DROP, WORD_ECHO_OUT, WASH_OUT, SLAM, ECHO, SPIN, STOP, SYLLABLE_STUTTER_SWITCH, STUTTER_ESCALATE_BREATH_DROP -> DjRide(cut = 1f)
         }
     }
 

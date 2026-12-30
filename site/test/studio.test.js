@@ -5,6 +5,8 @@ import { analyzePcm, synthesizeDemoTrack } from "../public/studio/js/beat-analyz
 import { MidiMapper, parseMidiMessage } from "../public/studio/js/midi-engine.js";
 import { buildBeatSyncedTimeline, formatYouTubeChapters } from "../public/studio/js/auto-edit.js";
 import { applyActiveView, STUDIO_VIEWS } from "../public/studio/js/nav.js";
+import { CHOP_PATTERNS, chopGateGain, drumEventsForStep, GENRE_FLIPS } from "../public/studio/js/remix-dsp.js";
+import { GET as webDownloadGet, getConfiguredOrigin, POST as webDownloadPost } from "../api/web-download.js";
 
 test("beat-analyzer detects 128 BPM synthetic kick grid and RGB waveform", () => {
   const { left, sampleRate } = synthesizeDemoTrack(128, 12, 44100, 110);
@@ -167,4 +169,158 @@ test("studio HTML, PWA manifest, icons, SW, and vercel.json satisfy strict CSP a
   assert.doesNotMatch(rootCsp, /blob:/);
   assert.match(studioCsp, /blob:/);
   assert.match(studioPerm, /midi=\(self\)/);
+
+  // PWA cache bump & remix-dsp in APP_SHELL
+  assert.match(sw, /klipzu-studio-v2-2-2/);
+  assert.match(sw, /\/studio\/js\/remix-dsp\.js/);
+});
+
+test("remix-dsp drumEventsForStep covers all 5 genre flips and chopGateGain covers all 4 chop patterns + off unity", () => {
+  assert.deepEqual(Object.keys(GENRE_FLIPS), ["off", "budots", "dembow", "jersey", "house", "trap808"]);
+  assert.deepEqual(Object.keys(CHOP_PATTERNS), ["off", "half", "quarter", "budots_offbeat", "triplet"]);
+
+  // Off returns zero velocities
+  assert.deepEqual(drumEventsForStep("off", 0), { kick: 0, snare: 0, hat: 0, bass808: 0 });
+
+  // All 5 genre flips produce valid 0..1 velocities across 16 steps
+  for (const genre of ["budots", "dembow", "jersey", "house", "trap808"]) {
+    let totalEnergy = 0;
+    for (let step = 0; step < 16; step++) {
+      const ev = drumEventsForStep(genre, step);
+      for (const ch of ["kick", "snare", "hat", "bass808"]) {
+        assert.ok(ev[ch] >= 0 && ev[ch] <= 1, `${genre} step ${step} ${ch} out of range: ${ev[ch]}`);
+        totalEnergy += ev[ch];
+      }
+    }
+    assert.ok(totalEnergy > 4, `Expected active drum pattern for ${genre}`);
+  }
+
+  // Spot-check signature groove landmarks
+  // Dembow: kick 0,4,8,12; snare 3,6,11,14
+  for (const s of [0, 4, 8, 12]) assert.ok(drumEventsForStep("dembow", s).kick > 0.8);
+  for (const s of [3, 6, 11, 14]) assert.ok(drumEventsForStep("dembow", s).snare > 0.8);
+  // Jersey: kick 0,4,8,11,14
+  for (const s of [0, 4, 8, 11, 14]) assert.ok(drumEventsForStep("jersey", s).kick > 0.8);
+  // House: 4-on-the-floor kick 0,4,8,12; clap 4,12; off-beat hat 2,6,10,14
+  for (const s of [0, 4, 8, 12]) assert.ok(drumEventsForStep("house", s).kick > 0.8);
+  for (const s of [4, 12]) assert.ok(drumEventsForStep("house", s).snare > 0.8);
+  for (const s of [2, 6, 10, 14]) assert.ok(drumEventsForStep("house", s).hat > 0.7);
+  // Trap 808: snare on 8 + rapid 16th hats + 808 sub on 0
+  assert.ok(drumEventsForStep("trap808", 8).snare > 0.9);
+  assert.ok(drumEventsForStep("trap808", 0).bass808 > 0.9);
+  for (let s = 0; s < 16; s++) assert.ok(drumEventsForStep("trap808", s).hat > 0);
+  // Budots: syncopated bounce kicks & off-beat snares
+  assert.ok(drumEventsForStep("budots", 0).kick > 0.9 && drumEventsForStep("budots", 3).kick > 0.7);
+  assert.ok(drumEventsForStep("budots", 2).snare > 0.4 && drumEventsForStep("budots", 4).snare > 0.8);
+
+  // chopGateGain: "off" is always unity 1.0
+  for (const phase of [0, 0.125, 0.25, 0.5, 0.75, 0.99]) {
+    assert.equal(chopGateGain("off", phase), 1.0);
+  }
+
+  // All 4 chop patterns produce both open (>0.8) and gated (<0.2) phases in 0..1
+  for (const pat of ["half", "quarter", "budots_offbeat", "triplet"]) {
+    let minG = 1;
+    let maxG = 0;
+    for (let i = 0; i < 200; i++) {
+      const g = chopGateGain(pat, i / 200);
+      assert.ok(g >= 0 && g <= 1, `${pat} gain out of range: ${g}`);
+      if (g < minG) minG = g;
+      if (g > maxG) maxG = g;
+    }
+    assert.ok(maxG > 0.85, `Expected open gate peak for ${pat}, got ${maxG}`);
+    assert.ok(minG < 0.1, `Expected closed gate trough for ${pat}, got ${minG}`);
+  }
+});
+
+test("api/web-download.js is strictly SSRF-safe and handles unset/insecure backend env cleanly", async () => {
+  const prevEnv = process.env.KLIPZU_DOWNLOADER_API_URL;
+  const origFetch = globalThis.fetch;
+  let fetchCalls = [];
+  globalThis.fetch = async (url, opts) => {
+    fetchCalls.push({ url: String(url), opts });
+    return Response.json({ title: "Mock Video" }, { status: 200 });
+  };
+
+  try {
+    // 1. Unset env -> GET & POST return HTTP 200 { configured: false } and NEVER call fetch
+    delete process.env.KLIPZU_DOWNLOADER_API_URL;
+    const getRes = await webDownloadGet();
+    assert.equal(getRes.status, 200);
+    const getJson = await getRes.json();
+    assert.equal(getJson.configured, false);
+
+    const postRes = await webDownloadPost(
+      new Request("https://klipzu.app/api/web-download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "info",
+          url: "https://www.tiktok.com/@demo/video/123",
+          backendUrl: "http://169.254.169.254/latest/meta-data",
+          host: "http://127.0.0.1:8080",
+        }),
+      }),
+    );
+    assert.equal(postRes.status, 200);
+    const postJson = await postRes.json();
+    assert.equal(postJson.configured, false);
+    assert.match(postJson.reason, /Android APK or Render backend/i);
+    assert.equal(fetchCalls.length, 0);
+
+    // 2. Non-HTTPS env is rejected (SSRF / downgrade safety)
+    assert.equal(getConfiguredOrigin("http://127.0.0.1:8080"), null);
+    assert.equal(getConfiguredOrigin("file:///etc/passwd"), null);
+    assert.equal(getConfiguredOrigin("https://user:pass@example.com"), null);
+
+    // 3. Valid HTTPS env proxies ONLY to configured origin, ignoring any attacker host in body
+    process.env.KLIPZU_DOWNLOADER_API_URL = "https://klipzu-dl.onrender.com/ignored/path";
+    const okRes = await webDownloadPost(
+      new Request("https://klipzu.app/api/web-download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "info",
+          url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          origin: "https://evil.attacker.invalid",
+          backendUrl: "https://evil.attacker.invalid",
+        }),
+      }),
+    );
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.configured, true);
+    assert.equal(okJson.title, "Mock Video");
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, "https://klipzu-dl.onrender.com/api/info");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevEnv === undefined) delete process.env.KLIPZU_DOWNLOADER_API_URL;
+    else process.env.KLIPZU_DOWNLOADER_API_URL = prevEnv;
+  }
+});
+
+test("studio/index.html includes flagship-dj highlight, Web Downloader card, and Live Remix bar", () => {
+  const html = readFileSync(new URL("../public/studio/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/studio/studio.css", import.meta.url), "utf8");
+
+  // Flagship DJ nav highlight in both desktop sidebar and mobile bottom nav
+  assert.match(html, /class="nav-item flagship-dj"[^>]*data-nav-view="dj"/);
+  assert.match(html, /class="bnav-item flagship-dj"[^>]*data-nav-view="dj"/);
+  assert.match(css, /\.nav-item\.flagship-dj/);
+  assert.match(css, /\.bnav-item\.flagship-dj/);
+
+  // Built-In Web Downloader Card on #view-home
+  assert.match(html, /id="web-downloader-card"/);
+  assert.match(html, /id="web-dl-url"/);
+  assert.match(html, /id="btn-web-dl-fetch"/);
+  assert.match(html, /id="web-dl-apk-cta"/);
+
+  // Live Remix (Genre Flip & Fader Chop) bar inside #view-dj
+  for (const g of ["off", "budots", "dembow", "jersey", "house", "trap808"]) {
+    assert.match(html, new RegExp(`data-genre-flip="${g}"`));
+  }
+  for (const c of ["off", "half", "quarter", "budots_offbeat", "triplet"]) {
+    assert.match(html, new RegExp(`data-chop-pattern="${c}"`));
+  }
 });

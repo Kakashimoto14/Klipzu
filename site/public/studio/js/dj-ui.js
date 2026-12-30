@@ -181,6 +181,24 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     render();
   });
 
+  // Live Remix: Instant Genre Flip & Fader Chop
+  document.querySelectorAll("[data-genre-flip]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      engine.resume();
+      const key = engine.setGenreFlip(btn.dataset.genreFlip);
+      if (key !== "off") callbacks.onActivity?.(`Live Remix: Genre Flip → ${btn.textContent}`);
+      render();
+    });
+  });
+  document.querySelectorAll("[data-chop-pattern]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      engine.resume();
+      const key = engine.setChopPattern(btn.dataset.chopPattern);
+      if (key !== "off") callbacks.onActivity?.(`Live Remix: Fader Chop → ${btn.textContent}`);
+      render();
+    });
+  });
+
   // Record Mix as Visualizer Video
   const recBtn = document.getElementById("btn-rec-mix");
   recBtn?.addEventListener("click", async () => {
@@ -430,6 +448,12 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     if (xf && Math.abs(Number(xf.value) - engine.crossfader) > 0.01) {
       xf.value = String(engine.crossfader);
     }
+    document.querySelectorAll("[data-genre-flip]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.genreFlip === engine.genreFlip);
+    });
+    document.querySelectorAll("[data-chop-pattern]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.chopPattern === engine.chopPattern);
+    });
   }
 
   // Click-to-seek on waveforms

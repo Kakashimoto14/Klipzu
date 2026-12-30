@@ -521,6 +521,31 @@ private fun TricksPanel(mixer: DjMixer) {
             DjButton({ mixer.sharpFader = true }, Modifier.weight(1f), stringResource(R.string.dj_fader_sharp), on = mixer.sharpFader, accent = accent)
         }
         Text(stringResource(R.string.dj_scratch_hint), style = MaterialTheme.typography.bodySmall, color = DjColors.quiet)
+        HorizontalDivider(color = DjColors.line)
+        PanelLabel(stringResource(R.string.dj_remix_section), color = accent)
+        SwitchRow(stringResource(R.string.dj_viral_mode), stringResource(R.string.dj_viral_mode_desc), mixer.viralRemixMode) {
+            tick()
+            mixer.toggleViralRemixMode()
+        }
+        PanelLabel(stringResource(R.string.dj_genre_flip))
+        GenreFlip.entries.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                row.forEach { g ->
+                    DjButton({ tick(); mixer.selectGenreFlip(g) }, Modifier.weight(1f).height(42.dp), stringResource(g.label), on = mixer.genreFlip == g, accent = accent)
+                }
+            }
+        }
+        PanelLabel(stringResource(R.string.dj_fader_chop))
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            ChopPattern.entries.forEach { c ->
+                DjButton({ tick(); mixer.selectChopPattern(c) }, Modifier.weight(1f).height(40.dp), stringResource(c.label), on = mixer.chopPattern == c, accent = accent)
+            }
+        }
+        PanelLabel(stringResource(R.string.dj_producer_tag))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DjButton({ tick(); mixer.triggerProducerTag() }, Modifier.weight(1f).height(44.dp), stringResource(R.string.dj_tag_fire), on = false, accent = accent)
+            DjButton({ tick(); mixer.saveDefaultOrCustomTag() }, Modifier.weight(1f).height(44.dp), stringResource(R.string.dj_tag_save), on = mixer.hasProducerTag, accent = accent)
+        }
     }
 }
 

@@ -69,6 +69,21 @@ body {
   border-color: rgba(212, 255, 92, 0.45);
   color: var(--lime);
 }
+.nav-item.flagship-dj {
+  background: rgba(212, 255, 92, 0.1);
+  border-color: rgba(212, 255, 92, 0.55);
+  color: var(--lime);
+  box-shadow: 0 0 0 1px rgba(212, 255, 92, 0.18) inset;
+}
+.nav-item.flagship-dj:hover {
+  background: rgba(212, 255, 92, 0.2);
+  color: var(--lime);
+}
+.nav-item.flagship-dj.active {
+  background: var(--lime);
+  border-color: var(--lime);
+  color: #090b0e;
+}
 .nav-ico { width: 20px; text-align: center; font-size: 1rem; }
 
 .sidebar-foot {
@@ -223,6 +238,12 @@ body {
 }
 .activity-empty { color: var(--quiet); }
 
+.web-dl-card { display: grid; gap: 0.6rem; border-color: rgba(212, 255, 92, 0.28); }
+.web-dl-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.web-dl-input { flex: 1; min-width: 220px; }
+.web-dl-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.web-dl-foot .hint { margin: 0; }
+
 /* LIBRARY VIEW */
 .lib-toolbar {
   display: flex;
@@ -326,6 +347,24 @@ body {
 
 .mixer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; }
 .crossfader { flex: 1; min-width: 180px; accent-color: var(--lime); }
+
+.remix-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.6rem 0.85rem;
+  border-color: rgba(212, 255, 92, 0.3);
+}
+.remix-group { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.remix-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--lime);
+  white-space: nowrap;
+}
 
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.6rem; }
 .xy-canvas { width: 100%; height: 185px; border-radius: 12px; border: 1px solid var(--line); touch-action: none; display: block; cursor: crosshair; }
@@ -438,6 +477,17 @@ body {
   cursor: pointer;
 }
 .bnav-item.active { color: var(--lime); }
+.bnav-item.flagship-dj {
+  color: var(--lime);
+  border-radius: 10px;
+  background: rgba(212, 255, 92, 0.12);
+  border: 1px solid rgba(212, 255, 92, 0.5);
+}
+.bnav-item.flagship-dj.active {
+  background: var(--lime);
+  border-color: var(--lime);
+  color: #090b0e;
+}
 
 @media (max-width: 860px) {
   .app-shell { grid-template-columns: 1fr; }

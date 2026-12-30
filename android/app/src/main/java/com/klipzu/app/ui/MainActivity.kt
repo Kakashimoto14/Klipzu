@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
@@ -33,8 +35,10 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.klipzu.app.R
 import com.klipzu.app.download.Downloads
 import com.klipzu.app.library.LibraryScreen
@@ -300,7 +304,7 @@ private fun Root(
 
     NavigationSuiteScaffold(
         navigationSuiteItems = {
-            Tab.entries.forEach { t ->
+            val renderTab: (Tab) -> Unit = { t ->
                 val label = context.getString(t.label)
                 item(
                     selected = t == tab,
@@ -317,6 +321,42 @@ private fun Root(
                     },
                 )
             }
+            renderTab(Tab.HOME)
+            renderTab(Tab.DOWNLOADS)
+            // Flagship center DJ Studio entry point: launches DjStudioActivity directly so Back returns to the current tab.
+            item(
+                selected = false,
+                onClick = { com.klipzu.app.dj.DjStudioActivity.start(context) },
+                label = {
+                    Text(
+                        context.getString(R.string.tab_dj),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = Color(0xFFD4FF5C),
+                    )
+                },
+                icon = {
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = Color(0xFFD4FF5C),
+                        contentColor = Color(0xFF090B0E),
+                        shadowElevation = 6.dp,
+                    ) {
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.size(34.dp),
+                            contentAlignment = androidx.compose.ui.Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Album,
+                                contentDescription = context.getString(R.string.dj_title),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                },
+            )
+            renderTab(Tab.LIBRARY)
+            renderTab(Tab.SETTINGS)
         },
         navigationSuiteColors = NavigationSuiteDefaults.colors(
             navigationBarContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
