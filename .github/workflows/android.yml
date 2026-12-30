@@ -96,7 +96,7 @@ jobs:
       - name: Build APKs
         run: ./gradlew --no-daemon --stacktrace assembleRelease
 
-      - name: Name, check and checksum APKs
+      - name: Release APK verification (apksigner, zipalign, manifest & checksums)
         run: |
           mkdir -p ../dist
           v="${{ steps.version.outputs.version }}"
