@@ -1321,30 +1321,6 @@ private fun LiveDj(mixer: DjMixer, online: DjOnline, actions: DjActions) {
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.dj_live), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        actions.openYouTubeSignIn?.let { signIn ->
-            if (!online.youTubeSignedIn) {
-                val urgent = online.youTubeNeedsSignIn
-                Row(
-                    Modifier
-                        .height(30.dp)
-                        .clip(CircleShape)
-                        .background(if (urgent) Color(0xFFF59E0B).copy(alpha = 0.22f) else DjColors.control)
-                        .border(1.dp, if (urgent) Color(0xFFF59E0B) else DjColors.line, CircleShape)
-                        .clickable(role = Role.Button, onClick = signIn)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Rounded.Person, null, Modifier.size(14.dp), tint = if (urgent) Color(0xFFF59E0B) else DjColors.quiet)
-                    Text(
-                        "Sign in to YouTube",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (urgent) Color(0xFFF59E0B) else DjColors.text,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
     }
     val playing = online.playing
     if (playing != null) {
@@ -2169,14 +2145,6 @@ fun UnifiedSongChooserSheet(
                 ) {
                     FilterChip(!videos, { videos = false }, { Text(stringResource(R.string.kind_audio)) })
                     FilterChip(videos, { videos = true }, { Text(stringResource(R.string.dj_videos)) })
-                    if (!online.youTubeSignedIn) {
-                        FilterChip(
-                            selected = online.youTubeNeedsSignIn,
-                            onClick = onSignInYouTube,
-                            label = { Text("Sign in to YouTube") },
-                            leadingIcon = { Icon(Icons.Rounded.Person, null, Modifier.size(16.dp)) },
-                        )
-                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

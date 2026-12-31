@@ -127,8 +127,13 @@ object Engine {
 
     private fun askTheOtherWay(request: YoutubeDLRequest) {
         request.addOption("--js-runtimes", "quickjs:${File(appContext.applicationInfo.nativeLibraryDir, "libqjs.so").absolutePath}")
-        request.addOption("--extractor-args", BotCheck.CLIENTS)
-        if (request.hasOption("--cookies")) return
+        val hasCookies = request.hasOption("--cookies")
+        val poSuffix = if (!hasCookies) YoutubePoTokenProvider.cachedExtractorArg() else null
+        if (!hasCookies && poSuffix == null) {
+            YoutubePoTokenProvider.warmUp(appContext)
+        }
+        request.addOption("--extractor-args", BotCheck.buildExtractorArgs(hasCookies, poSuffix))
+        if (hasCookies) return
         val header = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.youtube.com/") }.getOrNull()
         val guest = BotCheck.guestCookies(header, System.currentTimeMillis()) ?: return
         val file = File(appContext.cacheDir, "cookies/guest-${System.nanoTime()}.txt")
@@ -300,7 +305,9 @@ object Engine {
         val browserCookies = extras?.cookiesFile?.takeIf { File(it).exists() }
         val hostLower = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull().orEmpty()
         val isFacebook = FacebookUrl.isFacebookHost(hostLower)
-        val isYouTube = hostLower.endsWith("youtube.com") || hostLower.endsWith("youtu.be")
+        val isYouTube = hostLower.endsWith("youtube.com") || hostLower.endsWith("youtu.be") || url.startsWith("ytsearch")
+        // Force IPv4 for YouTube to avoid ISP IPv6 ranges that frequently trigger anonymous bot-checks.
+        if (isYouTube) addOption("--force-ipv4")
         // Sites you signed in to in Klipzu: use your account (better qualities, members-only posts).
         val account = if (browserCookies == null) com.klipzu.app.data.SiteCookies.forRun(appContext, url) else null
         account?.first?.let { tempCookies[this] = it }
@@ -897,6 +904,18 @@ object Engine {
         }
         backup?.delete()
         updated
+    }
+
+    private const val AUTO_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000L
+
+    /** Non-blocking 24h-throttled yt-dlp STABLE auto-update so phones always have latest 2026 YouTube clients. */
+    suspend fun autoUpdateIfStale(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences("klipzu_engine_update", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val last = prefs.getLong("last_check_ms", 0L)
+        if (now - last < AUTO_UPDATE_INTERVAL_MS) return@withContext false
+        prefs.edit().putLong("last_check_ms", now).apply()
+        runCatching { updateEngine(context, nightly = false) }.getOrDefault(false)
     }
 
     /**
