@@ -30,6 +30,7 @@ class KlipzuApp : Application(), Configuration.Provider {
         appScope.launch {
             SiteCookies.init(this@KlipzuApp)
             UpdateWorker.schedule(this@KlipzuApp)
+            Engine.autoUpdateIfStale(this@KlipzuApp)
         }
     }
 

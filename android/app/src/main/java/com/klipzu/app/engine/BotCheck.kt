@@ -13,8 +13,18 @@ import com.klipzu.app.data.Netscape
  * players, and continues the visit from Klipzu's own browser if there is one.
  */
 object BotCheck {
-    /** "default" is whatever this yt-dlp version prefers; web_safari has streams that need nothing more. */
-    const val CLIENTS = "youtube:player_client=default,web_safari"
+    /** Latest logged-out fallback clients when yt-dlp's default client chain is challenged (never hardcodes deprecated android_vr). */
+    const val CLIENTS = "youtube:player_client=tv_samsung,visionos,web_safari"
+
+    /** Fallback clients when user explicitly provided signed-in cookies. */
+    const val CLIENTS_SIGNED_IN = "youtube:player_client=tv_downgraded,default"
+
+    /** Builds `--extractor-args` for YouTube fallback, appending cached anonymous PO token / visitor data when available. */
+    fun buildExtractorArgs(hasCookies: Boolean, poTokenSuffix: String? = null): String {
+        val base = if (hasCookies) CLIENTS_SIGNED_IN else CLIENTS
+        val suffix = poTokenSuffix?.trim()?.takeIf { it.isNotEmpty() } ?: return base
+        return "$base;$suffix"
+    }
 
     /** After the second way worked, start with it for this long: the first would only be refused again. */
     const val REMEMBER_MS = 30 * 60 * 1000L

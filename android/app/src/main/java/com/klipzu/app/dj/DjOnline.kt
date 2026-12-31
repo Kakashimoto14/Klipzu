@@ -237,18 +237,80 @@ object DjChoice {
         return score
     }
 
+    /** Minimum duration (seconds) for a SoundCloud track to be treated as a full song rather than a 30s Go+ preview. */
+    const val MIN_SOUNDCLOUD_SECONDS = 75
+    private val PREVIEW_OR_DRM_REGEX = Regex("(_preview\\b|\\bpreview\\b|\\bsnippet\\b|\\bgo\\+\\b|\\bdrm\\b)", RegexOption.IGNORE_CASE)
+    private val COVER_OR_AMATEUR_REGEX = Regex("\\b(cover|karaoke|instrumental|tribute|reprise|nightcore|slowed|8d audio)\\b", RegexOption.IGNORE_CASE)
+
+    /** Rejects 30-second SoundCloud Go+ previews, `_preview` URLs/streams, and DRM-flagged tracks. */
+    fun isValidSoundCloudCandidate(song: DjSong): Boolean {
+        if (song.site != DjSong.Site.SOUNDCLOUD) return true
+        if (song.seconds in 1 until MIN_SOUNDCLOUD_SECONDS) return false
+        if (PREVIEW_OR_DRM_REGEX.containsMatchIn(song.url) || PREVIEW_OR_DRM_REGEX.containsMatchIn(song.title)) return false
+        return true
+    }
+
+    /** Normalized token overlap ratio in [0f, 1f]: fraction of [need] tokens present in [have]. */
+    fun tokenOverlap(need: Set<String>, have: Set<String>): Float {
+        if (need.isEmpty()) return 0f
+        return need.count { it in have }.toFloat() / need.size.toFloat()
+    }
+
+    /**
+     * Strict artist + title match gate (`>= 0.72` normalized token overlap on title AND artist when known)
+     * so SoundCloud failover never loads random amateur covers (e.g. "STAY (feat. ODP...) - groundZERO Reco...").
+     */
+    fun matchesArtistAndTitle(wanted: DjSong, candidate: DjSong): Boolean {
+        if (!isValidSoundCloudCandidate(candidate)) return false
+        val wantTitle = words(wanted.title)
+        if (wantTitle.isEmpty()) return false
+        val candTitle = words(candidate.title)
+        val candAll = words("${candidate.artist.orEmpty()} ${candidate.title}")
+        if (tokenOverlap(wantTitle, candAll) < 0.72f) return false
+        // If wanted.title is "Artist - Song", verify the song-title half matches candTitle too.
+        val pureWantTitle = wanted.title.substringAfter(" - ", wanted.title).let(::words)
+        if (pureWantTitle.isNotEmpty() && tokenOverlap(pureWantTitle, candTitle) < 0.72f) return false
+
+        // Reject covers/karaoke/remixes unless explicitly requested in the wanted title.
+        if (COVER_OR_AMATEUR_REGEX.containsMatchIn(candidate.title) && !COVER_OR_AMATEUR_REGEX.containsMatchIn(wanted.title)) {
+            return false
+        }
+        if (candTitle.any { it in versions && it !in wantTitle }) return false
+
+        // When artist is known on the wanted track, enforce >= 0.72 artist token overlap (for ALL sites).
+        val wantArtist = words(wanted.artist.orEmpty())
+        if (wantArtist.isNotEmpty()) {
+            if (tokenOverlap(wantArtist, candAll) < 0.72f) return false
+        } else {
+            // Even when artist is unknown, reject mismatched "(feat. X)" covers when wanted had no feat.
+            val candHasFeat = Regex("\\b(feat\\.?|ft\\.?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(candidate.title)
+            val wantHasFeat = Regex("\\b(feat\\.?|ft\\.?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(wanted.title)
+            if (candHasFeat && !wantHasFeat) return false
+        }
+        return true
+    }
+
     /**
      * Ranks search [items] for [query]: exact song title matches and official tracks strictly above
-     * partial artist-name matches, covers, and > 9 min mixes. Deduplicates by song title + artist.
+     * partial artist-name matches, covers, and > 9 min mixes. Filters out SoundCloud < 75s previews
+     * and covers/karaoke/1-hour mixes unless explicitly typed; deduplicates across YouTube & SoundCloud.
      */
     fun rankSearchResults(query: String, items: List<DjSong>, limit: Int = 10): List<DjSong> {
-        val ranked = items.sortedByDescending { relevanceScore(it, query) }
+        val wantsMix = query.contains("mix", true) || query.contains("hour", true) || query.contains("mashup", true)
+        val wantsCover = COVER_OR_AMATEUR_REGEX.containsMatchIn(query)
+        val filtered = items.filter { s ->
+            if (!isValidSoundCloudCandidate(s)) return@filter false
+            if (!wantsMix && s.seconds > 540) return@filter false
+            if (!wantsCover && COVER_OR_AMATEUR_REGEX.containsMatchIn(s.title)) return@filter false
+            true
+        }
+        val ranked = filtered.sortedByDescending { relevanceScore(it, query) }
         val out = ArrayList<DjSong>(limit)
         for (s in ranked) {
             if (out.size >= limit) break
             val dup = out.any {
                 it.url == s.url ||
-                    (sameName(it, s) && it.artist.orEmpty().equals(s.artist.orEmpty(), true))
+                    (sameName(it, s) && (it.artist.isNullOrBlank() || s.artist.isNullOrBlank() || it.artist.equals(s.artist, true)))
             }
             if (!dup) out.add(s)
         }
@@ -261,7 +323,7 @@ object DjChoice {
 
     /** The one song that is meant by [wish], if it's one. [sure] only takes a proper release that is called so. */
     fun meant(found: List<DjSong>, wish: String, sure: Boolean): DjSong? {
-        val good = found.filter { fitsSet(it, wish) && quality(it, wish) >= 0f }
+        val good = found.filter { isValidSoundCloudCandidate(it) && fitsSet(it, wish) && quality(it, wish) >= 0f }
         val studioMatches = good.filter { it.studio && called(it, wish) }
         if (studioMatches.isNotEmpty()) return studioMatches.maxByOrNull { relevanceScore(it, wish) }
         if (sure) return null
@@ -303,15 +365,18 @@ object DjChoice {
     fun standIn(wanted: DjSong, found: List<DjSong>): DjSong? {
         val want = words(wanted.title)
         if (want.isEmpty()) return null
-        return found.filter { wanted.seconds == 0 || it.seconds == 0 || abs(it.seconds - wanted.seconds) <= 15 }
+        val wantArtist = words(wanted.artist.orEmpty())
+        return found.asSequence()
+            .filter { isValidSoundCloudCandidate(it) }
+            .filter { wanted.seconds == 0 || it.seconds == 0 || abs(it.seconds - wanted.seconds) <= 20 }
             .filter { fitsSet(it, wanted.title) && quality(it, wanted.title) >= 0f }
-            .filter { s -> wanted.site != DjSong.Site.NAMED || words(wanted.artist.orEmpty()).let { by -> by.isEmpty() || words("${s.artist.orEmpty()} ${s.title}").any { it in by } } }
-            .map {
-                val has = words("${it.artist.orEmpty()} ${it.title}")
-                // Rather the song itself than somebody's version of it.
-                it to want.count { w -> w in has } / want.size.toFloat() - if (has.any { w -> w in versions && w !in want }) 0.2f else 0f
+            .filter { matchesArtistAndTitle(wanted, it) }
+            .map { cand ->
+                val titleOverlap = tokenOverlap(want, words(cand.title))
+                val artistOverlap = if (wantArtist.isNotEmpty()) tokenOverlap(wantArtist, words("${cand.artist.orEmpty()} ${cand.title}")) else 1f
+                cand to (titleOverlap * 0.6f + artistOverlap * 0.4f)
             }
-            .filter { it.second >= 0.6f }.maxByOrNull { it.second }?.first
+            .maxByOrNull { it.second }?.first
     }
 
     private val versions = setOf("remix", "edit", "version", "mix", "bootleg", "mashup", "flip", "budots", "cover", "acoustic")
@@ -502,10 +567,12 @@ class EngineSongs(private val context: Context) : SongSource {
                 }
             }
         }
-        // Fast YouTube -> SoundCloud failover: if YouTube returns bot-check/403/LOGIN_REQUIRED OR
-        // receives no media bytes within 7 seconds, abort YouTube immediately and switch to SoundCloud.
+        // Two-phase YouTube -> SoundCloud failover:
+        // Phase 1 (Extraction): allow up to 25s for yt-dlp Python startup + stream URL extraction.
+        // Phase 2 (Transfer stall): only start the 10s stall timer AFTER the first media byte arrives.
         return fetchWithFailover(
-            stallTimeoutMs = YT_STALL_TIMEOUT_MS,
+            extractionTimeoutMs = YT_EXTRACTION_TIMEOUT_MS,
+            transferStallMs = YT_TRANSFER_STALL_MS,
             tryYouTube = { onBytes ->
                 youTube { p ->
                     if (p > 0) onBytes()
@@ -513,7 +580,7 @@ class EngineSongs(private val context: Context) : SongSource {
                 }
             },
             trySoundCloud = {
-                Log.i("KlipzuDj", "YouTube stalled or bot-gated; failing over immediately to SoundCloud")
+                Log.i("KlipzuDj", "YouTube failed or stalled; checking verified SoundCloud failover")
                 soundCloud(onProgress)
             },
             onYouTubeBotGated = {
@@ -547,7 +614,7 @@ class EngineSongs(private val context: Context) : SongSource {
             if (song.site == DjSong.Site.YOUTUBE && !video) media.infoFile?.let { info ->
                 Engine.quickSound(song.url, info, part, dns, onProgress)?.let { return keep(it, song.title, song.artist ?: media.uploader) }
             }
-            // Prefer lightweight audio-only 128k–160k m4a/opus streams for DJ tracks instead of heavy video containers.
+            // Prefer lightweight audio-only streams, falling back cleanly to progressive mp4 format 18 / HLS when DASH audio is hidden.
             val format = if (video) "b[height<=720][ext=mp4]/bv*[height<=720][vcodec^=avc]+ba[ext=m4a]/b[height<=720]/b" else DJ_AUDIO_FORMAT
             val file = Engine.downloadSound(song.url, dns, null, media.infoFile, part, format, id) { t -> t.percent?.let { onProgress(it.toInt()) } }
                 ?: error(context.getString(R.string.dj_song_failed))
@@ -565,10 +632,17 @@ class EngineSongs(private val context: Context) : SongSource {
         private val youTube = SiteRest()
         @Volatile private var botGated = false
         private const val SEARCH_MS = 20_000L
-        /** Lightweight audio-only stream selector (128k–160k m4a/opus) for fast DJ loads. */
-        const val DJ_AUDIO_FORMAT = "ba[abr<=160][ext=m4a]/ba[abr<=160]/ba/b"
-        /** Abort YouTube and fail over to SoundCloud if no media bytes arrive within 7 seconds. */
-        const val YT_STALL_TIMEOUT_MS = 7_000L
+        /**
+         * DJ audio stream selector: prefers fast m4a/opus audio-only, falling back cleanly to
+         * progressive mp4 format 18 (AAC audio) or any playable stream with audio when YouTube hides DASH.
+         */
+        const val DJ_AUDIO_FORMAT = "bestaudio[ext=m4a]/bestaudio[acodec!=none]/18/best[acodec!=none]"
+        /** Phase 1 (Extraction): allow up to 25s for yt-dlp Python startup + metadata/stream URL resolution. */
+        const val YT_EXTRACTION_TIMEOUT_MS = 25_000L
+        /** Phase 2 (Transfer stall): abort only if 0 bytes/sec persists for 10s AFTER the first media byte arrives. */
+        const val YT_TRANSFER_STALL_MS = 10_000L
+        /** Backwards-compatible alias kept for callers/tests. */
+        const val YT_STALL_TIMEOUT_MS = YT_TRANSFER_STALL_MS
         private val BOT_OR_AUTH_REGEX = Regex(
             "bot|login_required|sign in to confirm|403|forbidden|cookies|age-?restricted|confirm you.?re not",
             RegexOption.IGNORE_CASE,
@@ -586,37 +660,85 @@ class EngineSongs(private val context: Context) : SongSource {
         }
 
         /**
-         * Attempts YouTube first; if YouTube returns a bot-check / LOGIN_REQUIRED / 403 error OR
-         * fails to receive actual media bytes within [stallTimeoutMs], immediately aborts the YouTube
-         * attempt and fails over to [trySoundCloud] without retrying YouTube.
+         * Two-phase YouTube -> SoundCloud failover:
+         * - Phase 1 (Extraction): waits up to [extractionTimeoutMs] (default 25s) for either completion
+         *   or the first media byte (`onBytesReceived()`), never falsely killing slow Python startup.
+         * - Phase 2 (Transfer stall): once the first byte arrives, resets a [transferStallMs] (default 10s)
+         *   watchdog on every progress tick and only aborts if transfer stalls completely for [transferStallMs].
+         * - Fails over immediately to [trySoundCloud] on bot-check / 403 / extraction timeout / transfer stall.
          */
         suspend fun <T> fetchWithFailover(
-            stallTimeoutMs: Long = YT_STALL_TIMEOUT_MS,
+            extractionTimeoutMs: Long = YT_EXTRACTION_TIMEOUT_MS,
+            transferStallMs: Long = YT_TRANSFER_STALL_MS,
+            stallTimeoutMs: Long? = null,
             tryYouTube: suspend (onBytesReceived: () -> Unit) -> T,
             trySoundCloud: suspend () -> T,
             onYouTubeBotGated: () -> Unit = {},
         ): T = coroutineScope {
-            val gotBytes = java.util.concurrent.atomic.AtomicBoolean(false)
+            val extractLimit = stallTimeoutMs ?: extractionTimeoutMs
+            val transferLimit = stallTimeoutMs ?: transferStallMs
+            val firstByte = CompletableDeferred<Unit>()
+            val lastByteAt = java.util.concurrent.atomic.AtomicLong(0L)
             val ytJob = async {
-                runCatching { tryYouTube { gotBytes.set(true) } }
-                    .onFailure { if (it is CancellationException) throw it }
+                runCatching {
+                    tryYouTube {
+                        lastByteAt.set(System.nanoTime())
+                        if (!firstByte.isCompleted) firstByte.complete(Unit)
+                    }
+                }.onFailure { if (it is CancellationException) throw it }
             }
-            val early = withTimeoutOrNull(stallTimeoutMs) { ytJob.await() }
-            if (early != null && early.isSuccess) {
-                return@coroutineScope early.getOrThrow()
+
+            // Phase 1: wait for completion OR first media byte within extractLimit.
+            val phase1Done = CompletableDeferred<Boolean>()
+            val j1 = launch {
+                ytJob.join()
+                phase1Done.complete(true)
             }
-            if (early == null && gotBytes.get()) {
-                // Bytes are actively flowing: let YouTube finish cleanly.
-                val finished = ytJob.await()
-                if (finished.isSuccess) return@coroutineScope finished.getOrThrow()
-                val err = finished.exceptionOrNull()
+            val j2 = launch {
+                firstByte.await()
+                phase1Done.complete(false)
+            }
+            val phase1 = withTimeoutOrNull(extractLimit) { phase1Done.await() }
+            j1.cancel(); j2.cancel()
+
+            if (phase1 == true) {
+                // Completed during Phase 1 (fast success or fast error).
+                val res = ytJob.await()
+                if (res.isSuccess) return@coroutineScope res.getOrThrow()
+                val err = res.exceptionOrNull()
                 if (isYouTubeBotOrAuthError(err?.message)) onYouTubeBotGated()
                 return@coroutineScope trySoundCloud()
             }
-            // Either YouTube failed fast (e.g. bot-check / 403 / LOGIN_REQUIRED) OR stalled with 0 bytes for stallTimeoutMs.
-            val err = early?.exceptionOrNull()
+
+            if (phase1 == null) {
+                // Extraction itself timed out with 0 bytes received.
+                ytJob.cancel()
+                return@coroutineScope trySoundCloud()
+            }
+
+            // Phase 2: bytes are flowing; only abort if no progress arrives for transferLimit.
+            val watchdog = launch {
+                val limitNs = transferLimit * 1_000_000L
+                val pollMs = (transferLimit / 4L).coerceIn(25L, 500L)
+                while (ytJob.isActive) {
+                    delay(pollMs)
+                    val idleNs = System.nanoTime() - lastByteAt.get()
+                    if (idleNs >= limitNs && ytJob.isActive) {
+                        ytJob.cancel(CancellationException("YouTube transfer stalled"))
+                        break
+                    }
+                }
+            }
+            val finished = try {
+                ytJob.await()
+            } catch (_: CancellationException) {
+                null
+            } finally {
+                watchdog.cancel()
+            }
+            if (finished != null && finished.isSuccess) return@coroutineScope finished.getOrThrow()
+            val err = finished?.exceptionOrNull()
             if (isYouTubeBotOrAuthError(err?.message)) onYouTubeBotGated()
-            ytJob.cancel()
             trySoundCloud()
         }
 
@@ -656,9 +778,9 @@ class Coming(val song: DjSong, internal val forSet: Boolean = false, val video: 
     internal var job: Job? = null
 
     fun statusLabel(): String = when (stage) {
-        FetchStage.SEARCHING -> "Searching..."
-        FetchStage.FETCHING_STREAM -> "Fetching stream..."
-        FetchStage.DOWNLOADING -> if (percent > 0) "$percent%" else "Fetching stream..."
+        FetchStage.SEARCHING -> "Connecting..."
+        FetchStage.FETCHING_STREAM -> "Finding best stream..."
+        FetchStage.DOWNLOADING -> if (percent > 0) "$percent%" else "Finding best stream..."
         FetchStage.ANALYZING_BEATS -> "Analyzing beats..."
         FetchStage.READY -> "Ready"
         FetchStage.FAILED -> error?.take(48) ?: "Failed"
@@ -750,7 +872,8 @@ class DjOnline(
     /** The same, but only as far as the first song of a set needs. */
     private val glance: suspend (Uri) -> Pair<TrackInfo, Boolean>? = mixer::glance,
     private val youtubePaceMs: Long = SequentialDownloadGate.YOUTUBE_PACE_MS,
-    private val ytStallMs: Long = EngineSongs.YT_STALL_TIMEOUT_MS,
+    private val ytExtractionMs: Long = EngineSongs.YT_EXTRACTION_TIMEOUT_MS,
+    private val ytTransferStallMs: Long = EngineSongs.YT_TRANSFER_STALL_MS,
 ) {
     private val app = context.applicationContext
     private val dir = File(app.cacheDir, "dj_songs")
@@ -885,30 +1008,52 @@ class DjOnline(
         val got = saved?.let {
             onProgress(100)
             SongSource.Got(it, song.title, song.artist)
-        } ?: if (song.site == DjSong.Site.YOUTUBE && !video && ytStallMs > 0L) {
+        } ?: if (song.site == DjSong.Site.YOUTUBE && !video && (ytExtractionMs > 0L || ytTransferStallMs > 0L)) {
             coroutineScope {
-                var gotBytes = false
+                val firstByte = CompletableDeferred<Unit>()
+                val lastByteAt = java.util.concurrent.atomic.AtomicLong(0L)
                 val task = async {
                     source.fetch(song, video, dir) { p ->
-                        if (p > 0) gotBytes = true
+                        if (p > 0) {
+                            lastByteAt.set(System.nanoTime())
+                            if (!firstByte.isCompleted) firstByte.complete(Unit)
+                        }
                         scope.launch {
                             if (p > 0) onStage(FetchStage.DOWNLOADING)
                             onProgress(p)
                         }
                     }
                 }
-                var stalled = false
+                var timedOutReason: String? = null
                 val guard = launch {
-                    delay(ytStallMs)
-                    if (!gotBytes && task.isActive) {
-                        stalled = true
-                        task.cancel(CancellationException("YouTube stalled at 0%"))
+                    if (ytExtractionMs > 0L) {
+                        val gotFirst = withTimeoutOrNull(ytExtractionMs) { firstByte.await(); true }
+                        if (gotFirst == null && task.isActive) {
+                            timedOutReason = "YouTube extraction timed out"
+                            task.cancel(CancellationException(timedOutReason))
+                            return@launch
+                        }
+                    } else {
+                        firstByte.await()
+                    }
+                    if (ytTransferStallMs > 0L) {
+                        val limitNs = ytTransferStallMs * 1_000_000L
+                        val pollMs = (ytTransferStallMs / 4L).coerceIn(25L, 500L)
+                        while (task.isActive) {
+                            delay(pollMs)
+                            if (System.nanoTime() - lastByteAt.get() >= limitNs && task.isActive) {
+                                timedOutReason = "YouTube transfer stalled"
+                                task.cancel(CancellationException(timedOutReason))
+                                break
+                            }
+                        }
                     }
                 }
                 try {
                     task.await()
                 } catch (e: CancellationException) {
-                    if (stalled) throw IllegalStateException("YouTube stalled at 0%", e)
+                    val reason = timedOutReason
+                    if (reason != null) throw IllegalStateException(reason, e)
                     throw e
                 } finally {
                     guard.cancel()
@@ -1317,8 +1462,8 @@ class DjOnline(
                         if (lastProblem == app.getString(R.string.dj_wifi_only)) {
                             failed = GIVE_UP
                         } else if (c.song.site == DjSong.Site.NAMED && unnamed < 2 * AT_START) unnamed++ else failed++
-                        // Songs that come and go without a word look like a fault.
-                        if (!starting && unnamed + failed >= AT_START) problem = lastProblem
+                        // Smart auto-skip: silently skip dead tracks while the set still has queued music.
+                        if (!starting && mixer.queue.isEmpty() && unnamed + failed >= GIVE_UP - 1) problem = lastProblem
                     } finally {
                         coming.remove(c)
                     }

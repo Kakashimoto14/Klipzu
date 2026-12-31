@@ -217,22 +217,24 @@ class DjOnlineSearchTest {
         assertEquals("sc-after-stall", fromTimeout)
         assertTrue("Stalled YouTube attempt must be aborted", ytAborted)
 
-        // 4. Lightweight audio-only format selector check
-        assertTrue(EngineSongs.DJ_AUDIO_FORMAT.contains("abr<=160"))
+        // 4. Format selector includes format 18 / best[acodec!=none] fallback for late-2026 YouTube
+        assertTrue(EngineSongs.DJ_AUDIO_FORMAT.contains("bestaudio[ext=m4a]"))
+        assertTrue(EngineSongs.DJ_AUDIO_FORMAT.contains("/18/best[acodec!=none]"))
     }
 
     @Test
-    fun exactTitleRanksStrictlyAbovePartialArtistCoversAndLongMixes() {
+    fun exactTitleRanksStrictlyAbovePartialArtistAndFiltersCoversAndLongMixes() {
         val exactAlice = song("Alice", artist = "Lady Gaga", seconds = 178, studio = true, plays = 40_000_000)
         val artistDashExact = song("Pogo - Alice (Official Video)", artist = "Pogo", seconds = 210, plays = 20_000_000)
         val aliceInChains = song("Alice In Chains", artist = "Alice In Chains", seconds = 230, studio = true, plays = 80_000_000)
         val aliceMerton = song("Alice Merton - No Roots", artist = "Alice Merton", seconds = 236, studio = true, plays = 250_000_000)
         val aliceCover = song("Alice (Acoustic Cover)", artist = "Random Singer", seconds = 190, plays = 500_000)
         val aliceHourMix = song("Alice 1 Hour Nonstop Mix", artist = "DJ Mixes", seconds = 3600, plays = 2_000_000)
+        val scPreview = song("Alice", artist = "Lady Gaga", seconds = 30, site = DjSong.Site.SOUNDCLOUD)
 
         val ranked = DjChoice.rankSearchResults(
             query = "Alice",
-            items = listOf(aliceHourMix, aliceMerton, aliceInChains, aliceCover, artistDashExact, exactAlice),
+            items = listOf(aliceHourMix, scPreview, aliceMerton, aliceInChains, aliceCover, artistDashExact, exactAlice),
             limit = 10,
         )
 
@@ -240,15 +242,99 @@ class DjOnlineSearchTest {
         val idxDashExact = ranked.indexOf(artistDashExact)
         val idxChains = ranked.indexOf(aliceInChains)
         val idxMerton = ranked.indexOf(aliceMerton)
-        val idxCover = ranked.indexOf(aliceCover)
-        val idxMix = ranked.indexOf(aliceHourMix)
 
         assertEquals("Exact song title 'Alice' must rank #1", 0, idxExact)
         assertTrue("Exact title ranks strictly above Alice In Chains", idxExact < idxChains)
         assertTrue("Exact title ranks strictly above Alice Merton - No Roots", idxExact < idxMerton)
         assertTrue("Artist - Exact Title ranks strictly above Alice Merton - No Roots", idxDashExact < idxMerton)
-        assertTrue("Exact title ranks strictly above cover", idxExact < idxCover)
-        assertTrue("Exact title ranks strictly above > 9 min mix", idxExact < idxMix)
+        assertFalse("Covers must be filtered out unless explicitly typed", ranked.contains(aliceCover))
+        assertFalse("> 9 min mixes must be filtered out unless explicitly typed", ranked.contains(aliceHourMix))
+        assertFalse("< 75s SoundCloud Go+ previews must be filtered out", ranked.contains(scPreview))
+    }
+
+    @Test
+    fun soundCloudRejectsPreviewsAndAmateurCovers() {
+        val wanted = song("STAY", artist = "The Kid LAROI, Justin Bieber", seconds = 141, site = DjSong.Site.YOUTUBE, studio = true)
+        val badCover = song(
+            title = "STAY (feat. ODP & Lil Random)",
+            artist = "groundZERO Records",
+            seconds = 145,
+            site = DjSong.Site.SOUNDCLOUD,
+        )
+        val preview30s = DjSong(
+            url = "https://soundcloud.com/thekidlaroi/stay_preview",
+            title = "STAY",
+            artist = "The Kid LAROI, Justin Bieber",
+            seconds = 30,
+            thumbnail = "",
+            site = DjSong.Site.SOUNDCLOUD,
+        )
+        val validMatch = DjSong(
+            url = "https://soundcloud.com/thekidlaroi/stay-full",
+            title = "STAY",
+            artist = "The Kid LAROI & Justin Bieber",
+            seconds = 142,
+            thumbnail = "",
+            site = DjSong.Site.SOUNDCLOUD,
+        )
+
+        assertFalse("30s _preview must be rejected", DjChoice.isValidSoundCloudCandidate(preview30s))
+        assertFalse("Unrelated amateur cover must be rejected", DjChoice.matchesArtistAndTitle(wanted, badCover))
+        assertNull("Stand-in must return null if only bad cover & preview exist", DjChoice.standIn(wanted, listOf(badCover, preview30s)))
+        assertEquals("Valid full-length original artist match must be accepted", validMatch, DjChoice.standIn(wanted, listOf(badCover, preview30s, validMatch)))
+    }
+
+    @Test
+    fun twoPhaseTimeoutsSeparateExtractionFromPostFirstByteTransferStall() = runBlocking {
+        // 1. Extraction takes 180ms (longer than transferStallMs=80ms) before first byte arrives -> MUST NOT falsely kill!
+        val extractedOk = EngineSongs.fetchWithFailover(
+            extractionTimeoutMs = 500L,
+            transferStallMs = 80L,
+            tryYouTube = { onBytes ->
+                delay(180)
+                onBytes()
+                delay(30)
+                onBytes()
+                "yt-ok"
+            },
+            trySoundCloud = { "sc-should-not-run" },
+        )
+        assertEquals("Slow extraction within extractionTimeoutMs must not be falsely killed", "yt-ok", extractedOk)
+
+        // 2. First byte arrives quickly, then transfer stalls completely past transferStallMs -> MUST fail over!
+        val stalledAfterBytes = EngineSongs.fetchWithFailover(
+            extractionTimeoutMs = 500L,
+            transferStallMs = 80L,
+            tryYouTube = { onBytes ->
+                delay(20)
+                onBytes()
+                delay(5_000)
+                "never"
+            },
+            trySoundCloud = { "sc-failover" },
+        )
+        assertEquals("Post-first-byte transfer stall must fail over to SoundCloud", "sc-failover", stalledAfterBytes)
+
+        // 3. Default timeout constants reflect 25s extraction + 10s transfer stall
+        assertEquals(25_000L, EngineSongs.YT_EXTRACTION_TIMEOUT_MS)
+        assertEquals(10_000L, EngineSongs.YT_TRANSFER_STALL_MS)
+    }
+
+    @Test
+    fun botCheckClientsAndPoTokenFormattingAvoidDeprecatedAndroidVr() {
+        val loggedOut = com.klipzu.app.engine.BotCheck.buildExtractorArgs(hasCookies = false, poTokenSuffix = null)
+        assertFalse("Must not hardcode deprecated android_vr", loggedOut.contains("android_vr"))
+        assertTrue(loggedOut.contains("tv_samsung"))
+        assertTrue(loggedOut.contains("visionos"))
+        assertTrue(loggedOut.contains("web_safari"))
+
+        val poSuffix = com.klipzu.app.engine.YoutubePoTokenProvider.formatExtractorArg("abc123", "vd999")
+        assertEquals("po_token=web.gvs+abc123;visitor_data=vd999", poSuffix)
+        val withPo = com.klipzu.app.engine.BotCheck.buildExtractorArgs(hasCookies = false, poTokenSuffix = poSuffix)
+        assertTrue(withPo.endsWith(";po_token=web.gvs+abc123;visitor_data=vd999"))
+
+        val signedIn = com.klipzu.app.engine.BotCheck.buildExtractorArgs(hasCookies = true, poTokenSuffix = poSuffix)
+        assertTrue(signedIn.contains("tv_downgraded"))
     }
 
     @Test
