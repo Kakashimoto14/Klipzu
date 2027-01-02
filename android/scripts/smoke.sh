@@ -237,10 +237,10 @@ live_dj() {
   adb shell am start -W -n $PKG/.ui.MainActivity; $UI wait "Stop the DJ" 20 || { $UI texts; echo "no DJ bar on Home"; return 1; }
   sleep 6; $UI shot dj-home
   adb shell dumpsys media_session | grep -A12 "dj-studio" | grep -q "state=PLAYING\|state=3" || { adb shell dumpsys media_session | grep -A12 "dj-studio"; echo "the DJ stopped on Home"; return 1; }
-  adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 20 || return 1
+  adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Auto-Mix" 20 || return 1
   # Your own hands: a trick, and a record pulled back so the next song starts.
-  $UI tap "Tricks" && $UI tap "Bass drop" && sleep 1 && $UI shot dj-tricks && sleep 6 && $UI tap "Backspin" || { $UI texts; return 1; }
-  sleep 5; $UI tap "Sound" && $UI shot dj-sound && $UI tap "Pads" && sleep 1 && $UI shot dj-pads && $UI tap "Mic" && sleep 1 && $UI shot dj-voices || return 1
+  $UI tap "Remix" && $UI tap "Bass drop" && sleep 1 && $UI shot dj-tricks && sleep 6 && $UI tap "Backspin" || { $UI texts; return 1; }
+  sleep 5; $UI tap "FX" && $UI shot dj-sound && $UI tap "Pads" && sleep 1 && $UI shot dj-pads && $UI tap "DJ Studio" && sleep 1 && $UI shot dj-voices || return 1
   adb logcat -d -s KlipzuDj | grep -q "ending SPIN" || { echo "the backspin did nothing"; return 1; }
   local mix; mix=$(adb shell "ls -t /sdcard/Music/Klipzu/ | grep 'DJ Mix' | head -1" | tr -d '\r')
   adb pull "/sdcard/Music/Klipzu/$mix" /tmp/dj/live.m4a && python3 android/scripts/dj_check.py sound /tmp/dj/live.m4a

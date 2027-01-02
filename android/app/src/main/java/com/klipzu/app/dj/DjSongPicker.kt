@@ -558,7 +558,11 @@ private fun UnifiedOnlineResults(
         fun add(more: List<DjSong>) {
             collected.addAll(more)
             val dedup = collected.distinctBy { it.url }
-            found = DjChoice.rankSearchResults(words, dedup, limit = 20).ifEmpty { null }
+            found = if (DjChoice.classifyIntent(words) == DjChoice.QueryIntent.SPECIFIC_SONG_OR_ARTIST) {
+                DjChoice.rankSearchResults(words, dedup, limit = 15)
+            } else {
+                dedup.take(20)
+            }.ifEmpty { null }
         }
         try {
             add(online.search(words, video, ::add))
