@@ -378,7 +378,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
                 Engine.collectionLimit = s.maxCollection
                 val media = try {
-                    Engine.analyze(targetUrl, s.allowHdr, s.preferH264, s.secureDns)
+                    com.klipzu.app.engine.UniversalLinkResolver.resolve(getApplication(), targetUrl, s) { note ->
+                        if (note != null) _state.update { it.copy(loadingNote = note) }
+                    }
                 } catch (e: EngineException) {
                     // The site may have changed: get the newest engine (at most hourly) and try once more.
                     // yt-dlp's answers to YouTube's bot check change often, so that's worth an update too, but less often.
@@ -412,22 +414,19 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 val raw = (t as? EngineException)?.raw
                 val note = (t as? EngineException)?.note
                 val kind = Errors.classify(raw)
-                val browserHelps = Errors.browserMayHelp(raw)
+                val authRequired = com.klipzu.app.engine.UniversalLinkResolver.requiresVisibleBrowser(kind, raw)
                 Engine.backoff.failed(link, kind)
                 Diagnostics.log("lookup", "${Redact.link(link)} — ${Errors.detail(raw, note) ?: t.message}")
                 _state.update {
                     it.copy(
                         loading = false, loadingNote = null, error = t.message ?: str(R.string.err_generic), errorKind = kind,
-                        errorDetail = Errors.detail(raw, note)?.let(Redact::text), canTryBrowser = kind != ErrorKind.DRM && (browserHelps || raw != null),
+                        errorDetail = Errors.detail(raw, note)?.let(Redact::text),
+                        canTryBrowser = kind != ErrorKind.DRM && (authRequired || Errors.browserMayHelp(raw)),
                         signInSite = Engine.siteKey(link)?.takeIf { Errors.signInMayHelp(raw) && !SiteCookies.isSignedIn(link) },
                     )
                 }
-                // Sites that refuse apps but work in a browser: go straight to browser mode, like Snaptube.
-                // That includes "log in" answers, because most of those posts are public and open there
-                // without an account. Private and age-restricted ones don't.
-                // Facebook has a native yt-dlp extractor and should stay in the normal download flow.
-                // Keep Browser Mode available through the error card, but never launch it automatically.
-                if (!auto && browserHelps && kind !in NEEDS_ACCOUNT && kind != ErrorKind.DRM && Engine.siteKey(link) != "facebook.com") {
+                // Tier 4 (Strict Last Resort): never pop open Browser Mode automatically unless a genuine auth/login wall requires it.
+                if (!auto && authRequired && kind != ErrorKind.DRM && Engine.siteKey(link) != "facebook.com") {
                     _openBrowser.tryEmit(link)
                 }
             }

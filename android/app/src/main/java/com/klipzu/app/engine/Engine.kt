@@ -136,12 +136,14 @@ object Engine {
         }
     }
 
-    private fun askTheOtherWay(request: YoutubeDLRequest) {
+    private suspend fun askTheOtherWay(request: YoutubeDLRequest) {
         request.addOption("--js-runtimes", "quickjs:${File(appContext.applicationInfo.nativeLibraryDir, "libqjs.so").absolutePath}")
         val hasCookies = request.hasOption("--cookies")
-        val poSuffix = if (!hasCookies) YoutubePoTokenProvider.cachedExtractorArg() else null
-        if (!hasCookies && poSuffix == null) {
-            YoutubePoTokenProvider.warmUp(appContext)
+        val poSuffix = if (!hasCookies) {
+            YoutubePoTokenProvider.cachedExtractorArg()
+                ?: YoutubePoTokenProvider.ensureTokens(appContext, timeoutMs = 4_000L)
+        } else {
+            null
         }
         request.addOption("--extractor-args", BotCheck.buildExtractorArgs(hasCookies, poSuffix))
         if (hasCookies) return
@@ -863,6 +865,9 @@ object Engine {
                     addOption("-f", format)
                     addOption("-o", File(outDir, "sound.%(ext)s").absolutePath)
                     addOption("--no-mtime")
+                    addOption("--force-ipv4")
+                    addOption("--concurrent-fragments", "4")
+                    addOption("--http-chunk-size", "10M")
                 }
                 return try {
                     exec(request, processId, onProgress)
@@ -1005,17 +1010,43 @@ object Engine {
     }
 
     /**
+     * Resolves a direct progressive audio stream URL in <1s via native Kotlin InnerTube (YouTube) or
+     * SoundCloud v2 API without booting Python/yt-dlp. Returns null when yt-dlp fallback is needed.
+     */
+    suspend fun quickAudioStream(url: String, secureDns: Boolean): SongQuick.Sound? {
+        val isSoundCloud = url.contains("soundcloud.com", ignoreCase = true)
+        return quickly(if (isSoundCloud) "SoundCloud stream" else "YouTube stream", secureDns) {
+            if (isSoundCloud) {
+                songs.soundCloudSound(url)
+            } else {
+                val info = withContext(Dispatchers.IO) {
+                    if (YouTubeQuick.videoId(url) == null || dnsFor(url, secureDns) == Dns.ALWAYS) null
+                    else quick.lookup(url, audioOnly = true)
+                } ?: throw java.io.IOException("no fast YouTube audio stream")
+                SongQuick.soundOf(info) ?: throw java.io.IOException("no playable audio format")
+            }
+        }
+    }
+
+    /**
      * Saves a song's sound into [dir] without yt-dlp. [infoFile] is the lookup of a YouTube video, null for a song
      * from [searchSoundCloud]. Null when yt-dlp should do it.
      */
-    suspend fun quickSound(url: String, infoFile: String?, dir: File, secureDns: Boolean, onProgress: (Int) -> Unit): File? {
+    suspend fun quickSound(
+        url: String,
+        infoFile: String?,
+        dir: File,
+        secureDns: Boolean,
+        onProgress: (Int) -> Unit,
+        onBytes: (Long) -> Unit = {},
+    ): File? {
         val soundcloud = infoFile == null
         return quickly(if (soundcloud) "SoundCloud song" else "YouTube song", secureDns) {
             val sound = if (soundcloud) songs.soundCloudSound(url) else withContext(Dispatchers.IO) {
                 SongQuick.soundOf(json.parseToJsonElement(File(infoFile!!).readText()).jsonObject)
             } ?: throw java.io.IOException("no sound on its own")
             val raw = File(dir, "raw.${sound.ext}")
-            songs.save(sound, raw, onProgress)
+            songs.save(sound, raw, onBytes, onProgress)
             if (!sound.pieces || sound.ext == "mp3") raw else withContext(Dispatchers.IO) {
                 // Pieces put together play, but can't be moved through: one proper file, with the same sound.
                 File(dir, "song.m4a").also {

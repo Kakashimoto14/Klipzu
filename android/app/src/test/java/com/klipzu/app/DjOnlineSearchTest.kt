@@ -315,8 +315,9 @@ class DjOnlineSearchTest {
         )
         assertEquals("Post-first-byte transfer stall must fail over to SoundCloud", "sc-failover", stalledAfterBytes)
 
-        // 3. Default timeout constants reflect 25s extraction + 10s transfer stall
-        assertEquals(25_000L, EngineSongs.YT_EXTRACTION_TIMEOUT_MS)
+        // 3. Default timeout constants reflect 6s Tier-1 fast resolve + 15s Tier-2 extraction + 10s transfer stall
+        assertEquals(6_000L, EngineSongs.FAST_RESOLVE_TIMEOUT_MS)
+        assertEquals(15_000L, EngineSongs.YT_EXTRACTION_TIMEOUT_MS)
         assertEquals(10_000L, EngineSongs.YT_TRANSFER_STALL_MS)
     }
 

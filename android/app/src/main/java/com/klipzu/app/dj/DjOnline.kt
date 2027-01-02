@@ -33,6 +33,7 @@ import java.util.PriorityQueue
 import kotlin.math.abs
 
 /** A song or video found online. */
+@androidx.compose.runtime.Immutable
 data class DjSong(
     val url: String,
     val title: String,
@@ -162,13 +163,20 @@ object DjChoice {
      * partial artist-name prefixes in "Artist - Other Song" titles (e.g. "Alice Merton - No Roots" for "Alice"),
      * covers/karaoke/slowed, and >9 min compilation mixes.
      */
+    private val PARENS_RE = Regex("\\s*[\\(\\[].*?[\\)\\]]")
+    private val MULTI_SPACE_RE = Regex("\\s+")
+    private val DASH_SPLIT_RE = Regex("\\s+[-–—|]\\s+")
+    private val FEAT_RE = Regex("\\b(feat\\.?|ft\\.?)\\b", RegexOption.IGNORE_CASE)
+    private val NOISE_TAG_RE = Regex("[\\[(][^\\])]*(official|video|audio|lyric|visuali[sz]er|hd|hq|4k|mv)[^\\])]*[\\])]")
+    private val NON_WORD_RE = Regex("[^\\p{L}\\p{N}]+")
+
     fun relevanceScore(song: DjSong, wish: String): Float {
         val trimmedWish = wish.trim().lowercase()
         val want = words(wish)
         if (want.isEmpty()) return quality(song, wish)
         val cleanTitle = song.title
-            .replace(Regex("\\s*[\\(\\[].*?[\\)\\]]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(PARENS_RE, " ")
+            .replace(MULTI_SPACE_RE, " ")
             .trim()
             .lowercase()
         val artistClean = song.artist.orEmpty().trim().lowercase()
@@ -176,7 +184,7 @@ object DjChoice {
 
         // Split "Artist - Song Title" YouTube-style titles so "Alice Merton - No Roots" is recognized as
         // a partial artist prefix rather than a starts-with song title match for "Alice".
-        val dashParts = cleanTitle.split(Regex("\\s+[-–—|]\\s+"), limit = 2)
+        val dashParts = cleanTitle.split(DASH_SPLIT_RE, limit = 2)
         val hasArtistPrefix = dashParts.size == 2 && (
             artistWords.isNotEmpty() && words(dashParts[0]).any { it in artistWords } ||
                 words(dashParts[0]).size in 1..4 && words(dashParts[1]).isNotEmpty()
@@ -283,8 +291,8 @@ object DjChoice {
             if (tokenOverlap(wantArtist, candAll) < 0.72f) return false
         } else {
             // Even when artist is unknown, reject mismatched "(feat. X)" covers when wanted had no feat.
-            val candHasFeat = Regex("\\b(feat\\.?|ft\\.?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(candidate.title)
-            val wantHasFeat = Regex("\\b(feat\\.?|ft\\.?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(wanted.title)
+            val candHasFeat = FEAT_RE.containsMatchIn(candidate.title)
+            val wantHasFeat = FEAT_RE.containsMatchIn(wanted.title)
             if (candHasFeat && !wantHasFeat) return false
         }
         return true
@@ -343,8 +351,8 @@ object DjChoice {
 
     /** The words that name a song, without "official video" and the like. */
     fun words(title: String): Set<String> =
-        title.lowercase().replace(Regex("[\\[(][^\\])]*(official|video|audio|lyric|visuali[sz]er|hd|hq|4k|mv)[^\\])]*[\\])]"), " ")
-            .split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() && it !in filler }.toSet()
+        title.lowercase().replace(NOISE_TAG_RE, " ")
+            .split(NON_WORD_RE).filter { it.isNotEmpty() && it !in filler }.toSet()
 
     private val filler = setOf("official", "video", "audio", "lyrics", "lyric", "music", "mv", "hd", "hq", "4k", "ft", "feat", "the", "a", "and", "visualizer")
 
@@ -409,7 +417,15 @@ interface SongSource {
     /** Gets the song into [dir]. [onProgress] gets 0..100. */
     suspend fun fetch(song: DjSong, video: Boolean, dir: File, onProgress: (Int) -> Unit): Got
 
+    /**
+     * Resolves a direct progressive audio URL for Deck A Play-While-Caching (`Media3 CacheDataSource`)
+     * in < 1s without downloading the whole file first. Returns null to fall back to full [fetch].
+     */
+    suspend fun resolveDirectStream(song: DjSong, video: Boolean): StreamTarget? = null
+
     class Got(val file: File, val title: String, val artist: String?)
+
+    class StreamTarget(val url: String, val cacheKey: String, val title: String, val artist: String?)
 }
 
 /**
@@ -593,6 +609,31 @@ class EngineSongs(private val context: Context) : SongSource {
     override val youTubeRests get() = youTube.resting
     override val youTubeBotGated get() = botGated
 
+    override suspend fun resolveDirectStream(song: DjSong, video: Boolean): SongSource.StreamTarget? {
+        if (video || song.site == DjSong.Site.LINK) return null
+        val s = settings.current()
+        if (s.wifiOnly && !Downloads.unmetered.value) return null
+        val cacheKey = DjStreamCache.cacheKey(song.url, false)
+        // Only resolve YouTube or SoundCloud direct progressive streams in < 6s (zero Python boot).
+        val targetUrl = when (song.site) {
+            DjSong.Site.SOUNDCLOUD -> song.url
+            DjSong.Site.YOUTUBE -> if (youTube.resting || botGated) return null else song.url
+            DjSong.Site.NAMED -> return null
+            DjSong.Site.LINK -> return null
+        }
+        val sound = withTimeoutOrNull(FAST_RESOLVE_TIMEOUT_MS) {
+            Engine.quickAudioStream(targetUrl, s.secureDns)
+        } ?: return null
+        // Progressive single-file streams (M4A / Opus / MP3 / MP4-18) play immediately via Media3 CacheDataSource.
+        if (sound.pieces) return null
+        return SongSource.StreamTarget(
+            url = sound.url,
+            cacheKey = cacheKey,
+            title = song.title,
+            artist = song.artist,
+        )
+    }
+
     /** Gets [song] and keeps it as [wanted], so it's found again the next time. */
     private suspend fun get(song: DjSong, video: Boolean, dir: File, dns: Boolean, wanted: DjSong, onProgress: (Int) -> Unit): SongSource.Got {
         val id = "dj-${song.url.hashCode()}-${System.nanoTime()}"
@@ -632,13 +673,15 @@ class EngineSongs(private val context: Context) : SongSource {
         private val youTube = SiteRest()
         @Volatile private var botGated = false
         private const val SEARCH_MS = 20_000L
+        /** Tier-1 native Kotlin fast stream resolution budget (6s). */
+        const val FAST_RESOLVE_TIMEOUT_MS = 6_000L
         /**
          * DJ audio stream selector: prefers fast m4a/opus audio-only, falling back cleanly to
          * progressive mp4 format 18 (AAC audio) or any playable stream with audio when YouTube hides DASH.
          */
         const val DJ_AUDIO_FORMAT = "bestaudio[ext=m4a]/bestaudio[acodec!=none]/18/best[acodec!=none]"
-        /** Phase 1 (Extraction): allow up to 25s for yt-dlp Python startup + metadata/stream URL resolution. */
-        const val YT_EXTRACTION_TIMEOUT_MS = 25_000L
+        /** Phase 1 (Tier-2 Extraction): allow up to 15s for yt-dlp stream URL resolution + first byte. */
+        const val YT_EXTRACTION_TIMEOUT_MS = 15_000L
         /** Phase 2 (Transfer stall): abort only if 0 bytes/sec persists for 10s AFTER the first media byte arrives. */
         const val YT_TRANSFER_STALL_MS = 10_000L
         /** Backwards-compatible alias kept for callers/tests. */
@@ -986,29 +1029,73 @@ class DjOnline(
         priority: Int,
     ): DjTrack {
         val isYouTube = song.site == DjSong.Site.YOUTUBE || (song.site == DjSong.Site.NAMED && !source.youTubeRests)
-        return gate.withPermit(priority, isYouTube) {
-            fetchNow(song, video, onProgress, onStage, fromSet)
+        val began = SystemClock.elapsedRealtime()
+        // Release SequentialDownloadGate immediately after network transfer finishes so Deck B prefetches while Deck A analyzes beats.
+        val (got, wasSaved) = gate.withPermit(priority, isYouTube) {
+            downloadOnly(song, video, onProgress, onStage)
         }
+        return finishFetch(song, video, got, wasSaved, fromSet, began, onStage)
     }
 
-    private suspend fun fetchNow(
+    private suspend fun fetchUngated(song: DjSong, video: Boolean, fromSet: Boolean): DjTrack {
+        val began = SystemClock.elapsedRealtime()
+        val (got, wasSaved) = downloadOnly(song, video, {}, {})
+        return finishFetch(song, video, got, wasSaved, fromSet, began) {}
+    }
+
+    private suspend fun finishFetch(
+        song: DjSong,
+        video: Boolean,
+        got: SongSource.Got,
+        wasSaved: Boolean,
+        fromSet: Boolean,
+        began: Long,
+        onStage: (FetchStage) -> Unit,
+    ): DjTrack {
+        val uri = Uri.fromFile(got.file)
+        val there = SystemClock.elapsedRealtime()
+        onStage(FetchStage.ANALYZING_BEATS)
+        val first = if (fromSet && starting) glance(uri) else null
+        val info = first?.first ?: listen(uri) ?: run {
+            withContext(Dispatchers.IO) { got.file.delete() }
+            error(app.getString(R.string.dj_song_failed))
+        }
+        // Some sites only hand out the first half minute.
+        if (first?.second != false && song.seconds > 60 && info.peaks.size / TrackInfo.PEAKS_PER_SECOND < song.seconds * 0.6) {
+            withContext(Dispatchers.IO) { got.file.delete() }
+            error(app.getString(R.string.dj_song_failed))
+        }
+        // The microphone of a phone doesn't hear the bass. Someone's own choice is played whatever it sounds like.
+        if (fromSet && !song.studio && song.site != DjSong.Site.LINK && info.thin && !DjChoice.wantsFilmed(playing.orEmpty()) && DjStyle.of(song.title, song.artist, playing, null).loud) {
+            Log.i("KlipzuDj", "sounds like a phone recording: bass at ${info.depth} dB")
+            error(app.getString(R.string.dj_song_failed))
+        }
+        Log.i("KlipzuDj", "got a song from ${song.site} in ${there - began} ms${if (wasSaved) " (saved before)" else ""}, listened for ${SystemClock.elapsedRealtime() - there} ms")
+        tidy()
+        onStage(FetchStage.READY)
+        return DjTrack(uri, got.title, got.artist, video, info, fromSet, glance = first?.second == false)
+    }
+
+    private suspend fun downloadOnly(
         song: DjSong,
         video: Boolean,
         onProgress: (Int) -> Unit,
         onStage: (FetchStage) -> Unit = {},
-        fromSet: Boolean,
-    ): DjTrack {
-        val began = SystemClock.elapsedRealtime()
+    ): Pair<SongSource.Got, Boolean> {
         onStage(FetchStage.FETCHING_STREAM)
         val saved = withContext(Dispatchers.IO) {
             dir.mkdirs()
             savedFile(song, video)
                 ?.also { it.setLastModified(System.currentTimeMillis()) }
         }
-        val got = saved?.let {
+        if (saved != null) {
             onProgress(100)
-            SongSource.Got(it, song.title, song.artist)
-        } ?: if (song.site == DjSong.Site.YOUTUBE && !video && (ytExtractionMs > 0L || ytTransferStallMs > 0L)) {
+            return SongSource.Got(saved, song.title, song.artist) to true
+        }
+        // EngineSongs already runs two-phase fetchWithFailover (YouTube -> SoundCloud) internally;
+        // do NOT wrap it in an identical outer timeout that would kill SoundCloud failover mid-flight.
+        val needsOuterGuard = source !is EngineSongs && song.site == DjSong.Site.YOUTUBE && !video && (ytExtractionMs > 0L || ytTransferStallMs > 0L)
+        val got = if (needsOuterGuard) {
             coroutineScope {
                 val firstByte = CompletableDeferred<Unit>()
                 val lastByteAt = java.util.concurrent.atomic.AtomicLong(0L)
@@ -1067,28 +1154,7 @@ class DjOnline(
                 }
             }
         }
-        val uri = Uri.fromFile(got.file)
-        val there = SystemClock.elapsedRealtime()
-        onStage(FetchStage.ANALYZING_BEATS)
-        val first = if (fromSet && starting) glance(uri) else null
-        val info = first?.first ?: listen(uri) ?: run {
-            withContext(Dispatchers.IO) { got.file.delete() }
-            error(app.getString(R.string.dj_song_failed))
-        }
-        // Some sites only hand out the first half minute.
-        if (first?.second != false && song.seconds > 60 && info.peaks.size / TrackInfo.PEAKS_PER_SECOND < song.seconds * 0.6) {
-            withContext(Dispatchers.IO) { got.file.delete() }
-            error(app.getString(R.string.dj_song_failed))
-        }
-        // The microphone of a phone doesn't hear the bass. Someone's own choice is played whatever it sounds like.
-        if (fromSet && !song.studio && song.site != DjSong.Site.LINK && info.thin && !DjChoice.wantsFilmed(playing.orEmpty()) && DjStyle.of(song.title, song.artist, playing, null).loud) {
-            Log.i("KlipzuDj", "sounds like a phone recording: bass at ${info.depth} dB")
-            error(app.getString(R.string.dj_song_failed))
-        }
-        Log.i("KlipzuDj", "got a song from ${song.site} in ${there - began} ms${if (saved != null) " (saved before)" else ""}, listened for ${SystemClock.elapsedRealtime() - there} ms")
-        tidy()
-        onStage(FetchStage.READY)
-        return DjTrack(uri, got.title, got.artist, video, info, fromSet, glance = first?.second == false)
+        return got to false
     }
 
     private fun savedFile(song: DjSong, video: Boolean): File? =
@@ -1102,6 +1168,31 @@ class DjOnline(
         val priority = if (d === mixer.a) SequentialDownloadGate.PRIORITY_DECK_A else SequentialDownloadGate.PRIORITY_DECK_B
         d.fetching = scope.launch {
             try {
+                // Fast Deck A Play-While-Caching path: start playing within 1-2s via Media3 CacheDataSource
+                // while bytes stream into local 500MB LRU SimpleCache and beat analysis runs asynchronously.
+                if (d === mixer.a && !video) {
+                    val existing = withContext(Dispatchers.IO) { savedFile(song, false) }
+                    if (existing == null) {
+                        c.stage = FetchStage.FETCHING_STREAM
+                        val stream = runCatching { source.resolveDirectStream(song, false) }.getOrNull()
+                        if (stream != null && d.coming === c) {
+                            c.stage = FetchStage.READY
+                            c.percent = 100
+                            d.coming = null
+                            val track = DjTrack(
+                                uri = Uri.parse(stream.url),
+                                title = stream.title,
+                                artist = stream.artist,
+                                isVideo = false,
+                                info = null,
+                                fromSet = false,
+                                cacheKey = stream.cacheKey,
+                            )
+                            mixer.load(d, track)
+                            return@launch
+                        }
+                    }
+                }
                 val track = fetch(song, video, { c.percent = it }, { c.stage = it }, false, priority)
                 if (d.coming === c) { d.coming = null; mixer.load(d, track) }
             } catch (e: Exception) {
@@ -1394,7 +1485,7 @@ class DjOnline(
                 val again = (here.firstOrNull { it.second !in waiting } ?: here.firstOrNull())?.first
                 if (again != null) try {
                     // Not in line behind downloads that may never finish, and without listening to it once more.
-                    val track = played[again.url] ?: fetchNow(again, video, {}, {}, true)
+                    val track = played[again.url] ?: fetchUngated(again, video, true)
                     good.removeAll { it.url == again.url }
                     good += again
                     if (mixer.runningOut) { mixer.queue += track; Log.i("KlipzuDj", "a song again, for lack of others") }

@@ -62,9 +62,12 @@ class SongQuick(
     /** A song's sound on the internet. */
     class Sound(val url: String, val ext: String, val pieces: Boolean, val agent: String = UA)
 
-    private val http = OkHttpClient.Builder().dns(dns)
-        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 })
-        .connectTimeout(6, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()
+    private val http = com.klipzu.app.net.NetClient.newBuilder()
+        .dns(com.klipzu.app.net.NetClient.ipv4FirstDns(dns))
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
 
     /** For asking again next to a request that hangs: shares no connection with [http]. */
     private val fresh = http.newBuilder().connectionPool(ConnectionPool()).protocols(listOf(Protocol.HTTP_1_1)).build()
@@ -314,7 +317,12 @@ class SongQuick(
 
     private fun tracks(answer: JsonObject): List<SearchVideo> {
         val songs = (answer["collection"] as? JsonArray ?: throw IOException("no songs in the answer")).filterIsInstance<JsonObject>()
-        return songs.filter { it.str("policy") !in setOf("SNIP", "BLOCK") && stream(it) != null }.mapNotNull { s ->
+        return songs.filter { s ->
+            val durMs = s.str("duration")?.toDoubleOrNull()
+            s.str("policy") !in setOf("SNIP", "BLOCK") &&
+                (durMs == null || durMs >= 75_000.0) &&
+                stream(s) != null
+        }.mapNotNull { s ->
             val id = s.str("id") ?: return@mapNotNull null
             SearchVideo(
                 id, s.str("title") ?: return@mapNotNull null, s.str("uri") ?: "https://api.soundcloud.com/tracks/$id",
@@ -382,12 +390,41 @@ class SongQuick(
     }
 
     /** Saves [sound] to [file], several pieces at a time. [onProgress] gets 0..100. */
-    suspend fun save(sound: Sound, file: File, onProgress: (Int) -> Unit) = withContext(Dispatchers.IO) {
-        if (sound.pieces) savePieces(sound, file, onProgress) else saveFile(sound, file, onProgress)
+    suspend fun save(sound: Sound, file: File, onProgress: (Int) -> Unit) =
+        save(sound, file, {}, onProgress)
+
+    /** Saves [sound] to [file], several pieces at a time. [onBytes] fires on every read chunk; [onProgress] gets 0..100. */
+    suspend fun save(sound: Sound, file: File, onBytes: (Long) -> Unit, onProgress: (Int) -> Unit) = withContext(Dispatchers.IO) {
+        if (sound.pieces) savePieces(sound, file, onProgress, onBytes) else saveFile(sound, file, onProgress, onBytes)
     }
 
-    private suspend fun part(url: String, agent: String, from: Long, to: Long): Answer =
-        patiently { ask(get(url, agent).header("Range", "bytes=$from-$to").build()) }
+    private suspend fun partStream(url: String, agent: String, from: Long, to: Long, out: RandomAccessFile, onChunk: (Int) -> Unit): Long =
+        patiently {
+            val (call, resp) = askResponse(get(url, agent).header("Range", "bytes=$from-$to").build())
+            val expected = to - from + 1
+            var copied = 0L
+            try {
+                resp.use { r ->
+                    val input = r.body?.byteStream() ?: throw IOException("empty range body")
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        synchronized(out) {
+                            out.seek(from + copied)
+                            out.write(buf, 0, n)
+                        }
+                        copied += n
+                        onChunk(n)
+                    }
+                }
+            } catch (e: IOException) {
+                call.cancel()
+                throw e
+            }
+            if (copied != expected) throw IOException("a piece came incomplete ($copied/$expected)")
+            copied
+        }
 
     /** Phones lose connections all the time: tries again before giving up. A refusal is final. */
     private suspend fun <T> patiently(what: suspend () -> T): T {
@@ -405,10 +442,9 @@ class SongQuick(
     }
 
     @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
-    private suspend fun saveFile(sound: Sound, file: File, onProgress: (Int) -> Unit) {
+    private suspend fun saveFile(sound: Sound, file: File, onProgress: (Int) -> Unit, onBytes: (Long) -> Unit) {
         RandomAccessFile(file, "rw").use { out ->
             out.setLength(0)
-            fun write(at: Long, bytes: ByteArray) = synchronized(out) { out.seek(at); out.write(bytes) }
             val (firstCall, firstResp) = patiently {
                 askResponse(get(sound.url, sound.agent).header("Range", "bytes=0-${PIECE - 1}").build())
             }
@@ -426,8 +462,9 @@ class SongQuick(
                     firstCode = resp.code
                     totalFromRange = resp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
                     val contentLength = resp.body?.contentLength() ?: -1L
+                    val expectedTotal = if (totalFromRange > 0) totalFromRange else contentLength
                     val input = resp.body?.byteStream() ?: throw IOException("empty response")
-                    val buf = ByteArray(64 * 1024)
+                    val buf = ByteArray(32 * 1024)
                     var lastPct = -1
                     while (true) {
                         val n = input.read(buf)
@@ -437,12 +474,15 @@ class SongQuick(
                             out.write(buf, 0, n)
                         }
                         firstLen += n
-                        if (firstCode != 206 && contentLength > 0) {
-                            val pct = ((firstLen * 100L) / contentLength).toInt().coerceIn(0, 99)
-                            if (pct != lastPct) {
-                                lastPct = pct
-                                onProgress(pct)
-                            }
+                        onBytes(firstLen)
+                        val pct = if (expectedTotal > 0) {
+                            ((firstLen * 100L) / expectedTotal).toInt().coerceIn(1, 99)
+                        } else {
+                            1
+                        }
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            onProgress(pct)
                         }
                     }
                 }
@@ -461,27 +501,37 @@ class SongQuick(
             }
             val total = totalFromRange.takeIf { it > 0 } ?: throw IOException("unknown size")
             val done = AtomicLong(firstLen)
-            onProgress((done.get() * 100 / total).toInt().coerceIn(0, 100))
+            val lastEmittedPct = AtomicInteger((firstLen * 100 / total).toInt().coerceIn(1, 100))
+            onProgress(lastEmittedPct.get())
             if (firstLen < total) {
                 atOnce((firstLen until total step PIECE).toList()) { from ->
                     val to = minOf(from + PIECE, total) - 1
-                    val got = part(sound.url, sound.agent, from, to).bytes
-                    if (got.size.toLong() != to - from + 1) throw IOException("a piece came incomplete")
-                    write(from, got)
-                    onProgress((done.addAndGet(got.size.toLong()) * 100 / total).toInt().coerceIn(0, 100))
+                    partStream(sound.url, sound.agent, from, to, out) { n ->
+                        val soFar = done.addAndGet(n.toLong())
+                        onBytes(soFar)
+                        val pct = (soFar * 100 / total).toInt().coerceIn(1, 100)
+                        if (pct > lastEmittedPct.get()) {
+                            lastEmittedPct.set(pct)
+                            onProgress(pct)
+                        }
+                    }
                 }
             }
+            onProgress(100)
         }
     }
 
-    private suspend fun savePieces(sound: Sound, file: File, onProgress: (Int) -> Unit) {
+    private suspend fun savePieces(sound: Sound, file: File, onProgress: (Int) -> Unit, onBytes: (Long) -> Unit) {
         val list = pieces(text(get(sound.url, sound.agent).build()), sound.url)
         val done = AtomicLong()
+        val bytesDone = AtomicLong()
         val dir = File(file.path + ".pieces").apply { mkdirs() }
         try {
             atOnce(list.indices.toList()) { i ->
-                File(dir, "$i").writeBytes(patiently { ask(get(list[i], sound.agent).build()) }.bytes)
-                onProgress((done.incrementAndGet() * 100 / list.size).toInt())
+                val data = patiently { ask(get(list[i], sound.agent).build()) }.bytes
+                File(dir, "$i").writeBytes(data)
+                onBytes(bytesDone.addAndGet(data.size.toLong()))
+                onProgress((done.incrementAndGet() * 100 / list.size).toInt().coerceIn(1, 100))
             }
             file.outputStream().use { out -> for (i in list.indices) File(dir, "$i").inputStream().use { it.copyTo(out) } }
         } finally {
@@ -503,7 +553,7 @@ class SongQuick(
         private const val AGAIN_MS = 1_200L
         private const val ANSWER_MS = 8_000L
         private const val PIECE = 512L * 1024
-        private const val AT_ONCE = 6
+        private const val AT_ONCE = 4
         private val SCRIPT = Regex("<script[^>]+src=\"([^\"]+)\"")
         private val KEY = Regex("client_id\\s*:\\s*\"([0-9a-zA-Z]{32})\"")
         private val TRACK = Regex("/tracks/(?:soundcloud(?:%3A|:)tracks(?:%3A|:))?(\\d+)")
@@ -517,17 +567,56 @@ class SongQuick(
             return (header + list.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }).map { base.resolve(it).toString() }
         }
 
-        /** The sound to take from yt-dlp's info JSON (or [YouTubeQuick]'s): AAC in the original language, preferably one file. */
+        /**
+         * Picks the fastest playable audio stream from yt-dlp / [YouTubeQuick] info JSON:
+         * 1. Direct DASH M4A (mp4a, itag 140)
+         * 2. Direct DASH Opus/WebM (opus, itag 251/250/249 — natively decoded by Media3/MediaCodec)
+         * 3. Direct HLS AAC (m3u8_native, 234/233)
+         * 4. Progressive MP4 with AAC audio (itag 18) when DASH audio is hidden
+         */
         fun soundOf(info: JsonObject): Sound? {
-            val all = (info["formats"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty().filter {
-                it.str("vcodec") == "none" && it.str("acodec").orEmpty().startsWith("mp4a") && it.str("url") != null &&
-                    it.str("protocol") in setOf("https", "http", "m3u8_native") && it["has_drm"]?.toString() != "true"
+            val formats = (info["formats"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty().filter {
+                it.str("url") != null &&
+                    it.str("protocol") in setOf("https", "http", "m3u8_native") &&
+                    it["has_drm"]?.toString() != "true"
             }
             fun JsonObject.number(key: String) = str(key)?.toDoubleOrNull() ?: 0.0
-            val best = all.maxWithOrNull(
-                compareBy<JsonObject>({ it.number("language_preference") }, { if (it.str("protocol") == "m3u8_native") 0 else 1 }, { if ("drc" in it.str("format_id").orEmpty()) 0 else 1 }, { it.number("abr") })
+            fun JsonObject.rankTier(): Int {
+                val vcodec = str("vcodec").orEmpty()
+                val acodec = str("acodec").orEmpty()
+                val proto = str("protocol").orEmpty()
+                val fid = str("format_id").orEmpty()
+                val isAudioOnly = vcodec == "none"
+                return when {
+                    isAudioOnly && acodec.startsWith("mp4a") && proto != "m3u8_native" -> 4
+                    isAudioOnly && (acodec.contains("opus", true) || str("ext") == "webm") && proto != "m3u8_native" -> 3
+                    isAudioOnly && acodec.startsWith("mp4a") && proto == "m3u8_native" -> 2
+                    (fid == "18" || (acodec != "none" && acodec.isNotEmpty() && proto != "m3u8_native")) -> 1
+                    else -> 0
+                }
+            }
+            val eligible = formats.filter { it.rankTier() > 0 }
+            val best = eligible.maxWithOrNull(
+                compareBy<JsonObject>(
+                    { it.number("language_preference") },
+                    { it.rankTier() },
+                    { if ("drc" in it.str("format_id").orEmpty()) 0 else 1 },
+                    { it.number("abr").takeIf { v -> v > 0 } ?: it.number("tbr") },
+                ),
             ) ?: return null
-            return Sound(best.str("url")!!, "m4a", best.str("protocol") == "m3u8_native", (best["http_headers"] as? JsonObject)?.str("User-Agent") ?: UA)
+            val acodec = best.str("acodec").orEmpty()
+            val isPieces = best.str("protocol") == "m3u8_native"
+            val ext = when {
+                best.str("vcodec") != "none" -> "mp4"
+                acodec.contains("opus", true) || best.str("ext") == "webm" -> "webm"
+                else -> "m4a"
+            }
+            return Sound(
+                best.str("url")!!,
+                ext,
+                isPieces,
+                (best["http_headers"] as? JsonObject)?.str("User-Agent") ?: UA,
+            )
         }
     }
 }
