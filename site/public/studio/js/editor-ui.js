@@ -58,6 +58,7 @@ export function initEditorUi(engine, callbacks = {}) {
   const mediaBinEl = document.getElementById("editor-media-bin");
   const textTrackEl = document.getElementById("editor-text-track");
   const waveCanvas = document.getElementById("editor-audio-wave");
+  const playheadEl = document.getElementById("timeline-playhead");
   const statusEl = document.getElementById("editor-status");
   const timecodeEl = document.getElementById("editor-timecode");
   const progressEl = document.getElementById("editor-export-progress");
@@ -72,6 +73,12 @@ export function initEditorUi(engine, callbacks = {}) {
 
   function totalDurationMs() {
     return timeline.length ? timeline[timeline.length - 1].timelineEndMs : 0;
+  }
+
+  function updatePlayhead(ms = playheadMs) {
+    if (!playheadEl) return;
+    const px = Math.max(0, Math.round((ms / 1000) * zoomPxPerSec));
+    playheadEl.style.setProperty("--playhead-x", `${px}px`);
   }
 
   function fmtTc(ms) {
@@ -141,7 +148,7 @@ export function initEditorUi(engine, callbacks = {}) {
       const row = document.createElement("div");
       row.className = "bin-item";
       const lbl = document.createElement("span");
-      lbl.textContent = `${c.kind === "photo" ? "🖼" : "🎬"} ${c.name.slice(0, 18)}`;
+      lbl.textContent = `[${c.kind === "photo" ? "IMG" : "VID"}] ${c.name.slice(0, 18)}`;
       const addBtn = document.createElement("button");
       addBtn.type = "button";
       addBtn.className = "dj-pill sm";
@@ -207,6 +214,9 @@ export function initEditorUi(engine, callbacks = {}) {
       const block = document.createElement("div");
       block.className = `tl-clip-block${idx === selectedIdx ? " selected" : ""}${seg.isDrop ? " is-drop" : ""}`;
       block.draggable = true;
+      const widthPx = Math.max(76, Math.round((seg.durationMs / 1000) * zoomPxPerSec));
+      block.style.width = `${widthPx}px`;
+      block.style.flexShrink = "0";
       block.textContent = `${idx + 1}. ${seg.name.slice(0, 14)} (${(seg.durationMs / 1000).toFixed(1)}s)`;
       block.addEventListener("click", () => {
         selectedIdx = idx;
@@ -233,6 +243,7 @@ export function initEditorUi(engine, callbacks = {}) {
         : "Click a clip on the timeline to inspect or split.";
     }
     if (timecodeEl) timecodeEl.textContent = `${fmtTc(playheadMs)} / ${fmtTc(totalDurationMs())}`;
+    updatePlayhead(playheadMs);
     drawAudioWave();
   }
 
@@ -251,7 +262,7 @@ export function initEditorUi(engine, callbacks = {}) {
     const step = w / n;
     for (let i = 0; i < n; i++) {
       const amp = Math.max(wf.low[i], wf.mid[i]) * (h * 0.42);
-      ctx.fillStyle = "rgba(56,189,248,0.65)";
+      ctx.fillStyle = "rgba(0,229,255,0.62)";
       ctx.fillRect(i * step, h / 2 - amp, Math.max(1.5, step - 0.5), amp * 2);
     }
     // Beat & Drop markers
@@ -265,10 +276,20 @@ export function initEditorUi(engine, callbacks = {}) {
     }
     if (analysis.dropMs) {
       const dx = (analysis.dropMs / dur) * w;
-      ctx.fillStyle = "#F59E0B";
+      ctx.fillStyle = "#FFAB00";
       ctx.fillRect(dx - 1, 0, 3, h);
     }
   }
+
+  waveCanvas?.addEventListener("click", (e) => {
+    const dur = totalDurationMs();
+    if (dur <= 0) return;
+    const r = waveCanvas.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+    playheadMs = Math.round(frac * dur);
+    updatePlayhead(playheadMs);
+    drawPreviewAt(playheadMs);
+  });
 
   function drawClipOnCanvas(ctx, clip, localFrac, trans, activeGrade) {
     const w = canvas.width;
@@ -319,12 +340,13 @@ export function initEditorUi(engine, callbacks = {}) {
     const frac = seg ? Math.max(0, Math.min(1, (ms - seg.timelineStartMs) / Math.max(1, seg.durationMs))) : 0.2;
     drawClipOnCanvas(ctx, clip || null, frac, seg?.transition || "none", seg?.grade || grade);
     if (!clip) {
-      ctx.fillStyle = "#8E9CB0";
+      ctx.fillStyle = "#94A3B8";
       ctx.font = "700 18px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText("Add Videos & Photos in Media Bin", canvas.width / 2, canvas.height / 2);
     }
     if (timecodeEl) timecodeEl.textContent = `${fmtTc(ms)} / ${fmtTc(totalDurationMs())}`;
+    updatePlayhead(ms);
   }
 
   // Preview Play/Pause Transport
@@ -332,7 +354,7 @@ export function initEditorUi(engine, callbacks = {}) {
     playing = false;
     if (playRaf) cancelAnimationFrame(playRaf);
     playRaf = null;
-    if (playBtn) playBtn.textContent = "▶ Play";
+    if (playBtn) playBtn.textContent = "Play";
   }
 
   playBtn?.addEventListener("click", () => {
@@ -343,7 +365,7 @@ export function initEditorUi(engine, callbacks = {}) {
     const dur = totalDurationMs();
     if (dur <= 0) return;
     playing = true;
-    playBtn.textContent = "❚❚ Pause";
+    playBtn.textContent = "Pause";
     if (playheadMs >= dur - 100) playheadMs = 0;
     playStartWall = performance.now();
     playStartOffset = playheadMs;
@@ -410,9 +432,9 @@ export function initEditorUi(engine, callbacks = {}) {
     drawAudioWave();
   });
   document.getElementById("tl-zoom")?.addEventListener("input", (e) => {
-    zoomPxPerSec = Number(e.target.value);
-    void zoomPxPerSec;
+    zoomPxPerSec = Math.max(40, Math.min(160, Number(e.target.value) || 80));
     renderTimeline();
+    updatePlayhead(playheadMs);
   });
 
   // Inspector Fields

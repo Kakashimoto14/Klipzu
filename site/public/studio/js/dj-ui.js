@@ -406,6 +406,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
       lastTime = performance.now();
       canvas.setPointerCapture(e.pointerId);
       deck.beginScratch();
+      ensureFrameLoop();
     });
     canvas.addEventListener("pointermove", (e) => {
       if (!dragging) return;
@@ -417,11 +418,13 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
       deck.moveScratch(dx * 0.006, velocity);
       lastX = e.clientX;
       lastTime = now;
+      ensureFrameLoop();
     });
     const finish = () => {
       if (!dragging) return;
       dragging = false;
       deck.endScratch();
+      ensureFrameLoop();
     };
     canvas.addEventListener("pointerup", finish);
     canvas.addEventListener("pointercancel", finish);
@@ -528,7 +531,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
   recTagBtn?.addEventListener("click", async () => {
     const active = await engine.toggleRecordTag();
     recTagBtn.classList.toggle("active-live", active);
-    recTagBtn.textContent = active ? "■ Stop Tag Recording" : "● Record Producer Tag";
+    recTagBtn.textContent = active ? "Stop Tag Recording" : "Record Producer Tag";
   });
   document.getElementById("btn-play-tag")?.addEventListener("click", () => engine.playProducerTag());
 
@@ -554,7 +557,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     topBtn?.classList.toggle("active-live", on);
     if (tabBtn) {
       tabBtn.classList.toggle("active-live", on);
-      tabBtn.textContent = on ? "🎙 Mic LIVE (Music Ducked -8 dB)" : "🎙 Turn Mic ON (-8 dB Auto-Duck)";
+      tabBtn.textContent = on ? "Mic LIVE (Music Ducked -8 dB)" : "Turn Mic ON (-8 dB Auto-Duck)";
     }
     if (micStatus) micStatus.textContent = on ? `Mic LIVE (${engine.micFxMode}) · Music ducked -8 dB` : "Mic is OFF · Music at 0 dB";
   }
@@ -574,8 +577,9 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
       const aspect9x16 = document.getElementById("rec-aspect")?.value === "9:16";
       mixRecorder.start(aspect9x16);
       recBtn.classList.add("active-live");
-      recBtn.textContent = "■ Stop REC";
+      recBtn.textContent = "Stop REC";
       if (copyChaptersBtn) copyChaptersBtn.hidden = true;
+      ensureFrameLoop();
     } else {
       recBtn.textContent = "Saving…";
       const result = await mixRecorder.stop();
@@ -587,13 +591,14 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
       lastChaptersText = formatYouTubeChapters(engine.chapters);
       if (copyChaptersBtn) copyChaptersBtn.hidden = !lastChaptersText;
       recBtn.classList.remove("active-live");
-      recBtn.textContent = "● REC";
+      recBtn.textContent = "REC";
+      ensureFrameLoop();
     }
   });
   copyChaptersBtn?.addEventListener("click", async () => {
     if (!lastChaptersText) return;
     await navigator.clipboard?.writeText(lastChaptersText).catch(() => {});
-    copyChaptersBtn.textContent = "✓ Chapters Copied";
+    copyChaptersBtn.textContent = "Chapters Copied";
     setTimeout(() => { copyChaptersBtn.textContent = "Copy YT Chapters"; }, 1800);
   });
 
@@ -611,6 +616,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
       xyPointer = null;
       engine.applyXyFx(xyMode, 0.5, 0, false);
       if (xyReadout) xyReadout.textContent = "1000 Hz · Wet 0%";
+      ensureFrameLoop();
     }
   });
   if (xyCanvas) {
@@ -629,6 +635,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
         xyReadout.textContent = "1000 Hz · Wet 0%";
       }
       engine.applyXyFx(xyMode, nx, ny, active);
+      ensureFrameLoop();
     };
     xyCanvas.addEventListener("pointerdown", (e) => {
       engine.resume();
@@ -643,6 +650,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
         xyPointer = null;
         engine.applyXyFx(xyMode, 0.5, 0, false);
         if (xyReadout) xyReadout.textContent = "1000 Hz · Wet 0%";
+        ensureFrameLoop();
       }
     });
   }
@@ -726,71 +734,114 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     }
   });
 
-  // Canvas Renderers: RGB Waveforms, Mini Overviews, Spinning Vinyl Platters, LED VU Meters, XY Pad
-  function drawWaveform(canvas, deck, accent) {
+  // Canvas Renderers: Zoomed Center-Playhead RGB Waveforms, Full Overviews, Vinyl Platters, LED VU Meters, XY Pad
+  let viewActive = false;
+  let rafId = null;
+
+  function drawWaveform(canvas, deck, accent, zoomed = true) {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
     const h = canvas.height;
-    ctx.fillStyle = "#07090D";
+    ctx.fillStyle = "#0B0D12";
     ctx.fillRect(0, 0, w, h);
     const wf = deck.analysis?.waveform;
-    if (!wf) return;
-
-    // Bar gridlines
-    if (deck.analysis?.beatsMs?.length && deck.durationSec > 0) {
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
-      ctx.lineWidth = 1;
-      for (let i = 0; i < deck.analysis.beatsMs.length; i += 4) {
-        const bx = (deck.analysis.beatsMs[i] / 1000 / deck.durationSec) * w;
-        ctx.beginPath();
-        ctx.moveTo(bx, 0);
-        ctx.lineTo(bx, h);
-        ctx.stroke();
+    if (!deck.buffer || !wf || deck.durationSec <= 0) {
+      if (zoomed) {
+        ctx.fillStyle = "rgba(148,163,184,0.45)";
+        ctx.font = "600 13px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`Deck ${deck.id} empty — drop audio or click Load`, w / 2, h / 2);
       }
+      return;
     }
 
     const n = wf.low.length;
-    const step = w / n;
-    for (let i = 0; i < n; i++) {
-      const x = i * step;
-      const lo = wf.low[i] * (h * 0.44);
-      const mid = wf.mid[i] * (h * 0.36);
-      const hi = wf.high[i] * (h * 0.25);
-      ctx.fillStyle = "rgba(249,115,22,0.88)";
-      ctx.fillRect(x, h / 2 - lo, Math.max(1.5, step - 0.5), lo * 2);
-      ctx.fillStyle = accent === "#38BDF8" ? "rgba(56,189,248,0.75)" : "rgba(245,158,11,0.75)";
-      ctx.fillRect(x, h / 2 - mid, Math.max(1.2, step - 0.8), mid * 2);
-      ctx.fillStyle = "rgba(212,255,92,0.58)";
-      ctx.fillRect(x, h / 2 - hi, Math.max(1, step - 1), hi * 2);
-    }
+    const dur = deck.durationSec;
 
-    if (deck.durationSec > 0) {
-      // Mix-In, Drop, and Mix-Out pips
-      const mixInX = ((deck.analysis.beatOffsetMs || 0) / 1000 / deck.durationSec) * w;
-      const dropX = ((deck.analysis.dropMs || 0) / 1000 / deck.durationSec) * w;
-      const mixOutSec = engine.autoDjScheduler.computeMixPointSec(deck.durationSec, deck.analysis, engine.extendedBars);
-      const mixOutX = (mixOutSec / deck.durationSec) * w;
-      ctx.fillStyle = "#22C55E";
-      ctx.fillRect(mixInX, 0, 3, 10);
-      ctx.fillStyle = "#F59E0B";
-      ctx.fillRect(dropX, 0, 4, 12);
-      ctx.fillStyle = "#EF4444";
-      ctx.fillRect(mixOutX, h - 10, 3, 10);
+    if (zoomed) {
+      const windowSec = Math.min(8, Math.max(4, dur));
+      const halfWin = windowSec / 2;
+      const startSec = deck.currentTimeSec - halfWin;
+      const endSec = deck.currentTimeSec + halfWin;
+      const pxPerSec = w / windowSec;
 
-      // Hot cue ticks
+      // Bar gridlines within visible window
+      if (deck.analysis?.beatsMs?.length) {
+        for (let i = 0; i < deck.analysis.beatsMs.length; i++) {
+          const bSec = deck.analysis.beatsMs[i] / 1000;
+          if (bSec < startSec || bSec > endSec) continue;
+          const bx = (bSec - startSec) * pxPerSec;
+          ctx.strokeStyle = i % 4 === 0 ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.06)";
+          ctx.lineWidth = i % 4 === 0 ? 1.2 : 1;
+          ctx.beginPath();
+          ctx.moveTo(bx, 0);
+          ctx.lineTo(bx, h);
+          ctx.stroke();
+        }
+      }
+
+      const barW = Math.max(2, (dur / n) * pxPerSec);
+      const i0 = Math.max(0, Math.floor((startSec / dur) * n));
+      const i1 = Math.min(n - 1, Math.ceil((endSec / dur) * n));
+      for (let i = i0; i <= i1; i++) {
+        const tSec = (i / n) * dur;
+        const x = (tSec - startSec) * pxPerSec;
+        const lo = wf.low[i] * (h * 0.44);
+        const mid = wf.mid[i] * (h * 0.36);
+        const hi = wf.high[i] * (h * 0.24);
+        ctx.fillStyle = "rgba(249,115,22,0.88)";
+        ctx.fillRect(x, h / 2 - lo, Math.max(1.5, barW - 0.6), lo * 2);
+        ctx.fillStyle = accent === "#00E5FF" ? "rgba(0,229,255,0.78)" : "rgba(255,171,0,0.78)";
+        ctx.fillRect(x, h / 2 - mid, Math.max(1.2, barW - 0.9), mid * 2);
+        ctx.fillStyle = "rgba(212,255,92,0.58)";
+        ctx.fillRect(x, h / 2 - hi, Math.max(1, barW - 1.2), hi * 2);
+      }
+
+      // Mix-In, Drop, Mix-Out & Hot Cues inside visible window
+      const mixInSec = (deck.analysis.beatOffsetMs || 0) / 1000;
+      const dropSec = (deck.analysis.dropMs || 0) / 1000;
+      const mixOutSec = engine.autoDjScheduler.computeMixPointSec(dur, deck.analysis, engine.extendedBars);
+      const drawPip = (sec, color, atBottom) => {
+        if (sec < startSec || sec > endSec) return;
+        const x = (sec - startSec) * pxPerSec;
+        ctx.fillStyle = color;
+        ctx.fillRect(x - 1.5, atBottom ? h - 10 : 0, 3, 10);
+      };
+      drawPip(mixInSec, "#22C55E", false);
+      drawPip(dropSec, "#FFAB00", false);
+      drawPip(mixOutSec, "#FF3B5C", true);
+
       deck.hotCues.forEach((sec, idx) => {
-        if (sec === null) return;
-        const cx = (sec / deck.durationSec) * w;
+        if (sec === null || sec < startSec || sec > endSec) return;
+        const cx = (sec - startSec) * pxPerSec;
         ctx.fillStyle = HOT_CUE_COLORS[idx % HOT_CUE_COLORS.length];
         ctx.fillRect(cx - 1.5, 0, 3, h);
       });
 
-      // White playhead
-      const px = (deck.currentTimeSec / deck.durationSec) * w;
+      // Fixed center playhead for crisp beat-matching
       ctx.fillStyle = "#FFFFFF";
-      ctx.fillRect(px - 1, 0, 2, h);
+      ctx.fillRect(w / 2 - 1, 0, 2, h);
+      return;
     }
+
+    // Full-track overview bar
+    const step = w / n;
+    for (let i = 0; i < n; i++) {
+      const x = i * step;
+      const amp = Math.max(wf.low[i], wf.mid[i] * 0.9) * (h * 0.44);
+      const played = i / n <= deck.currentTimeSec / dur;
+      ctx.fillStyle = played
+        ? accent
+        : accent === "#00E5FF"
+          ? "rgba(0,229,255,0.34)"
+          : "rgba(255,171,0,0.34)";
+      ctx.fillRect(x, h / 2 - amp, Math.max(1.2, step - 0.4), amp * 2);
+    }
+    const px = (deck.currentTimeSec / dur) * w;
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(px - 1, 0, 2, h);
   }
 
   function drawPlatter(canvas, deck, accent) {
@@ -813,7 +864,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     ctx.fillStyle = "#0D121A";
     ctx.fill();
     ctx.lineWidth = 3;
-    ctx.strokeStyle = deck.playing ? accent : "#2B364A";
+    ctx.strokeStyle = deck.playing ? accent : "#2A3244";
     ctx.stroke();
 
     // Vinyl grooves
@@ -829,16 +880,16 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(deck.platterAngle);
-    ctx.fillStyle = accent;
+    ctx.fillStyle = deck.buffer ? accent : "#475569";
     ctx.fillRect(14, -2.5, r - 20, 5);
     ctx.restore();
 
     // Center label
     ctx.beginPath();
     ctx.arc(cx, cy, r * 0.34, 0, Math.PI * 2);
-    ctx.fillStyle = accent;
+    ctx.fillStyle = deck.buffer ? accent : "#1C2230";
     ctx.fill();
-    ctx.fillStyle = "#090B0E";
+    ctx.fillStyle = deck.buffer ? "#0B0D12" : "#94A3B8";
     ctx.font = "900 18px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -850,7 +901,7 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
     const h = canvas.height;
-    ctx.fillStyle = "#07090D";
+    ctx.fillStyle = "#0B0D12";
     ctx.fillRect(0, 0, w, h);
     const segs = 12;
     const lit = Math.round(level * segs);
@@ -858,9 +909,9 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     for (let i = 0; i < segs; i++) {
       const y = h - (i + 1) * (segH + 2);
       if (i < lit) {
-        ctx.fillStyle = i >= 10 ? "#EF4444" : i >= 7 ? "#F59E0B" : "#22C55E";
+        ctx.fillStyle = i >= 10 ? "#FF3B5C" : i >= 7 ? "#FFAB00" : "#22C55E";
       } else {
-        ctx.fillStyle = "#1B2330";
+        ctx.fillStyle = "#1C2230";
       }
       ctx.fillRect(2, y, w - 4, segH);
     }
@@ -915,12 +966,24 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     }
   }
 
-  // Click-to-seek on full waveforms & mini overviews
-  for (const [el, deck] of [[waveA, engine.deckA], [waveB, engine.deckB], [overviewA, engine.deckA], [overviewB, engine.deckB]]) {
+  // Click-to-seek on zoomed waveforms (relative to centered 8s window) & full track overviews
+  for (const [el, deck] of [[waveA, engine.deckA], [waveB, engine.deckB]]) {
     el?.addEventListener("click", (e) => {
       if (!deck.durationSec) return;
       const r = el.getBoundingClientRect();
-      deck.seek(((e.clientX - r.left) / r.width) * deck.durationSec);
+      const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+      const windowSec = Math.min(8, Math.max(4, deck.durationSec));
+      const target = Math.max(0, Math.min(deck.durationSec, deck.currentTimeSec + (frac - 0.5) * windowSec));
+      deck.seek(target);
+      render();
+    });
+  }
+  for (const [el, deck] of [[overviewA, engine.deckA], [overviewB, engine.deckB]]) {
+    el?.addEventListener("click", (e) => {
+      if (!deck.durationSec) return;
+      const r = el.getBoundingClientRect();
+      deck.seek(((e.clientX - r.left) / Math.max(1, r.width)) * deck.durationSec);
+      render();
     });
   }
 
@@ -928,17 +991,18 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
     for (const id of ["A", "B"]) {
       const d = engine.getDeck(id);
       const p = id.toLowerCase();
+      const loaded = Boolean(d.buffer);
       const titleEl = document.getElementById(`title-${p}`);
-      if (titleEl) titleEl.textContent = d.title || `Drop audio onto Deck ${id}`;
+      if (titleEl) titleEl.textContent = loaded ? d.title : "No track loaded";
       const bpmEl = document.getElementById(`bpm-${p}`);
-      if (bpmEl) bpmEl.textContent = d.liveBpm > 0 ? `${d.liveBpm.toFixed(1)} BPM` : "-- BPM";
+      if (bpmEl) bpmEl.textContent = loaded && d.liveBpm > 0 ? `${d.liveBpm.toFixed(1)} BPM` : "-- BPM";
       const keyEl = document.getElementById(`key-${p}`);
-      if (keyEl) keyEl.textContent = d.camelotKey;
+      if (keyEl) keyEl.textContent = loaded ? d.camelotKey : "--";
       const timeEl = document.getElementById(`time-${p}`);
-      if (timeEl) timeEl.textContent = `-${fmtTime(d.remainingSec)}`;
+      if (timeEl) timeEl.textContent = loaded ? `-${fmtTime(d.remainingSec)}` : "--:--";
       const playBtn = document.getElementById(`play-${p}`);
       if (playBtn) {
-        playBtn.textContent = d.playing ? "❚❚" : "▶";
+        playBtn.textContent = d.playing ? "Pause" : "Play";
         playBtn.classList.toggle("active", d.playing);
       }
       document.getElementById(`sync-${p}`)?.classList.toggle("active", d.synced);
@@ -979,11 +1043,15 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
       b.classList.toggle("active", Number(b.dataset.mixLength) === engine.autoDjScheduler.mixLengthSec);
     });
 
+    const cpBar = document.getElementById("copilot-bar");
     const cpText = document.getElementById("copilot-text");
-    if (cpText) {
+    const showCopilot = Boolean(engine.autoDjScheduler.enabled || engine._autoTransitioning);
+    if (cpBar) cpBar.hidden = !showCopilot;
+    if (cpText && showCopilot) {
       const nextDeck = engine.leadingDeck() === engine.deckA ? engine.deckB : engine.deckA;
       const ext = engine.extendedBars > 0 ? ` (+${engine.extendedBars}B)` : "";
-      cpText.textContent = `✨ Next: ${engine.nextMoveName} → ${nextDeck.title || "Load Deck"} (${nextDeck.camelotKey})${ext}`;
+      const nextLabel = nextDeck.buffer ? `${nextDeck.title} (${nextDeck.camelotKey})` : "Load Deck";
+      cpText.textContent = `Next: ${engine.nextMoveName} → ${nextLabel}${ext}`;
     }
     if (xf && Math.abs(Number(xf.value) - engine.crossfader) > 0.01) {
       xf.value = String(engine.crossfader);
@@ -998,21 +1066,28 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
       b.classList.toggle("active", Number(b.dataset.loopBeats) === engine.leadingDeck().loopBeats);
     });
     callbacks.onDeckStateChange?.();
+    ensureFrameLoop();
   }
 
-  render();
-  renderPads();
-  renderQueue();
-  renderEqPresets();
-  syncEqUi();
+  function shouldAnimateFrame() {
+    return (
+      viewActive &&
+      (engine.deckA.playing ||
+        engine.deckB.playing ||
+        engine.deckA.scratching ||
+        engine.deckB.scratching ||
+        Boolean(xyPointer) ||
+        engine.recording)
+    );
+  }
 
-  function frameLoop() {
-    drawWaveform(waveA, engine.deckA, "#38BDF8");
-    drawWaveform(waveB, engine.deckB, "#F59E0B");
-    drawWaveform(overviewA, engine.deckA, "#38BDF8");
-    drawWaveform(overviewB, engine.deckB, "#F59E0B");
-    drawPlatter(platterA, engine.deckA, "#38BDF8");
-    drawPlatter(platterB, engine.deckB, "#F59E0B");
+  function drawFrame() {
+    drawWaveform(waveA, engine.deckA, "#00E5FF", true);
+    drawWaveform(waveB, engine.deckB, "#FFAB00", true);
+    drawWaveform(overviewA, engine.deckA, "#00E5FF", false);
+    drawWaveform(overviewB, engine.deckB, "#FFAB00", false);
+    drawPlatter(platterA, engine.deckA, "#00E5FF");
+    drawPlatter(platterB, engine.deckB, "#FFAB00");
     drawVu(vuA, engine.deckA.getMeterLevel());
     drawVu(vuB, engine.deckB.getMeterLevel());
     const masterLv = engine.getMasterLevel();
@@ -1024,15 +1099,53 @@ export function initDjUi(engine, mixRecorder, callbacks = {}) {
       const timeEl = document.getElementById(`time-${id.toLowerCase()}`);
       if (timeEl && d.playing) timeEl.textContent = `-${fmtTime(d.remainingSec)}`;
     }
-    requestAnimationFrame(frameLoop);
   }
-  requestAnimationFrame(frameLoop);
+
+  function frameLoop() {
+    rafId = null;
+    if (!viewActive) return;
+    drawFrame();
+    if (shouldAnimateFrame()) {
+      rafId = requestAnimationFrame(frameLoop);
+    }
+  }
+
+  function ensureFrameLoop() {
+    if (!viewActive) {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      return;
+    }
+    if (rafId === null) {
+      rafId = requestAnimationFrame(frameLoop);
+    }
+  }
+
+  function setViewActive(active) {
+    viewActive = Boolean(active);
+    if (viewActive) {
+      drawFrame();
+      ensureFrameLoop();
+    } else if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  render();
+  renderPads();
+  renderQueue();
+  renderEqPresets();
+  syncEqUi();
 
   return {
     render,
     renderPads,
     renderEqPresets,
     syncEqUi,
+    setViewActive,
     initDemoDecks,
     loadTrackToDeck,
     addToQueue,

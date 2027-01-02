@@ -65,19 +65,19 @@ function bootStudio() {
       if (miniBadgeEl) miniBadgeEl.textContent = `DJ ${lead.id}`;
       if (miniTitleEl) miniTitleEl.textContent = lead.title || "DJ Party Studio";
       if (miniSubEl) miniSubEl.textContent = `${lead.liveBpm.toFixed(1)} BPM · ${lead.camelotKey}`;
-      if (miniPlayBtn) miniPlayBtn.textContent = "❚❚";
+      if (miniPlayBtn) miniPlayBtn.textContent = "Pause";
     } else if (activeLibraryAudio) {
       if (miniBadgeEl) miniBadgeEl.textContent = "AUDIO";
       if (miniTitleEl) miniTitleEl.textContent = activeLibraryAudio.name;
       if (miniSubEl) miniSubEl.textContent = "Library Preview";
-      if (miniPlayBtn) miniPlayBtn.textContent = "▶";
+      if (miniPlayBtn) miniPlayBtn.textContent = "Play";
     }
   }
 
   function navigate(view) {
     currentView = applyActiveView(viewMap, navButtons, view);
     appShell?.classList.toggle("dark-workspace", currentView === "dj" || currentView === "editor");
-    if (currentView === "dj") djUi?.initDemoDecks?.();
+    djUi?.setViewActive?.(currentView === "dj");
     updateMiniPlayer();
     window.scrollTo?.({ top: 0, behavior: "instant" });
   }
@@ -386,7 +386,7 @@ function bootStudio() {
     if (added > 0) navigate("library");
   });
 
-  // 6. Built-In Web Downloader / Direct URL Importer Card
+  // 6. Serverless Direct Media URL Importer Card
   const webDlInput = document.getElementById("web-dl-url");
   const webDlBtn = document.getElementById("btn-web-dl-fetch");
   const webDlStatus = document.getElementById("web-dl-status");
@@ -395,7 +395,7 @@ function bootStudio() {
   function isDirectMediaUrl(rawUrl) {
     try {
       const u = new URL(rawUrl);
-      return /\.(mp4|mp3|wav|webm|ogg)$/i.test(u.pathname);
+      return /\.(mp4|mp3|wav|m4a|webm|ogg|m3u8)$/i.test(u.pathname);
     } catch {
       return false;
     }
@@ -412,7 +412,15 @@ function bootStudio() {
     if (webDlBtn) webDlBtn.disabled = true;
     try {
       if (isDirectMediaUrl(raw)) {
-        if (webDlStatus) webDlStatus.textContent = "Fetching direct media file into Downloads & Library…";
+        if (/\.m3u8$/i.test(new URL(raw).pathname)) {
+          if (webDlStatus) {
+            webDlStatus.textContent =
+              "HLS (.m3u8) streams remux locally on-device in the Klipzu Android APK. Download the APK below or import local MP4/MP3/WAV files here.";
+          }
+          if (webDlApkCta) webDlApkCta.hidden = false;
+          return;
+        }
+        if (webDlStatus) webDlStatus.textContent = "Importing direct media file into Downloads & Library…";
         try {
           const res = await fetch(raw);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -424,45 +432,25 @@ function bootStudio() {
           if (added > 0) {
             addDownloadEntry({ name: filename, category: "import", file });
             if (webDlStatus) webDlStatus.textContent = `Imported "${filename}" into Downloads & Library.`;
-            recordActivity(`Fetched direct URL: ${filename}`);
+            recordActivity(`Imported direct URL: ${filename}`);
             navigate("downloads");
           } else {
-            if (webDlStatus) webDlStatus.textContent = "Downloaded file format is not a supported audio/video type.";
+            if (webDlStatus) webDlStatus.textContent = "File format is not a supported audio or video type.";
           }
         } catch {
           if (webDlStatus) {
             webDlStatus.textContent =
-              "That host blocked direct browser fetch (CORS/CSP). Save the file to your PC and drop it into Library, or use the Klipzu Android APK.";
+              "That host blocked direct browser fetch (CORS). Save the file to your PC and drop it into Library, or use the Klipzu Android APK.";
           }
           if (webDlApkCta) webDlApkCta.hidden = false;
         }
         return;
       }
 
-      if (webDlStatus) webDlStatus.textContent = "Checking link with Klipzu Web Downloader…";
-      const res = await fetch("/api/web-download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "info", url: raw }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (data?.configured === false) {
-        if (webDlStatus) {
-          webDlStatus.textContent =
-            "TikTok, YouTube, Instagram & Facebook links need the Klipzu Android APK (or a configured Render backend). Download the APK below for built-in multi-site downloading.";
-        }
-        if (webDlApkCta) webDlApkCta.hidden = false;
-        return;
+      if (webDlStatus) {
+        webDlStatus.textContent =
+          "Klipzu runs 100% on-device with no cloud proxy. Use the Klipzu Android APK for YouTube, TikTok, Instagram, and Facebook links, or paste a direct .mp4/.mp3/.wav URL here.";
       }
-      if (!res.ok || data?.error) {
-        if (webDlStatus) webDlStatus.textContent = data?.error || "Could not inspect that link right now.";
-        return;
-      }
-      const title = data.title || data.filename || "Media ready";
-      if (webDlStatus) webDlStatus.textContent = `Found: ${title}`;
-      recordActivity(`Checked link: ${title}`);
-    } catch {
-      if (webDlStatus) webDlStatus.textContent = "Network error contacting /api/web-download. Try the Klipzu Android APK for social links.";
       if (webDlApkCta) webDlApkCta.hidden = false;
     } finally {
       if (webDlBtn) webDlBtn.disabled = false;
@@ -548,6 +536,7 @@ function bootStudio() {
         await Promise.all(keys.map((k) => caches.delete(k)));
       }
       storage?.removeItem("klipzu_web_midi_map_v1");
+      storage?.removeItem("klipzu_web_midi_map_v1_preset");
       storage?.removeItem("klipzu_midi_learn_v1");
       if (msgEl) msgEl.textContent = "Offline cache and custom MIDI mappings cleared.";
       recordActivity("Cleared offline Studio cache");
@@ -560,12 +549,20 @@ function bootStudio() {
   const midiStatusTargets = [
     document.getElementById("midi-status"),
     document.getElementById("sidebar-midi-status"),
-    document.getElementById("home-midi-pill"),
     document.getElementById("settings-midi-status"),
   ];
   const midiLearnBtn = document.getElementById("btn-midi-learn");
   const midiTargetSel = document.getElementById("settings-midi-target");
+  const midiPresetSel = document.getElementById("settings-midi-preset");
   const mapper = new MidiMapper(storage);
+
+  if (midiPresetSel) {
+    midiPresetSel.value = mapper.preset;
+    midiPresetSel.addEventListener("change", () => {
+      const next = mapper.setPreset(midiPresetSel.value);
+      recordActivity(`Switched USB MIDI preset to ${next === "ddj200" ? "DDJ-200 / Generic 7-bit" : "Pioneer DDJ-FLX4"}`);
+    });
+  }
 
   function setMidiStatusText(text) {
     for (const el of midiStatusTargets) {
@@ -606,11 +603,8 @@ function bootStudio() {
     }
   });
 
-  // Defer demo track synthesis & Web MIDI check off the critical boot turn so UI is 100% responsive immediately
+  // Keep decks cleanly empty on boot until user loads audio or clicks "Load 3-Track Auto DJ Demo Set"
   renderDownloads();
-  setTimeout(() => {
-    djUi?.initDemoDecks?.();
-  }, 0);
   midi.connect(MIDI_TIMEOUT_MS).catch(() => setMidiStatusText(MIDI_CONNECT_PROMPT));
 
   // 10. Live /api/release Android APK card in Settings

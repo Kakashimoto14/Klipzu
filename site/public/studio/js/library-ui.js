@@ -83,15 +83,27 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onPlay
     }
   }
 
+function parseTrackMeta(file) {
+  const base = (file?.name || "").replace(/\.[^/.]+$/, "").trim();
+  const rel = (file?.webkitRelativePath || "").split("/").filter(Boolean);
+  const album = rel.length >= 2 ? rel[rel.length - 2] : "Unsorted Folder";
+  const dashIdx = base.indexOf(" - ");
+  const artist = dashIdx > 0 ? base.slice(0, dashIdx).trim() : "Unknown Artist";
+  return { artist, album };
+}
+
   function addFiles(fileList, source = "pc") {
     let added = 0;
     for (const file of Array.from(fileList || [])) {
       const kind = classifyFile(file);
       if (!kind) continue;
       const url = URL.createObjectURL(file);
+      const { artist, album } = parseTrackMeta(file);
       items.unshift({
         id: nextId++,
         name: file.name,
+        artist,
+        album,
         kind,
         source,
         size: file.size || 0,
@@ -116,6 +128,8 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onPlay
     items.unshift({
       id: nextId++,
       name,
+      artist: "Klipzu DJ",
+      album: "Recorded Mixes",
       kind: "mix",
       source: "klipzu",
       size: blob.size || 0,
@@ -154,11 +168,106 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onPlay
     }
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
-      out = out.filter((i) => i.name.toLowerCase().includes(q));
+      out = out.filter((i) => i.name.toLowerCase().includes(q) || (i.artist || "").toLowerCase().includes(q) || (i.album || "").toLowerCase().includes(q));
     }
     if (sortMode === "name") out = [...out].sort((a, b) => a.name.localeCompare(b.name));
     else if (sortMode === "size") out = [...out].sort((a, b) => b.size - a.size);
     return out;
+  }
+
+  function groupAudioItems(shown) {
+    if (activeTab !== "audio") return [[null, shown]];
+    if (audioSub === "albums") {
+      const map = new Map();
+      for (const item of shown) {
+        const key = item.album || "Unsorted Folder";
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(item);
+      }
+      return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    }
+    if (audioSub === "artists") {
+      const map = new Map();
+      for (const item of shown) {
+        const key = item.artist || "Unknown Artist";
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(item);
+      }
+      return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    }
+    if (audioSub === "playlists") {
+      const groups = [];
+      const favs = shown.filter((i) => favorites.has(i.id));
+      const klipzu = shown.filter((i) => i.source === "klipzu");
+      const local = shown.filter((i) => i.source !== "klipzu");
+      if (favs.length) groups.push(["Favorites", favs]);
+      if (klipzu.length) groups.push(["Klipzu Imports", klipzu]);
+      if (local.length) groups.push(["Local PC Tracks", local]);
+      return groups;
+    }
+    return [[null, shown]];
+  }
+
+  function renderCard(item) {
+    const card = document.createElement("article");
+    card.className = `lib-card${selectedIds.has(item.id) ? " selected" : ""}`;
+
+    const meta = document.createElement("div");
+    meta.className = "lib-meta";
+    if (item.kind === "video" || item.kind === "photo") {
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = selectedIds.has(item.id);
+      chk.setAttribute("aria-label", `Select ${item.name}`);
+      chk.addEventListener("change", () => {
+        if (chk.checked) selectedIds.add(item.id);
+        else selectedIds.delete(item.id);
+        render();
+      });
+      meta.appendChild(chk);
+    }
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "deck-meta";
+    const title = document.createElement("strong");
+    title.className = "lib-title";
+    title.textContent = item.name;
+    const sub = document.createElement("span");
+    sub.className = "lib-sub";
+    sub.textContent =
+      item.kind === "audio" && item.artist && item.artist !== "Unknown Artist"
+        ? `${item.artist} · ${formatSize(item.size)}`
+        : `${item.kind.toUpperCase()} · ${formatSize(item.size)}`;
+    titleWrap.append(title, sub);
+    meta.appendChild(titleWrap);
+
+    const actions = document.createElement("div");
+    actions.className = "lib-actions";
+
+    const favBtn = makeBtn(favorites.has(item.id) ? "Fav" : "+ Fav", "Favorite", () => {
+      if (favorites.has(item.id)) favorites.delete(item.id);
+      else favorites.add(item.id);
+      render();
+    });
+    if (favorites.has(item.id)) favBtn.classList.add("active");
+    actions.appendChild(favBtn);
+
+    if (item.kind === "audio") {
+      actions.append(
+        makeBtn("Play", "Play", () => previewItem(item)),
+        makeBtn("Deck A", "Load on Deck A", () => onLoadDeck?.("A", item.file)),
+        makeBtn("+ Q", "Add to DJ Queue", () => onQueueTrack?.(item.file)),
+      );
+    } else if (item.kind === "video" || item.kind === "photo") {
+      if (item.kind === "video") actions.append(makeBtn("Play", "Preview", () => previewItem(item)));
+      actions.append(makeBtn("Edit", "Open in Video Editor", () => onSendToEditor?.([item.file]), true));
+    } else {
+      actions.append(makeBtn("Play", "Preview mix", () => previewItem(item)));
+    }
+
+    actions.appendChild(makeBtn("×", "Remove", () => removeItem(item.id)));
+    card.append(meta, actions);
+    return card;
   }
 
   function render() {
@@ -180,62 +289,20 @@ export function initLibraryUi({ onLoadDeck, onQueueTrack, onSendToEditor, onPlay
     if (emptyEl) emptyEl.hidden = shown.length > 0;
     listEl.textContent = "";
 
-    for (const item of shown) {
-      const card = document.createElement("article");
-      card.className = `lib-card${selectedIds.has(item.id) ? " selected" : ""}`;
-
-      const meta = document.createElement("div");
-      meta.className = "lib-meta";
-      if (item.kind === "video" || item.kind === "photo") {
-        const chk = document.createElement("input");
-        chk.type = "checkbox";
-        chk.checked = selectedIds.has(item.id);
-        chk.setAttribute("aria-label", `Select ${item.name}`);
-        chk.addEventListener("change", () => {
-          if (chk.checked) selectedIds.add(item.id);
-          else selectedIds.delete(item.id);
-          render();
-        });
-        meta.appendChild(chk);
+    for (const [groupName, groupItems] of groupAudioItems(shown)) {
+      if (groupName) {
+        const header = document.createElement("div");
+        header.className = "lib-group-header";
+        const nameEl = document.createElement("span");
+        nameEl.textContent = groupName;
+        const countEl = document.createElement("span");
+        countEl.textContent = `${groupItems.length}`;
+        header.append(nameEl, countEl);
+        listEl.appendChild(header);
       }
-
-      const titleWrap = document.createElement("div");
-      titleWrap.className = "deck-meta";
-      const title = document.createElement("strong");
-      title.className = "lib-title";
-      title.textContent = item.name;
-      const sub = document.createElement("span");
-      sub.className = "lib-sub";
-      sub.textContent = `${item.kind.toUpperCase()} · ${formatSize(item.size)}`;
-      titleWrap.append(title, sub);
-      meta.appendChild(titleWrap);
-
-      const actions = document.createElement("div");
-      actions.className = "lib-actions";
-
-      const favBtn = makeBtn(favorites.has(item.id) ? "♥" : "♡", "Favorite", () => {
-        if (favorites.has(item.id)) favorites.delete(item.id);
-        else favorites.add(item.id);
-        render();
-      });
-      actions.appendChild(favBtn);
-
-      if (item.kind === "audio") {
-        actions.append(
-          makeBtn("▶", "Play", () => previewItem(item)),
-          makeBtn("Deck A", "Load on Deck A", () => onLoadDeck?.("A", item.file)),
-          makeBtn("+ Q", "Add to DJ Queue", () => onQueueTrack?.(item.file)),
-        );
-      } else if (item.kind === "video" || item.kind === "photo") {
-        if (item.kind === "video") actions.append(makeBtn("▶", "Preview", () => previewItem(item)));
-        actions.append(makeBtn("Edit", "Open in Video Editor", () => onSendToEditor?.([item.file]), true));
-      } else {
-        actions.append(makeBtn("▶", "Preview mix", () => previewItem(item)));
+      for (const item of groupItems) {
+        listEl.appendChild(renderCard(item));
       }
-
-      actions.appendChild(makeBtn("×", "Remove", () => removeItem(item.id)));
-      card.append(meta, actions);
-      listEl.appendChild(card);
     }
   }
 

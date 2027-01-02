@@ -51,13 +51,28 @@ const DEFAULT_CC_MSB = {
 };
 
 export class MidiMapper {
-  constructor(storage = null, storageKey = "klipzu_web_midi_map_v1") {
+  constructor(storage = null, storageKey = "klipzu_web_midi_map_v1", preset = "flx4") {
     this.storage = storage;
     this.storageKey = storageKey;
+    this.presetKey = `${storageKey}_preset`;
+    this.preset = preset === "ddj200" ? "ddj200" : "flx4";
     this.custom = {};
     this.msbCache = new Map();
     this.learningControl = null;
     this.load();
+  }
+
+  setPreset(preset) {
+    this.preset = preset === "ddj200" ? "ddj200" : "flx4";
+    this.msbCache.clear();
+    if (this.storage) {
+      try {
+        this.storage.setItem(this.presetKey, this.preset);
+      } catch {
+        // Storage quota or private mode
+      }
+    }
+    return this.preset;
   }
 
   startLearn(control) {
@@ -78,6 +93,8 @@ export class MidiMapper {
     try {
       const raw = this.storage.getItem(this.storageKey);
       if (raw) this.custom = JSON.parse(raw) || {};
+      const savedPreset = this.storage.getItem(this.presetKey);
+      if (savedPreset === "ddj200" || savedPreset === "flx4") this.preset = savedPreset;
     } catch {
       this.custom = {};
     }
@@ -111,7 +128,7 @@ export class MidiMapper {
       return control ? { control, value: 1, relativeDelta: 0 } : null;
     }
 
-    // 3. ControlChange mapping (custom -> relative jog -> 14-bit MSB/LSB -> 7-bit)
+    // 3. ControlChange mapping (custom -> relative jog -> 14-bit MSB/LSB [flx4] -> 7-bit)
     const { channel, cc, value } = event;
     const customCtrl = this.custom[`c:${channel}:${cc}`];
     if (customCtrl) {
@@ -126,15 +143,15 @@ export class MidiMapper {
       return { control: channel === 0 ? "JOG_A" : "JOG_B", value: 0, relativeDelta: (value - 64) / 64 };
     }
 
-    // 14-bit MSB
+    // Primary CC (14-bit MSB on FLX4, direct 7-bit on DDJ-200 / Generic)
     const msbCtrl = DEFAULT_CC_MSB[`${channel}:${cc}`];
     if (msbCtrl) {
-      this.msbCache.set(`${channel}:${cc}`, value);
+      if (this.preset === "flx4") this.msbCache.set(`${channel}:${cc}`, value);
       return { control: msbCtrl, value: value / 127, relativeDelta: 0 };
     }
 
-    // 14-bit LSB companion (cc - 32)
-    if (cc >= 32 && cc <= 63) {
+    // 14-bit LSB companion (cc - 32) only active in FLX4 14-bit preset mode
+    if (this.preset === "flx4" && cc >= 32 && cc <= 63) {
       const msbCc = cc - 32;
       const pairCtrl = DEFAULT_CC_MSB[`${channel}:${msbCc}`];
       if (pairCtrl) {
