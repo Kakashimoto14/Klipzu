@@ -53,8 +53,7 @@ object FacebookUrl {
     private val POST_PATH = Regex("^/(?:[^/]+/posts/|groups/[^/]+/(?:posts|permalink)/|permalink\\.php|story\\.php)", RegexOption.IGNORE_CASE)
 
     private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .dns(com.klipzu.app.net.DohProxy.fallbackDns)
+        com.klipzu.app.net.NetClient.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(12, TimeUnit.SECONDS)

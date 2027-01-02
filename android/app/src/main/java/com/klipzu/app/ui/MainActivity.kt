@@ -191,7 +191,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Engine.warmUp()
     }
 
     override fun onResume() {
@@ -238,14 +237,17 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(EXTRA_TAB)
     }
 
-    /** Once per app run: look for a new Klipzu release and refresh the engine if it's stale. */
+    /** Once per app run: look for a new Klipzu release and refresh the engine if it's stale (deferred past first frame). */
     private fun backgroundChecks() {
         if (checkedThisRun) return
         checkedThisRun = true
         lifecycleScope.launch {
+            kotlinx.coroutines.delay(1_500L)
+            Engine.warmUp()
             val s = settings.current()
             runCatching { AppUpdater.check() }
             if (s.autoUpdateEngine && System.currentTimeMillis() - s.lastEngineUpdate > TimeUnit.DAYS.toMillis(2)) {
+                Engine.start(applicationContext)
                 Engine.state.first { it !is Engine.State.Starting }
                 if (Engine.state.value is Engine.State.Ready) {
                     runCatching { Engine.updateEngine(applicationContext, s.nightlyEngine) }.onSuccess {
@@ -283,7 +285,10 @@ private fun Root(
     }
     // Ask up front too: a shared link can start downloading before any button is tapped.
     LaunchedEffect(Unit) { askNotifications() }
-    LaunchedEffect(Unit) { MusicPlayer.connect(context) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(600L)
+        MusicPlayer.connect(context)
+    }
 
     LaunchedEffect(vm) {
         vm.openBrowser.collect { link -> com.klipzu.app.ui.browser.BrowserActivity.open(context, link) }

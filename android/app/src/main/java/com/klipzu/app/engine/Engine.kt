@@ -39,24 +39,32 @@ object Engine {
     
     private lateinit var appContext: Context
 
-    fun start(context: Context) {
+    /** Lightweight binding called from Application.onCreate() without booting Python/yt-dlp/FFmpeg. */
+    fun bind(context: Context) {
         appContext = context.applicationContext
-        infoDir = File(context.cacheDir, "lookups")
+        infoDir = File(appContext.cacheDir, "lookups")
+        if (!::cacheDir.isInitialized) {
+            cacheDir = File(appContext.filesDir, "ytdlp-cache")
+        }
+    }
+
+    fun start(context: Context) {
+        bind(context)
         if (_state.value == State.Ready) return
         if (!starting.compareAndSet(false, true)) return
         _state.value = State.Starting
         scope.launch {
             try {
-                YoutubeDL.init(context)
-                FFmpeg.init(context)
-                runCatching { Aria2c.init(context) }.onFailure { Log.w(TAG, "aria2c unavailable", it) }
-                installPlugins(context)
-                cacheDir = File(context.filesDir, "ytdlp-cache").apply { mkdirs() }
+                YoutubeDL.init(appContext)
+                FFmpeg.init(appContext)
+                runCatching { Aria2c.init(appContext) }.onFailure { Log.w(TAG, "aria2c unavailable", it) }
+                installPlugins(appContext)
+                cacheDir = File(appContext.filesDir, "ytdlp-cache").apply { mkdirs() }
                 infoDir.apply {
                     mkdirs()
                     listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 6 * 3600_000L }?.forEach { it.delete() }
                 }
-                WarmEngine.start(context)
+                WarmEngine.start(appContext)
                 _state.value = State.Ready
             } catch (t: Throwable) {
                 Log.e(TAG, "engine init failed", t)
@@ -67,6 +75,9 @@ object Engine {
     }
 
     private suspend fun ready() {
+        if (_state.value != State.Ready && ::appContext.isInitialized) {
+            start(appContext)
+        }
         state.first { it != State.Starting }
         (state.value as? State.Failed)?.let { throw EngineException(it.message) }
     }

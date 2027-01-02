@@ -221,7 +221,7 @@ class WatchActivity : ComponentActivity() {
     private var exitingLandscape by mutableStateOf(false)
 
     private val plainHttpClient by lazy {
-        OkHttpClient.Builder()
+        com.klipzu.app.net.NetClient.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(12, TimeUnit.SECONDS)

@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
  */
 object BrowserMediaHelper {
     private val probeClient by lazy {
-        OkHttpClient.Builder()
+        com.klipzu.app.net.NetClient.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
             .ownSiteCookies()

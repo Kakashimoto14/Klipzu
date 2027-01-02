@@ -177,10 +177,18 @@ object SiteCookies {
 
     private fun refresh(loadTimestamps: Boolean = false) {
         if (!::dir.isInitialized) return
-        val current = dir.listFiles()?.filter { it.extension == "bin" }?.map { it.nameWithoutExtension }?.sorted().orEmpty()
+        val files = dir.listFiles()?.filter { it.extension == "bin" }.orEmpty()
+        val current = files.map { it.nameWithoutExtension }.sorted()
         savedAtCache.keys.retainAll(current.toSet())
         if (loadTimestamps) {
-            current.forEach { site -> if (!savedAtCache.containsKey(site)) read(site) }
+            // Use file modification timestamp cheaply on cold start; avoids KeyStore AES-GCM decryption for every saved site.
+            files.forEach { f ->
+                val site = f.nameWithoutExtension
+                if (!savedAtCache.containsKey(site)) {
+                    val lm = f.lastModified()
+                    if (lm > 0L) savedAtCache[site] = lm
+                }
+            }
         }
         _sites.value = current
     }

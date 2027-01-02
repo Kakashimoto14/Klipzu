@@ -34,8 +34,7 @@ object FacebookExtractor {
     private const val MEDIA_FETCH_UA = "facebookexternalhit/1.1"
 
     private val client by lazy {
-        OkHttpClient.Builder()
-            .dns(com.klipzu.app.net.DohProxy.fallbackDns)
+        com.klipzu.app.net.NetClient.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
             .ownSiteCookies(saved = false)
@@ -45,8 +44,7 @@ object FacebookExtractor {
     }
 
     private val probeClient by lazy {
-        OkHttpClient.Builder()
-            .dns(com.klipzu.app.net.DohProxy.fallbackDns)
+        com.klipzu.app.net.NetClient.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
             .ownSiteCookies(saved = false)
