@@ -1,7 +1,7 @@
 # Klipzu R8 / ProGuard keep rules
 
-# Keep kotlinx.serialization generated serializers & companion objects
--keepattributes *Annotation*, InnerClasses
+# Keep kotlinx.serialization generated serializers & @Serializable companion objects
+-keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -10,17 +10,26 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class com.klipzu.app.**$$serializer { *; }
+-keep @kotlinx.serialization.Serializable class com.klipzu.app.** {
+    *;
+}
 -keepclassmembers class com.klipzu.app.** {
-    *** Companion;
+    static *** Companion;
 }
 -keepclasseswithmembers class com.klipzu.app.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Keep Room database & entities
--keep class * extends androidx.room.RoomDatabase
--keep @androidx.room.Entity class *
+# Keep Room database, entities, and DAOs
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
 -dontwarn androidx.room.paging.**
+
+# Keep WebView @JavascriptInterface bridges (BrowserActivity, HeadlessMediaSniffer, YoutubePoTokenProvider)
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # Keep youtubedl-android / ffmpeg / aria2c native wrappers, archive unzipper, and JSON models
 -keep class com.yausername.** { *; }
@@ -35,13 +44,14 @@
 # Keep Glance AppWidget
 -keep class com.klipzu.app.widget.** { *; }
 
-# Keep Media3 / ExoPlayer
--keep class androidx.media3.** { *; }
+# Keep custom Media3 AudioProcessors & dynamic factories (Media3 AARs ship their own consumer rules)
+-keep class * implements androidx.media3.common.audio.AudioProcessor { *; }
+-keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory { *; }
+-keep class androidx.media3.datasource.okhttp.OkHttpDataSource$Factory { *; }
 -dontwarn androidx.media3.**
 
-# Keep System-Wide Global Equalizer Service & AudioFX
+# Keep System-Wide Global Equalizer Service
 -keep class com.klipzu.app.eq.** { *; }
--keep class android.media.audiofx.** { *; }
 
 # OkHttp / Conscrypt / BouncyCastle optional platform references
 -dontwarn okhttp3.**
