@@ -1030,3 +1030,112 @@ dj_now_filter_roll	Filter roll	Filter roll
 dj_now_dub_echo	Dub echo	Dub echo
 dj_beat_layer	Live DJ Beat	Live DJ Beat
 dj_beat_layer_desc	Layer a tempo-locked, genre-matched drum groove over the playing song.	Magdagdag ng tugmang drum beat na sabay sa tempo at genre ng tugtog.
+dj_tab_queue	Queue	Nakapila
+dj_tab_fx_short	FX	FX
+dj_pick_song	Pick song	Pumili ng kanta
+dj_clear_deck	Clear deck %1$s	Linisin ang deck %1$s
+dj_audio_output	Audio & Mic	Audio at Mic
+dj_expand_sheet	Expand panel	Palakihin ang panel
+dj_collapse_sheet	Collapse panel	Paliitin ang panel
+dj_close_sheet	Close panel	Isara ang panel
+dj_on_phone_short	On Phone	Sa Phone
+dj_sort_name	Name	Pangalan
+dj_sort_recent	Recent	Bago
+dj_sort_bpm	BPM	BPM
+dj_add_n_queue	Add %1$d to Queue	Idagdag ang %1$d sa Pila
+dj_queued	Queued	Nakapila
+dj_queue_add	+ Queue	+ Pila
+dj_vibe_radio_from	Vibe Radio: %1$s	Vibe Radio: %1$s
+dj_yt_sign_in_banner	Sign in to YouTube for instant track loading	Mag-sign in sa YouTube para mabilis ang pag-load
+dj_sign_in	Sign in	Mag-sign in
+dj_retry	Retry	Subukan ulit
+dj_key_lock	Key Lock	Key Lock
+dj_split_cue_on	Split Cue: ON	Split Cue: ON
+dj_stems_title	4-Stem Isolation	4-Stem Isolation
+dj_lead_deck	Lead (%1$s)	Lead (%1$s)
+dj_beats_delta	%1$+d beats	%1$+d beats
+dj_beat_n	Beat %1$d	Beat %1$d
+dj_cue_n	Cue %1$d	Cue %1$d
+dj_xy_filter_reverb	Filter + Reverb	Filter + Reverb
+dj_xy_echo_hpf	3/4 Echo + HPF	3/4 Echo + HPF
+dj_xy_flanger_sweep	Flanger + Sweep	Flanger + Sweep
+
+dj_now_mashup_drop	Live mashup drop	Live mashup drop
+dj_now_acapella_flash	Acapella flash	Acapella flash
+dj_now_word_echo_out	Word-catch echo	Word-catch echo
+dj_now_bass_cut	Bass cut	Bass cut
+dj_now_loop_roll_drop	Loop roll drop	Loop roll drop
+dj_now_tempo_ramp_bridge	Tempo ramp	Tempo ramp
+dj_now_intro_loop	Intro loop blend	Intro loop blend
+dj_now_running_drop	Running drop swap	Running drop swap
+dj_now_acapella_echo	Acapella echo out	Acapella echo out
+player_fix_reencode	Fix (H.264)	Ayusin (H.264)
+player_fixing_codec	Re-encoding video to H.264 for playback…	Inaayos ang video sa H.264 para maplay…
+editor_edit_video	Edit	I-edit
+editor_combine_auto_edit	Combine / Auto Edit	Pagsamahin / Auto Edit
+editor_watch_download_first	Download this video first to edit it in the Video Editor.	I-download muna ang video na ito para ma-edit sa Video Editor.
+dj_now_tone_play	Tone play intro	Tone play intro
+dj_split_cue	Split Cue PFL	Split Cue PFL
+dj_copilot_drop	Drop	Drop
+dj_copilot_switch	Move	Palit
+dj_xy_pad	XY Touch FX Pad	XY Touch FX Pad
+dj_xy_latch	Hold	Hold
+dj_pad_mode_sfx	FX Pads	FX Pads
+dj_pad_mode_cues	Hot Cues	Hot Cues
+dj_pad_mode_jump	Beat Jump	Beat Jump
+dj_pad_mode_slicer	Slicer	Slicer
+dj_instant_doubles	Doubles	Doubles
+dj_persona_title	DJ Persona & Energy Arc	DJ Persona at Energy Arc
+dj_persona_club	Club Resident	Club Resident
+dj_persona_battle	3Style Battle	3Style Battle
+dj_persona_rnb	90s/00s R&B	90s/00s R&B
+dj_persona_fiesta	Pinoy Fiesta	Pinoy Fiesta
+dj_persona_workout	Workout	Workout
+dj_mic_fx_presets	MC Studio FX	MC Studio FX
+dj_mic_preset_clean	Clean	Clean
+dj_mic_preset_reverb	Club Reverb	Club Reverb
+dj_mic_preset_slapback	Slapback Echo	Slapback Echo
+dj_mic_preset_megaphone	Megaphone	Megaphone
+dj_export_mix_video	Export Mix as Video	I-export ang Mix bilang Video
+dj_export_mix_desc	Render an audio-reactive studio visualizer video with animated Now Playing track cards.	Gumawa ng visualizer video na may mga animated na Now Playing track card.
+dj_copy_chapters	Copy YouTube Chapters	Kopyahin ang YouTube Chapters
+dj_chapters_copied	Tracklist chapters copied	Nakopya na ang tracklist chapters
+dj_export_mix_done	Mix video saved to Gallery	Na-save ang mix video sa Gallery
+dj_export_mix_failed	Could not export mix video	Hindi ma-export ang mix video
+dj_midi_connected	USB MIDI: %1$s	USB MIDI: %1$s
+dj_midi_ready	USB-OTG MIDI ready (DDJ-FLX4 / DDJ-200)	Handa ang USB-OTG MIDI (DDJ-FLX4 / DDJ-200)
+dj_midi_learn	MIDI Learn	MIDI Learn
+tab_dj	DJ	DJ
+dj_remix_off	Off	Patay
+dj_flip_budots	Budots	Budots
+dj_flip_dembow	Dembow	Dembow
+dj_flip_jersey	Jersey	Jersey
+dj_flip_house	House	House
+dj_flip_trap	Trap 808	Trap 808
+dj_chop_half	1/2	1/2
+dj_chop_quarter	1/4	1/4
+dj_chop_budots	Budots	Budots
+dj_chop_triplet	Triplet	Triplet
+dj_now_hook_tease	Hook tease mashup	Hook tease mashup
+dj_now_syllable_switch	Vocal stutter switch	Vocal stutter switch
+dj_now_breath_drop	Stutter breath drop	Stutter breath drop
+dj_remix_section	Viral Live Remix	Viral Live Remix
+dj_viral_mode	Viral remix transitions	Viral remix transitions
+dj_viral_mode_desc	Unlock hook-tease mashups, vocal stutter switch-ups, and breath-drop slams	Buksan ang hook-tease mashups, vocal stutter switch-ups, at breath-drop slams
+dj_genre_flip	Instant Genre Flip (Live Club Drum Bed)	Instant Genre Flip (Live Club Drum Bed)
+dj_fader_chop	Beat-Synced Fader Chop	Beat-Synced Fader Chop
+dj_producer_tag	DJ Producer Tag	DJ Producer Tag
+dj_tag_fire	Drop DJ Tag	Drop DJ Tag
+dj_tag_save	Save Tag	I-save ang Tag
+mix_p_rnb	R&B Smooth	R&B Smooth
+mix_a_rnb	Warm 62 Hz body, silky low-mids, and gentle top-end sheen.	Mainit na 62 Hz bass, malinis na mid, at malinaw na high.
+mix_p_late_night	Late Night	Late Night
+mix_a_late_night	Gentle Fletcher-Munson low and high lift for low-volume listening.	Banayad na bass at treble boost para sa mahinang volume.
+mix_p_phone_spk	Phone Speaker	Phone Speaker
+mix_a_phone_spk	Safe sub-80 Hz roll-off and clear presence for phone speakers.	Ligtas na sub-80 Hz roll-off at malinaw na tunog para sa speaker ng telepono.
+eq_global_title	Klipzu Global Equalizer	Klipzu Global Equalizer
+eq_global_toggle	Use on Other Apps (Spotify, YouTube Music, etc.)	Gamitin sa Ibang App (Spotify, YouTube Music, atbp.)
+eq_global_desc	Apply this 10-band EQ to external music apps without double-EQing Klipzu	I-apply ang 10-band EQ sa ibang music app nang hindi nagdo-doble sa Klipzu
+eq_global_ready	Ready — start playing in Spotify or another app to attach	Handa na — mag-play sa Spotify o ibang app para kumonekta
+eq_global_active_on	Active on %1$s	Aktibo sa %1$s
+dj_split_cue_guide	Pre-listen to the cued deck privately in your headphones using a mono DJ splitter cable (Left = Speaker, Right = Headphones).	Pakinggan nang pribado ang cued deck sa headphones gamit ang mono DJ splitter cable (Kaliwa = Speaker, Kanan = Headphones).

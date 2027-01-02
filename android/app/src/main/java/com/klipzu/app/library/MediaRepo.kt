@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /** A video, song or photo on the phone, as the library shows it. */
+@androidx.compose.runtime.Immutable
 data class LocalMedia(
     val uri: Uri,
     val name: String,

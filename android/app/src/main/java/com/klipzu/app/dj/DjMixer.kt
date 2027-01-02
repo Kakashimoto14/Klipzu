@@ -2414,8 +2414,8 @@ class DjMixer(
     }
 
     companion object {
-        val DECK_A = Color(0xFF35D7FF)
-        val DECK_B = Color(0xFFFFB13D)
+        val DECK_A = com.klipzu.app.ui.theme.StudioColors.deckA
+        val DECK_B = com.klipzu.app.ui.theme.StudioColors.deckB
         /** Further off the beat than this (ms), a song in a mix jumps to it. */
         private const val FAR_OFF = 400f
         /** Auto-Mix only matches tempos this close with Key Lock ON: more would make the song sound wrong. */

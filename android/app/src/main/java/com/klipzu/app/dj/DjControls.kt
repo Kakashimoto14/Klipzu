@@ -85,22 +85,22 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** The console is always dark, like the real thing. */
+/** The console is always dark, unified with [com.klipzu.app.ui.theme.StudioColors]. */
 internal object DjColors {
-    val background = Color(0xFF090B0E)
-    val panel = Color(0xFF12161C)
-    val control = Color(0xFF1E252F)
-    val well = Color(0xFF0B0E12)
-    val line = Color(0xFF2A323E)
-    val text = Color(0xFFF2F4F8)
-    val quiet = Color(0xFF9AA7B4)
-    val live = Color(0xFFE53935)
+    val background = com.klipzu.app.ui.theme.StudioColors.canvas
+    val panel = com.klipzu.app.ui.theme.StudioColors.surface
+    val control = com.klipzu.app.ui.theme.StudioColors.control
+    val well = com.klipzu.app.ui.theme.StudioColors.well
+    val line = com.klipzu.app.ui.theme.StudioColors.border
+    val text = com.klipzu.app.ui.theme.StudioColors.text
+    val quiet = com.klipzu.app.ui.theme.StudioColors.muted
+    val live = com.klipzu.app.ui.theme.StudioColors.live
     /** Keys that go together. */
-    val fits = Color(0xFF6FE08A)
-    val onAccent = Color(0xFF0A0D10)
+    val fits = com.klipzu.app.ui.theme.StudioColors.sync
+    val onAccent = com.klipzu.app.ui.theme.StudioColors.onAccent
 }
 
-internal val ControlShape = RoundedCornerShape(10.dp)
+internal val ControlShape = RoundedCornerShape(12.dp)
 
 /** A square-ish console button: a label or an icon, lit in [accent] while [on]. */
 @kotlin.OptIn(ExperimentalFoundationApi::class)
@@ -118,7 +118,7 @@ internal fun DjButton(
 ) {
     Box(
         modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.4f)
             .clip(ControlShape)
             .background(if (on) accent else DjColors.control)
@@ -144,6 +144,7 @@ internal fun TouchButton(
     val up by rememberUpdatedState(onUp)
     Box(
         modifier
+            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.4f)
             .clip(ControlShape)
             .background(color(pressed))
@@ -166,23 +167,34 @@ internal fun TouchButton(
 }
 
 /**
- * A sound pad. It sounds while the finger is still down, but leaves a moment to see whether you only want to scroll.
- * [onHold] is for holding it longer, named [hold].
+ * A sound pad with a crisp vector icon (zero raw emoji). It sounds while the finger is still down,
+ * while allowing clean scrolling. [onHold] is for holding it longer, named [hold].
  */
 @Composable
 internal fun PadButton(
-    onTap: () -> Unit, modifier: Modifier, label: String, icon: String, accent: Color, on: Boolean = false,
-    hold: String? = null, onHold: (() -> Unit)? = null,
+    onTap: () -> Unit,
+    modifier: Modifier,
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    on: Boolean = false,
+    hold: String? = null,
+    onHold: (() -> Unit)? = null,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val tap by rememberUpdatedState(onTap)
     val held by rememberUpdatedState(onHold)
     val lit = pressed || on
+    val idleBg = remember(accent) { accent.copy(alpha = 0.16f) }
+    val borderCol = remember(accent, lit) { if (lit) accent else accent.copy(alpha = 0.35f) }
+    val fg = if (lit) DjColors.onAccent else DjColors.text
     Column(
         modifier
+            .heightIn(min = 64.dp)
             .clip(ControlShape)
-            .background(if (lit) accent else accent.copy(alpha = 0.18f))
+            .background(if (lit) accent else idleBg)
+            .border(1.dp, borderCol, ControlShape)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = label
@@ -229,13 +241,21 @@ internal fun PadButton(
                         } finally { pressed = false }
                     }
                 }
-            },
-        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+            }
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(icon, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        Icon(icon, null, Modifier.size(20.dp).clearAndSetSemantics { }, tint = if (lit) DjColors.onAccent else accent)
         Text(
-            label, Modifier.padding(horizontal = 3.dp).clearAndSetSemantics { }, color = if (lit) DjColors.onAccent else DjColors.text,
-            style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            label,
+            Modifier.clearAndSetSemantics { },
+            color = fg,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -244,7 +264,7 @@ private const val SCROLL_MS = 45L
 
 @Composable
 private fun ButtonFace(label: String?, icon: ImageVector?, tint: Color) = Row(verticalAlignment = Alignment.CenterVertically) {
-    if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = tint)
+    if (icon != null) Icon(icon, null, Modifier.size(20.dp), tint = tint)
     if (label != null) {
         Text(label, Modifier.padding(horizontal = 4.dp), color = tint, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -319,10 +339,11 @@ internal fun Knob(
     }
 }
 
-/** A channel fader standing up, with the deck's level beside it. */
+/** A channel fader standing up, with the deck's level beside it. Reads [value] & [level] in draw phase. */
 @Composable
-internal fun ChannelFader(value: Float, onChange: (Float) -> Unit, level: () -> Float, accent: Color, description: String, modifier: Modifier = Modifier) {
+internal fun ChannelFader(value: () -> Float, onChange: (Float) -> Unit, level: () -> Float, accent: Color, description: String, modifier: Modifier = Modifier) {
     val change by rememberUpdatedState(onChange)
+    val warnColor = remember { Color(0xFFFFD740) }
     Canvas(
         modifier
             .pointerInput(Unit) {
@@ -342,7 +363,7 @@ internal fun ChannelFader(value: Float, onChange: (Float) -> Unit, level: () -> 
             }
             .semantics {
                 contentDescription = description
-                progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(value(), 0f..1f)
                 setProgress { change(it.coerceIn(0f, 1f)); true }
             },
     ) {
@@ -357,23 +378,24 @@ internal fun ChannelFader(value: Float, onChange: (Float) -> Unit, level: () -> 
         val mw = 5.dp.toPx()
         for (i in 0 until 10) {
             val on = lit > i / 10f + 0.02f
-            val c = if (i >= 9) DjColors.live else if (i >= 7) Color(0xFFFFD740) else accent
+            val c = if (i >= 9) DjColors.live else if (i >= 7) warnColor else accent
             drawRoundRect(if (on) c else DjColors.control, Offset(size.width - mw - 1.dp.toPx(), size.height - (i + 1) * seg), Size(mw, seg - 2.dp.toPx()), CornerRadius(2.dp.toPx()))
         }
-        val y = bottom - (bottom - top) * value
+        val y = bottom - (bottom - top) * value()
         val cw = 24.dp.toPx()
         drawRoundRect(DjColors.text, Offset(x - cw / 2, y - cap / 2), Size(cw, cap), CornerRadius(4.dp.toPx()))
         drawLine(DjColors.onAccent, Offset(x - cw / 2 + 4.dp.toPx(), y), Offset(x + cw / 2 - 4.dp.toPx(), y), 2.dp.toPx())
     }
 }
 
-/** From deck A to deck B, with a small stop in the middle. */
+/** From deck A to deck B, with a small stop in the middle. Reads [value] in draw phase (zero 60Hz recomposition). */
 @Composable
-internal fun CrossfaderSlider(value: Float, onChange: (Float) -> Unit, description: String, modifier: Modifier = Modifier) {
+internal fun CrossfaderSlider(value: () -> Float, onChange: (Float) -> Unit, description: String, modifier: Modifier = Modifier) {
     val change by rememberUpdatedState(onChange)
     val haptic = LocalHapticFeedback.current
     Canvas(
         modifier
+            .heightIn(min = 48.dp)
             .pointerInput(Unit) {
                 val cap = 34.dp.toPx()
                 var last = -1f
@@ -398,18 +420,19 @@ internal fun CrossfaderSlider(value: Float, onChange: (Float) -> Unit, descripti
             }
             .semantics {
                 contentDescription = description
-                progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(value(), 0f..1f)
                 setProgress { change(it.coerceIn(0f, 1f)); true }
             },
     ) {
+        val v = value()
         val cap = 34.dp.toPx()
         val left = cap / 2
         val span = size.width - cap
         val y = size.height / 2
         val w = 5.dp.toPx()
-        val x = left + span * value
-        drawLine(DjMixer.DECK_A.copy(alpha = 0.25f + 0.75f * (1f - value)), Offset(left, y), Offset(left + span / 2, y), w, StrokeCap.Round)
-        drawLine(DjMixer.DECK_B.copy(alpha = 0.25f + 0.75f * value), Offset(left + span / 2, y), Offset(left + span, y), w, StrokeCap.Round)
+        val x = left + span * v
+        drawLine(DjMixer.DECK_A.copy(alpha = 0.25f + 0.75f * (1f - v)), Offset(left, y), Offset(left + span / 2, y), w, StrokeCap.Round)
+        drawLine(DjMixer.DECK_B.copy(alpha = 0.25f + 0.75f * v), Offset(left + span / 2, y), Offset(left + span, y), w, StrokeCap.Round)
         for (i in 0..10) {
             val tx = left + span * i / 10
             val h = (if (i % 5 == 0) 9 else 5).dp.toPx()
@@ -427,11 +450,13 @@ internal fun CrossfaderSlider(value: Float, onChange: (Float) -> Unit, descripti
  */
 @Composable
 internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier: Modifier = Modifier) {
-    val soft = remember { Paint().apply { isAntiAlias = false; color = deck.accent.copy(alpha = 0.42f).toArgb() } }
-    val strong = remember { Paint().apply { isAntiAlias = false; color = deck.accent.toArgb() } }
+    val soft = remember(deck.accent) { Paint().apply { isAntiAlias = false; color = deck.accent.copy(alpha = 0.42f).toArgb() } }
+    val strong = remember(deck.accent) { Paint().apply { isAntiAlias = false; color = deck.accent.toArgb() } }
     val bassPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFFFF6B35).toArgb() } }
     val midPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFF10B981).copy(alpha = 0.78f).toArgb() } }
     val highPaint = remember { Paint().apply { isAntiAlias = false; color = Color(0xFF60A5FA).copy(alpha = 0.90f).toArgb() } }
+    val loopTint = remember(deck.accent) { deck.accent.copy(alpha = 0.22f) }
+    val beatLine = remember { Color.White.copy(alpha = 0.28f) }
     val lines = remember { arrayOf(FloatArray(0), FloatArray(0), FloatArray(0)) }
     Canvas(
         modifier
@@ -461,13 +486,13 @@ internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier:
 
         if (deck.looping) {
             val a = x(deck.loopStart.toFloat()); val b = x((deck.loopStart + deck.loopLength).toFloat())
-            drawRect(deck.accent.copy(alpha = 0.22f), Offset(a, 0f), Size((b - a).coerceAtLeast(1f), size.height))
+            drawRect(loopTint, Offset(a, 0f), Size((b - a).coerceAtLeast(1f), size.height))
         }
         if (deck.bpm > 0f && deck.durMs > 0) {
             val beat = 60_000f / deck.bpm
             var t = deck.beatMs + kotlin.math.ceil((from - deck.beatMs) / beat) * beat
             while (t < from + window) {
-                if (t in 0f..deck.durMs.toFloat()) drawLine(Color.White.copy(alpha = 0.28f), Offset(x(t), 0f), Offset(x(t), size.height), 1.dp.toPx())
+                if (t in 0f..deck.durMs.toFloat()) drawLine(beatLine, Offset(x(t), 0f), Offset(x(t), size.height), 1.dp.toPx())
                 t += beat
             }
         }
@@ -540,14 +565,24 @@ internal fun Waveform(deck: Deck, mixer: DjMixer, description: String, modifier:
         val parts = deck.parts
         val script = deck.script
         if (parts != null) {
-            cuePip(x(script?.mixInMs ?: parts.mixInMs), Color(0xFF34D399))
-            cuePip(x(parts.drop), Color(0xFFFBBF24))
-            script?.mixOutMs?.let { cuePip(x(it), Color(0xFFFB7185)) }
+            cuePip(x(script?.mixInMs ?: parts.mixInMs), CueMixInColor, CueMixInLine)
+            cuePip(x(parts.drop), CueDropColor, CueDropLine)
+            script?.mixOutMs?.let { cuePip(x(it), CueMixOutColor, CueMixOutLine) }
         }
         deck.hotCues.forEach { c -> if (c != null) marker(x(c.toFloat()), Color.White) }
         drawLine(Color.White, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), 2.dp.toPx())
     }
 }
+
+private val CueMixInColor = Color(0xFF34D399)
+private val CueMixInLine = CueMixInColor.copy(alpha = 0.72f)
+private val CueDropColor = Color(0xFFFBBF24)
+private val CueDropLine = CueDropColor.copy(alpha = 0.72f)
+private val CueMixOutColor = Color(0xFFFB7185)
+private val CueMixOutLine = CueMixOutColor.copy(alpha = 0.72f)
+private val OverviewQuietColor = DjColors.quiet.copy(alpha = 0.45f)
+private val VinylGrooveColor = Color.White.copy(alpha = 0.05f)
+private val VinylBodyColor = Color(0xFF14181E)
 
 private fun DrawScope.marker(x: Float, color: Color) {
     if (x < 0 || x > size.width) return
@@ -555,9 +590,9 @@ private fun DrawScope.marker(x: Float, color: Color) {
     drawCircle(color, 3.5.dp.toPx(), Offset(x, 3.5.dp.toPx()))
 }
 
-private fun DrawScope.cuePip(x: Float, color: Color) {
+private fun DrawScope.cuePip(x: Float, color: Color, lineColor: Color) {
     if (x < 0 || x > size.width) return
-    drawLine(color.copy(alpha = 0.72f), Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
+    drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
     drawCircle(color, 2.2.dp.toPx(), Offset(x, size.height - 2.5.dp.toPx()))
 }
 
@@ -601,19 +636,18 @@ internal fun SongOverview(deck: Deck, mixer: DjMixer, description: String, modif
                 cache[0] = peaks; cache[1] = durMs; cache[2] = count; cache[3] = bars
             }
             val stroke = step * 0.6f
-            val quietColor = DjColors.quiet.copy(alpha = 0.45f)
             for (idx in 0 until count) {
                 val x = step / 2 + idx * step
                 val h = bars[idx] * mid * 0.85f + 0.5f
-                drawLine(if (x <= here) deck.accent else quietColor, Offset(x, mid - h), Offset(x, mid + h), stroke)
+                drawLine(if (x <= here) deck.accent else OverviewQuietColor, Offset(x, mid - h), Offset(x, mid + h), stroke)
             }
         }
         val parts = deck.parts
         val script = deck.script
         if (parts != null && durMs > 0) {
-            cuePip((script?.mixInMs ?: parts.mixInMs) / durMs * size.width, Color(0xFF34D399))
-            cuePip(parts.drop / durMs * size.width, Color(0xFFFBBF24))
-            script?.mixOutMs?.let { cuePip(it / durMs * size.width, Color(0xFFFB7185)) }
+            cuePip((script?.mixInMs ?: parts.mixInMs) / durMs * size.width, CueMixInColor, CueMixInLine)
+            cuePip(parts.drop / durMs * size.width, CueDropColor, CueDropLine)
+            script?.mixOutMs?.let { cuePip(it / durMs * size.width, CueMixOutColor, CueMixOutLine) }
         }
         deck.hotCues.forEach { c -> if (c != null && durMs > 0) marker(c.toFloat() / durMs * size.width, Color.White) }
         if (durMs > 0) drawLine(Color.White, Offset(here, 0f), Offset(here, size.height), 2.dp.toPx())
@@ -626,6 +660,7 @@ internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: (
     val haptic = LocalHapticFeedback.current
     val empty by rememberUpdatedState(onEmpty)
     val track = deck.track
+    val labelTint = remember(deck.accent, track == null) { deck.accent.copy(alpha = if (track == null) 0.25f else 0.85f) }
     Box(
         modifier
             .clip(CircleShape)
@@ -679,9 +714,9 @@ internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: (
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = (deck.posMs + deck.hand.toLong()).mod(TURN_MS.toLong()) / TURN_MS * 360f }) {
             Canvas(Modifier.fillMaxSize()) {
                 val r = size.minDimension / 2
-                drawCircle(Color(0xFF14181E), r)
-                for (i in 0 until 6) drawCircle(Color.White.copy(alpha = 0.05f), r * (0.58f + i * 0.06f), style = Stroke(1.dp.toPx()))
-                drawCircle(deck.accent.copy(alpha = if (track == null) 0.25f else 0.85f), r * 0.5f)
+                drawCircle(VinylBodyColor, r)
+                for (i in 0 until 6) drawCircle(VinylGrooveColor, r * (0.58f + i * 0.06f), style = Stroke(1.dp.toPx()))
+                drawCircle(labelTint, r * 0.5f)
                 // The mark that shows it turning.
                 drawLine(DjColors.text, Offset(center.x, center.y - r * 0.9f), Offset(center.x, center.y - r * 0.62f), 3.dp.toPx(), StrokeCap.Round)
             }
@@ -695,9 +730,6 @@ internal fun Platter(deck: Deck, mixer: DjMixer, description: String, onEmpty: (
             if (deck.durMs > 0) {
                 drawArc(deck.accent, -90f, 360f * (deck.posMs.toFloat() / deck.durMs).coerceIn(0f, 1f), false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w))
             }
-        }
-        if (track == null) {
-            Text("+", style = MaterialTheme.typography.headlineLarge, color = DjColors.text, modifier = Modifier.clearAndSetSemantics { })
         }
     }
 }

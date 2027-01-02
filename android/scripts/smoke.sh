@@ -108,7 +108,7 @@ dj_mix() {
   adb shell am start -W -n $PKG/.dj.DjStudioActivity -d "content://media/external/audio/media/$smoke_a" --es mime audio/wav --es title "Smoke\ A"
   $UI wait "128.0" 60 || { $UI texts; return 1; }
   $UI tap "Tap to choose" && $UI wait "smoke-b" 20 && $UI tap "smoke-b" && $UI wait "120.0" 60 || { $UI texts; $UI shot dj-pick; return 1; }
-  $UI tap "Auto DJ" && $UI tap "64" || return 1
+  $UI tap "Auto DJ" && { $UI texts | grep -q "64" || adb shell input swipe 500 2000 500 1200 300; } && $UI tap "64" || return 1
   $UI tap "REC" && $UI tap "Play" && sleep 5 && $UI tap "Auto-Mix" || { $UI texts; return 1; }
   sleep 12; $UI shot dj-mixing; sleep 32
   timeout 15 adb exec-out screencap -p >/dev/null || true
@@ -124,7 +124,8 @@ if part mix; then
   # What follows when you name one song. The sites may refuse a server, so this only shows it.
   one_song() {
     adb logcat -c
-    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Auto-Mix" 40 || return
+    $UI tap "Auto DJ" && $UI wait "What should I play" 20 || return
     $UI tap "What should I play" && adb shell input text "palayo%ssa%smundo" && adb shell input keyevent KEYCODE_ENTER || return
     for i in $(seq 1 20); do [ "$(adb logcat -d -s KlipzuDj | grep -c 'got a song')" -ge 3 ] && break; sleep 3; done
     adb shell input swipe 500 1900 500 1300 300; sleep 1
@@ -134,7 +135,7 @@ if part mix; then
   # The pads: a short sound, music that goes on until the next tap, and a sound of your own.
   dj_pads() {
     adb logcat -c
-    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Auto-Mix" 40 || return 1
     $UI tap "Pads" && $UI wait "Airhorn" 20 && $UI shot dj-pads && $UI tap "Airhorn" || { $UI texts; return 1; }
     $UI drag "Laughs" -500 0; sleep 1; $UI drag "Teasing" -500 0; sleep 1
     $UI tap "Touching" && $UI tap "Sad piano" && $UI wait "Stop the sounds" 10 || { $UI texts; $UI shot dj-touching; return 1; }
@@ -159,19 +160,19 @@ if part mix; then
   dj_tricks() {
     adb logcat -c
     adb shell am start -W -n $PKG/.dj.DjStudioActivity -d "content://media/external/audio/media/$smoke_a" --es mime audio/wav --es title "Smoke\ A"
-    $UI wait "128.0" 60 && $UI tap "Play" && $UI tap "Tricks" && $UI wait "Scratch solo" 20 && sleep 3 && $UI tap "Scratch solo" || { $UI texts; return 1; }
+    $UI wait "128.0" 60 && $UI tap "Play" && $UI tap "Remix" && $UI wait "Scratch solo" 20 && sleep 3 && $UI tap "Scratch solo" || { $UI texts; return 1; }
     $UI shot dj-tricks; sleep 8; $UI tap "Cue juggle"; sleep 6
-    $UI tap "Sound" && $UI tap "Phaser" || { $UI texts; return 1; }
+    $UI tap "FX" && $UI tap "Phaser" || { $UI texts; return 1; }
     sleep 2; $UI shot dj-effects
-    $UI tap "Auto DJ" && $UI tap "Aggressive" || { $UI texts; return 1; }
+    $UI tap "Auto DJ" && { $UI texts | grep -q "Aggressive" || adb shell input swipe 500 2000 500 1200 300; } && $UI tap "Aggressive" || { $UI texts; return 1; }
     sleep 1; $UI shot dj-aggressive
     adb logcat -d -s KlipzuDj | sed 's/.*KlipzuDj: //'
     adb logcat -d -s KlipzuDj | grep -q "trick CUTS" && adb logcat -d -s KlipzuDj | grep -q "trick JUGGLE" && ! adb logcat -d -s KlipzuDj | grep "can't be read"
   }
   # Two songs in Up next change places when you drag the first one down.
   dj_queue() {
-    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
-    $UI texts | grep -q "Add songs" || { adb shell input swipe 500 2000 500 1300 300; sleep 1; }
+    adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Auto-Mix" 40 || return 1
+    $UI tap "Queue" && $UI wait "Add songs" 20 || { $UI texts; return 1; }
     $UI tap "Add songs" && $UI wait "smoke-a" 20 && $UI tap "smoke-a" && $UI tap "smoke-b" || { $UI texts; $UI shot dj-queue; return 1; }
     adb shell input keyevent KEYCODE_BACK; sleep 2
     $UI texts | grep -q "Move smoke-b" || { adb shell input swipe 500 2000 500 1750 600; sleep 1; }
@@ -195,7 +196,7 @@ fi
 # The live DJ: finds real songs (SoundCloud; YouTube blocks GitHub's servers), plays them and mixes to the next.
 live_dj() {
   adb logcat -c
-  adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Live DJ" 40 || return 1
+  adb shell am start -W -n $PKG/.dj.DjStudioActivity; $UI wait "Auto-Mix" 40 || return 1
   $UI tap "Tap to choose" && $UI wait "Online" 20 && $UI tap "Online" && $UI tap "Search songs and videos online" || { $UI texts; $UI shot dj-online; return 1; }
   sleep 1.5
   adb shell input text "house%smusic"; sleep 1
@@ -212,7 +213,8 @@ live_dj() {
   $UI wait "One More Time" 15 || { $UI texts; echo "no songs for a mood"; return 1; }
   echo "first songs seen after $(( ($(date +%s%N) - asked) / 1000000 )) ms"; sleep 6; echo "--- found online:"; $UI texts; $UI shot dj-online
   adb shell input keyevent KEYCODE_BACK; sleep 2
-  $UI texts | grep -q "Live DJ" || adb shell input keyevent KEYCODE_BACK
+  $UI texts | grep -q "Auto-Mix" || adb shell input keyevent KEYCODE_BACK
+  $UI tap "Auto DJ" && $UI wait "Live DJ" 20 || { $UI texts; return 1; }
   $UI wait "House" 20 || { $UI texts; adb shell input swipe 900 1430 200 1430 300; sleep 1; }
   $UI tap "What should I play" && sleep 1 && adb shell input text "house%smusic" && sleep 0.5 && adb shell input keyevent KEYCODE_ENTER || { $UI texts; return 1; }
   for i in $(seq 1 60); do
@@ -223,6 +225,7 @@ live_dj() {
   $UI shot dj-live
   # The sites may refuse a server; that says nothing about the app.
   if ! echo "$t" | grep -q "Stop"; then echo "no songs for the live DJ: $t"; return 0; fi
+  $UI texts | grep -q "1 min" || adb shell input swipe 500 2000 500 1200 300
   $UI tap "1 min"; $UI tap "REC"
   for i in $(seq 1 45); do adb logcat -d -s KlipzuDj | grep -q "KlipzuDj: mix" && break; sleep 4; done
   $UI shot dj-live-mix; sleep 25
