@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -84,6 +86,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.klipzu.app.R
 import com.klipzu.app.data.DownloadItem
 import com.klipzu.app.data.History
@@ -100,6 +103,7 @@ import com.klipzu.app.ui.components.SearchPill
 import com.klipzu.app.ui.components.SectionHeader
 import com.klipzu.app.ui.theme.Space
 import com.klipzu.app.ui.theme.hairlineBorder
+import com.klipzu.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -117,7 +121,9 @@ fun DownloadsScreen() {
     var confirmDelete by remember { mutableStateOf<Set<String>?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<DownloadItem?>(null) }
+    var speedMenuOpen by remember { mutableStateOf(false) }
     val selecting = selected.isNotEmpty()
+    val speedLimit by Downloads.speedLimitKbps.collectAsState()
 
     BackHandler(enabled = selecting) { selected = emptySet() }
 
@@ -164,6 +170,33 @@ fun DownloadsScreen() {
             )
         } else {
             ScreenTitle(stringResource(R.string.shortcut_downloads)) {
+                if (inProgress.isNotEmpty() || speedLimit > 0) {
+                    Box {
+                        IconButton(onClick = { speedMenuOpen = true }) {
+                            Icon(
+                                Icons.Rounded.Speed,
+                                contentDescription = stringResource(R.string.dl_speed_cap),
+                                tint = if (speedLimit > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
+                            listOf(
+                                0 to stringResource(R.string.dl_max_speed),
+                                1024 to "1 MB/s",
+                                2048 to "2 MB/s",
+                                5120 to "5 MB/s",
+                            ).forEach { (kbps, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(label, style = MaterialTheme.typography.bodyMedium.tabular()) },
+                                    onClick = { Downloads.setSpeedLimit(kbps); speedMenuOpen = false },
+                                    trailingIcon = {
+                                        if (speedLimit == kbps) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 if (pending.any { it.isActive }) TextButton(onClick = { Downloads.pauseAll() }) { Text(stringResource(R.string.action_pause_all)) }
                 else if (pending.any { it.status == Status.PAUSED }) TextButton(onClick = { Downloads.resumeAll(context) }) { Text(stringResource(R.string.resume_all)) }
                 if (finished.isNotEmpty()) TextButton(onClick = { confirmClear = true }) {
@@ -177,18 +210,10 @@ fun DownloadsScreen() {
             return@Column
         }
 
-        val speedLimit by Downloads.speedLimitKbps.collectAsState()
         LazyColumn(contentPadding = PaddingValues(horizontal = Space.screen, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             if (inProgress.isNotEmpty()) {
-                item("qh") { SectionHeader(stringResource(R.string.in_progress, inProgress.size), side = 0.dp) }
-                item("speedcap") {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        listOf(0 to "Max speed", 1024 to "1 MB/s", 2048 to "2 MB/s", 5120 to "5 MB/s").forEach { (kbps, label) ->
-                            FilterChip(selected = speedLimit == kbps, onClick = { Downloads.setSpeedLimit(kbps) }, label = { Text(label) })
-                        }
-                    }
-                }
-                items(inProgress, key = { it.id }) { item ->
+                item("qh", contentType = "section") { SectionHeader(stringResource(R.string.in_progress, inProgress.size), side = 0.dp) }
+                items(inProgress, key = { it.id }, contentType = { "active" }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
                         onDetails = { details = item },
@@ -196,21 +221,21 @@ fun DownloadsScreen() {
                 }
             }
             if (processing.isNotEmpty()) {
-                item("ph") { SectionHeader(stringResource(R.string.dl_processing_n, processing.size), side = 0.dp) }
-                items(processing, key = { it.id }) { item ->
+                item("ph", contentType = "section") { SectionHeader(stringResource(R.string.dl_processing_n, processing.size), side = 0.dp) }
+                items(processing, key = { it.id }, contentType = { "active" }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
                         onDetails = { details = item },
                         onDelete = { confirmDelete = setOf(item.id) })
                 }
             }
-            item("fh") {
+            item("fh", contentType = "filters") {
                 Column {
                     if (kinds.size > 2) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                             kinds.forEach { (k, label) ->
                                 val n = when (k) { null -> finished.size; "FAILED" -> finished.count { it.status == Status.FAILED }; else -> finished.count { it.kind == k } }
-                                FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text("${stringResource(label)} $n") })
+                                FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text("${stringResource(label)} $n", style = MaterialTheme.typography.labelLarge.tabular()) })
                             }
                         }
                     }
@@ -228,8 +253,8 @@ fun DownloadsScreen() {
                 }
             }
             if (shownFailed.isNotEmpty()) {
-                item("failh") { SectionHeader("${stringResource(R.string.filter_failed)} (${shownFailed.size})", side = 0.dp) }
-                items(shownFailed, key = { it.id }) { item ->
+                item("failh", contentType = "section") { SectionHeader("${stringResource(R.string.filter_failed)} (${shownFailed.size})", side = 0.dp) }
+                items(shownFailed, key = { it.id }, contentType = { "failed" }) { item ->
                     DownloadRow(item, context, item.id in selected, selecting,
                         onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
                         onDetails = { details = item },
@@ -238,11 +263,11 @@ fun DownloadsScreen() {
             }
             if (shownCompleted.isNotEmpty()) {
                 if (pending.isNotEmpty() || shownFailed.isNotEmpty()) {
-                    item("doneh") { SectionHeader("${stringResource(R.string.finished)} (${shownCompleted.size})", side = 0.dp) }
+                    item("doneh", contentType = "section") { SectionHeader("${stringResource(R.string.finished)} (${shownCompleted.size})", side = 0.dp) }
                 }
                 if (isLandscape) {
                     val pairs = shownCompleted.chunked(2)
-                    items(pairs, key = { pair -> "dlrow_${pair.first().id}" }) { rowItems ->
+                    items(pairs, key = { pair -> "dlrow_${pair.first().id}" }, contentType = { "done_pair" }) { rowItems ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                             rowItems.forEach { item ->
                                 Box(Modifier.weight(1f)) {
@@ -256,7 +281,7 @@ fun DownloadsScreen() {
                         }
                     }
                 } else {
-                    items(shownCompleted, key = { it.id }) { item ->
+                    items(shownCompleted, key = { it.id }, contentType = { "done" }) { item ->
                         DownloadRow(item, context, item.id in selected, selecting,
                             onSelect = { selected = if (item.id in selected) selected - item.id else selected + item.id },
                             onDetails = { details = item },
@@ -316,7 +341,7 @@ private fun SelectionBar(
     Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.xs, vertical = Space.xs), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.done_selecting)) }
-            Text(stringResource(R.string.n_selected, count), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.n_selected, count), style = MaterialTheme.typography.titleMedium.tabular(), modifier = Modifier.weight(1f))
             TextButton(onClick = onAll) { Text(stringResource(R.string.select_all)) }
             if (canRetry) IconButton(onClick = onRetry) { Icon(Icons.Rounded.Refresh, stringResource(R.string.retry)) }
             IconButton(onClick = onRemove) { Icon(Icons.Rounded.PlaylistRemove, stringResource(R.string.remove_from_list)) }
@@ -362,6 +387,10 @@ private fun DownloadRow(
         item.status == Status.FAILED -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
         else -> hairlineBorder()
     }
+    val thumbData = item.thumbnail ?: item.files.firstOrNull()?.takeIf { it.mime.startsWith("image") || it.mime.startsWith("video") }?.uri
+    val thumbReq = remember(context, thumbData) {
+        thumbData?.let { ImageRequest.Builder(context).data(it).size(180, 180).build() }
+    }
     Surface(
         shape = MaterialTheme.shapes.large,
         color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -379,10 +408,14 @@ private fun DownloadRow(
                     val icon = kindIcon(item)
                     Icon(icon, null, Modifier.align(Alignment.Center).size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     // The site's cover, or a frame of the saved file when the site has none.
-                    AsyncImage(
-                        item.thumbnail ?: item.files.firstOrNull()?.takeIf { it.mime.startsWith("image") || it.mime.startsWith("video") }?.uri,
-                        null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                    )
+                    if (thumbReq != null) {
+                        AsyncImage(
+                            model = thumbReq,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     if (checked) {
                         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.CheckCircle, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
@@ -393,7 +426,7 @@ private fun DownloadRow(
                     Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
                         listOfNotNull(item.qualityLabel, item.site.ifBlank { null }, Format.size(item.files.sumOf { it.size }.takeIf { it > 0 })).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (!selecting) RowActions(item, context, missing, onDetails, onDelete, menu, { menu = it })
@@ -420,7 +453,8 @@ private fun DownloadRow(
                             Format.speed(item.speedBps).takeIf { !item.isProcessing },
                             Format.eta(item.etaSec)?.takeIf { !item.isProcessing }?.let { stringResource(R.string.time_left, it) },
                         ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Status.FAILED -> {
@@ -428,13 +462,13 @@ private fun DownloadRow(
                     if (item.errorKind == "BOT_CHECK" || item.errorKind == "LOGIN_REQUIRED" || item.errorKind == "PRIVATE") {
                         val siteKey = remember(item.url) { com.klipzu.app.engine.Engine.siteKey(item.url) }
                         if (siteKey != null) {
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = { com.klipzu.app.ui.browser.BrowserActivity.signIn(context, siteKey) },
-                                modifier = Modifier.height(34.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                             ) {
-                                Text("Sign in to fix ($siteKey)", style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(R.string.dl_sign_in_fix, siteKey), style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -455,7 +489,7 @@ private fun StatusLine(icon: ImageVector, text: String, color: Color) {
     Row(Modifier.padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(16.dp), tint = color)
         Spacer(Modifier.size(6.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -466,7 +500,7 @@ private fun RowActions(
 ) {
     when (item.status) {
         Status.QUEUED -> Row {
-            IconButton(onClick = { Downloads.promoteToTop(context, item.id) }) { Icon(Icons.Rounded.KeyboardArrowUp, "Move to top") }
+            IconButton(onClick = { Downloads.promoteToTop(context, item.id) }) { Icon(Icons.Rounded.KeyboardArrowUp, stringResource(R.string.dl_move_top)) }
             IconButton(onClick = { Downloads.pause(item.id) }) { Icon(Icons.Rounded.Pause, stringResource(R.string.pause)) }
             IconButton(onClick = { Downloads.cancel(item.id) }) { Icon(Icons.Rounded.Close, stringResource(R.string.cancel)) }
         }
@@ -525,12 +559,16 @@ private fun RowActions(
 @Composable
 private fun DetailsDialog(item: DownloadItem, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(item.title, maxLines = 3, overflow = TextOverflow.Ellipsis) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Detail(stringResource(R.string.d_status), statusText(item))
                 Detail(stringResource(R.string.d_source), item.site)
                 item.creator?.let { Detail(stringResource(R.string.d_creator), it) }
@@ -554,7 +592,13 @@ private fun DetailsDialog(item: DownloadItem, onDismiss: () -> Unit) {
     if (confirm) {
         ConfirmDialog(
             stringResource(R.string.delete_files_title, item.files.size), stringResource(R.string.delete_files_body), stringResource(R.string.delete),
-            onConfirm = { item.files.forEach { MediaSaver.delete(context, it) }; History.remove(setOf(item.id)); onDismiss() },
+            onConfirm = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { item.files.forEach { MediaSaver.delete(context, it) } }
+                    History.remove(setOf(item.id))
+                    onDismiss()
+                }
+            },
             onDismiss = { confirm = false },
         )
     }

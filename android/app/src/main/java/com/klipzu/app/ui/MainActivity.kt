@@ -14,6 +14,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,7 +37,6 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,8 +81,11 @@ import com.klipzu.app.ui.home.HomeScreen
 import com.klipzu.app.ui.home.HomeViewModel
 import com.klipzu.app.ui.settings.SettingsScreen
 import com.klipzu.app.ui.theme.KlipzuTheme
+import com.klipzu.app.ui.theme.tabular
 import com.klipzu.app.update.AppUpdater
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
@@ -268,8 +272,10 @@ private fun Root(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val stateHolder = rememberSaveableStateHolder()
-    val items by History.items.collectAsState()
-    val active = items.count { it.isActive }
+    val active by remember {
+        History.items.map { list -> list.count { it.isActive } }.distinctUntilChanged()
+    }.collectAsState(initial = 0)
+    val reducedMotion = remember(context) { reducedMotionStatic(context) }
     val view = stringResource(R.string.view)
 
     BackHandler(enabled = tab != Tab.HOME) { onTab(Tab.HOME) }
@@ -317,7 +323,7 @@ private fun Root(
                     label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         if (t == Tab.DOWNLOADS && active > 0) {
-                            BadgedBox(badge = { Badge { Text("$active") } }) {
+                            BadgedBox(badge = { Badge { Text("$active", style = MaterialTheme.typography.labelSmall.tabular()) } }) {
                                 Icon(if (t == tab) t.selectedIcon else t.icon, contentDescription = null)
                             }
                         } else {
@@ -337,18 +343,18 @@ private fun Root(
                         context.getString(R.string.tab_dj),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = Color(0xFFD4FF5C),
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 },
                 icon = {
                     androidx.compose.material3.Surface(
                         shape = androidx.compose.foundation.shape.CircleShape,
-                        color = Color(0xFFD4FF5C),
-                        contentColor = Color(0xFF090B0E),
-                        shadowElevation = 6.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shadowElevation = 0.dp,
                     ) {
                         androidx.compose.foundation.layout.Box(
-                            Modifier.size(34.dp),
+                            Modifier.size(38.dp),
                             contentAlignment = androidx.compose.ui.Alignment.Center,
                         ) {
                             Icon(
@@ -381,8 +387,9 @@ private fun Root(
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
-                        if (reducedMotionStatic(context)) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                        else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                        if (reducedMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        else fadeIn(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) togetherWith
+                            fadeOut(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium))
                     },
                     label = "tab",
                 ) { current ->

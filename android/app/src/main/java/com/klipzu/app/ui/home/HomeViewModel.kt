@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** A playlist or channel being picked from. */
+@androidx.compose.runtime.Immutable
 data class CollectionPick(
     val collection: MediaCollection,
     val selected: Set<Int> = emptySet(),
@@ -41,6 +42,7 @@ data class CollectionPick(
     val audio: Boolean = false,
 )
 
+@androidx.compose.runtime.Immutable
 data class HomeState(
     val input: String = "",
     val loading: Boolean = false,
