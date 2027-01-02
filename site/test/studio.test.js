@@ -256,9 +256,9 @@ test("studio HTML, PWA manifest, icons, SW, and vercel.json satisfy strict CSP a
   assert.ok(existsSync(new URL("../public/studio/icons/icon-192.png", import.meta.url)));
   assert.ok(existsSync(new URL("../public/studio/icons/icon-512.png", import.meta.url)));
 
-  // Service worker syntax valid, bumped to v2-5-0, instant takeover, and network-first JS/HTML
+  // Service worker syntax valid, bumped to v2-6-0, instant takeover, and network-first JS/HTML
   assert.doesNotThrow(() => new Function(sw));
-  assert.match(sw, /klipzu-studio-v2-5-0/);
+  assert.match(sw, /klipzu-studio-v2-6-0/);
   assert.match(sw, /self\.skipWaiting\(\)/);
   assert.match(sw, /self\.clients\.claim\(\)/);
   assert.match(sw, /endsWith\("\.js"\)/);
@@ -583,3 +583,49 @@ test("WebMidiController.connect resolves cleanly to 'USB MIDI: Connect Controlle
     else delete globalThis.navigator;
   }
 });
+
+test("v2.3.0 Web Studio enforces Android obsidian tokens, Firefox sliders, zero ghost BPM/sparkles, MIDI presets, idle RAF, timeline zoom, and Library grouping", () => {
+  const html = readFileSync(new URL("../public/studio/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/studio/studio.css", import.meta.url), "utf8");
+  const djJs = readFileSync(new URL("../public/studio/js/dj-ui.js", import.meta.url), "utf8");
+  const editorJs = readFileSync(new URL("../public/studio/js/editor-ui.js", import.meta.url), "utf8");
+  const libJs = readFileSync(new URL("../public/studio/js/library-ui.js", import.meta.url), "utf8");
+
+  // Android StudioColors parity & dark-workspace obsidian chrome sync
+  assert.match(css, /--dj-bg:\s*#0B0D12/i);
+  assert.match(css, /--deck-a:\s*#00E5FF/i);
+  assert.match(css, /--deck-b:\s*#FFAB00/i);
+  assert.match(css, /\.app-shell\.dark-workspace\s+\.sidebar/);
+  assert.match(css, /::-moz-range-thumb/);
+  assert.match(css, /tabular-nums/);
+  assert.match(css, /safe-area-inset-bottom/);
+
+  // Zero ghost demo metadata or decorative sparkle clutter in static HTML
+  assert.doesNotMatch(html, /Klipzu Club Groove A/);
+  assert.doesNotMatch(html, /128\.0 BPM/);
+  assert.doesNotMatch(html, /✨/);
+  assert.match(html, /id="copilot-bar"[^>]*\bhidden\b/);
+
+  // Idle RAF guard in dj-ui.js, real zoom + playhead in editor-ui.js, real grouping in library-ui.js
+  assert.match(djJs, /function shouldAnimateFrame/);
+  assert.match(djJs, /setViewActive/);
+  assert.match(editorJs, /--playhead-x/);
+  assert.match(editorJs, /block\.style\.width/);
+  assert.match(libJs, /function groupAudioItems/);
+
+  // MidiMapper 7-bit ddj200 preset suppresses 14-bit LSB re-triggers
+  const store = new Map();
+  const mockStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+  };
+  const mapper = new MidiMapper(mockStorage);
+  assert.equal(mapper.preset, "flx4");
+  assert.equal(mapper.setPreset("ddj200"), "ddj200");
+  const msb7 = mapper.map(parseMidiMessage([0xb6, 31, 64]));
+  assert.equal(msb7?.control, "CROSSFADER");
+  assert.equal(mapper.map(parseMidiMessage([0xb6, 63, 12])), null);
+  const reloaded = new MidiMapper(mockStorage);
+  assert.equal(reloaded.preset, "ddj200");
+});
+

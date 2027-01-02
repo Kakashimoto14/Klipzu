@@ -17,27 +17,26 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -84,6 +83,7 @@ import com.klipzu.app.data.Settings
 import com.klipzu.app.data.ShareAction
 import com.klipzu.app.data.SiteCookies
 import com.klipzu.app.data.ThemeMode
+import com.klipzu.app.dj.DjStreamCache
 import com.klipzu.app.download.Downloads
 import com.klipzu.app.download.MediaSaver
 import com.klipzu.app.engine.Engine
@@ -94,6 +94,7 @@ import com.klipzu.app.ui.components.Logo
 import com.klipzu.app.ui.components.ScreenTitle
 import com.klipzu.app.ui.theme.Space
 import com.klipzu.app.ui.theme.hairlineBorder
+import com.klipzu.app.ui.theme.tabular
 import com.klipzu.app.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -109,34 +110,25 @@ fun SettingsScreen(settings: Settings) {
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     fun set(block: (AppSettings) -> AppSettings) = scope.launch { settings.update(block) }
     var selectedCategory by rememberSaveable { mutableStateOf("all") }
-    var categoryMenuOpen by remember { mutableStateOf(false) }
+    // Keep "All" and "Tools" first so both are always immediately visible without horizontal scrolling.
     val categories = listOf(
         "all" to stringResource(R.string.all),
-        "queue" to stringResource(R.string.set_queue),
-        "quality" to stringResource(R.string.set_quality),
-        "browser" to stringResource(R.string.set_browser),
-        "sharing" to stringResource(R.string.set_sharing),
-        "files" to stringResource(R.string.set_files),
-        "network" to stringResource(R.string.set_network),
-        "player" to stringResource(R.string.set_player),
         "tools" to stringResource(R.string.set_tools),
+        "storage" to stringResource(R.string.set_storage),
+        "quality" to stringResource(R.string.set_quality),
+        "queue" to stringResource(R.string.set_queue),
+        "browser" to stringResource(R.string.set_browser),
+        "files" to stringResource(R.string.set_files),
+        "sharing" to stringResource(R.string.set_sharing),
+        "player" to stringResource(R.string.set_player),
         "look" to stringResource(R.string.set_look),
         "privacy" to stringResource(R.string.set_privacy),
-        "storage" to stringResource(R.string.set_storage),
+        "network" to stringResource(R.string.set_network),
         "about" to stringResource(R.string.set_about),
     )
     fun show(category: String) = selectedCategory == "all" || selectedCategory == category
-    val settingsScroll = rememberScrollState()
-    LaunchedEffect(selectedCategory) { settingsScroll.scrollTo(0) }
-
-    val quickCategories = listOf(
-        "browser" to stringResource(R.string.shields),
-        "quality" to stringResource(R.string.set_quality),
-        "tools" to stringResource(R.string.set_tools),
-        "files" to stringResource(R.string.set_files),
-        "look" to stringResource(R.string.set_look),
-        "privacy" to stringResource(R.string.set_privacy),
-    )
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedCategory) { listState.scrollToItem(0) }
 
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(stringResource(R.string.tab_settings))
@@ -150,42 +142,12 @@ fun SettingsScreen(settings: Settings) {
                 horizontalArrangement = Arrangement.spacedBy(Space.s),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.clip(CircleShape).clickable { categoryMenuOpen = true },
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                categories.firstOrNull { it.first == selectedCategory }?.second ?: categories.first().second,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                            Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                    }
-                    DropdownMenu(expanded = categoryMenuOpen, onDismissRequest = { categoryMenuOpen = false }) {
-                        categories.forEach { (key, label) ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                onClick = { selectedCategory = key; categoryMenuOpen = false },
-                            )
-                        }
-                    }
-                }
-                quickCategories.forEach { (key, label) ->
-                    if (selectedCategory != key) {
-                        FilterChip(
-                            selected = false,
-                            onClick = { selectedCategory = key },
-                            label = { Text(label) },
-                        )
-                    }
+                categories.forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedCategory == key,
+                        onClick = { selectedCategory = key },
+                        label = { Text(label) },
+                    )
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -204,258 +166,307 @@ fun SettingsScreen(settings: Settings) {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = if (active) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
-                            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { selectedCategory = key },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium).clickable { selectedCategory = key },
                         ) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                maxLines = 1,
-                            )
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
             }
-            Column(Modifier.weight(1f).verticalScroll(settingsScroll).padding(bottom = Space.xxl)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxSize(),
+                contentPadding = PaddingValues(bottom = Space.xxl),
+            ) {
                 // Pinned above category filters so tapping Home's Update badge always reveals it.
-                UpdatesCard(s, settings)
+                item("updates", contentType = "updates") { UpdatesCard(s, settings) }
 
                 if (show("queue")) {
-                    // Queue
-                    Section(stringResource(R.string.set_queue))
-                    Choice(stringResource(R.string.set_parallel), (1..6).map { it to it.toString() }, s.maxConcurrent) { v -> set { it.copy(maxConcurrent = v) } }
-                    Toggle(stringResource(R.string.set_wifi_only), stringResource(R.string.set_wifi_only_desc), s.wifiOnly) { v -> set { it.copy(wifiOnly = v) } }
-                    Toggle(stringResource(R.string.set_notify_done), stringResource(R.string.set_notify_done_desc), s.notifyFinished) { v -> set { it.copy(notifyFinished = v) } }
-                    Choice(stringResource(R.string.set_max_collection), listOf(50, 100, 200, 500, 1000, 2000).map { it to Format.number(it.toLong()) }, s.maxCollection) { v -> set { it.copy(maxCollection = v) } }
+                    item("sec_queue", contentType = "section") { Section(stringResource(R.string.set_queue)) }
+                    item("queue_parallel", contentType = "choice") {
+                        Choice(stringResource(R.string.set_parallel), (1..6).map { it to it.toString() }, s.maxConcurrent) { v -> set { it.copy(maxConcurrent = v) } }
+                    }
+                    item("queue_wifi", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_wifi_only), stringResource(R.string.set_wifi_only_desc), s.wifiOnly) { v -> set { it.copy(wifiOnly = v) } }
+                    }
+                    item("queue_notify", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_notify_done), stringResource(R.string.set_notify_done_desc), s.notifyFinished) { v -> set { it.copy(notifyFinished = v) } }
+                    }
+                    item("queue_maxcol", contentType = "choice") {
+                        Choice(stringResource(R.string.set_max_collection), listOf(50, 100, 200, 500, 1000, 2000).map { it to Format.number(it.toLong()) }, s.maxCollection) { v -> set { it.copy(maxCollection = v) } }
+                    }
                 }
 
                 if (show("quality")) {
-                    // Quality
-                    Section(stringResource(R.string.set_quality))
-                    Choice(stringResource(R.string.set_default_profile), Profile.entries.map { it to Downloads.profileLabel(context, it) }, s.defaultProfile) { v -> set { it.copy(defaultProfile = v) } }
-                    Choice(
-                        "${stringResource(R.string.lib_type)} (${stringResource(R.string.kind_video)} / ${stringResource(R.string.kind_audio)})",
-                        listOf(
-                            DefaultKind.AUTO to stringResource(R.string.auto),
-                            DefaultKind.VIDEO to stringResource(R.string.kind_video),
-                            DefaultKind.AUDIO to stringResource(R.string.kind_audio),
-                        ),
-                        s.defaultKind,
-                    ) { v -> set { it.copy(defaultKind = v) } }
-                    Choice(
-                        stringResource(R.string.set_video_quality),
-                        listOf(0 to stringResource(R.string.quality_best), 2160 to "4K", 1440 to "1440p", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p"),
-                        s.maxHeight,
-                    ) { v -> set { it.copy(maxHeight = v) } }
-                    Toggle(stringResource(R.string.set_h264), stringResource(R.string.set_h264_desc), s.preferH264) { v -> set { it.copy(preferH264 = v) } }
-                    Toggle(stringResource(R.string.set_hdr), stringResource(R.string.set_hdr_desc), s.allowHdr) { v -> set { it.copy(allowHdr = v) } }
-                    Choice(
-                        stringResource(R.string.set_audio_format),
-                        listOf("mp3" to "MP3", "m4a" to "M4A (AAC)", "original" to stringResource(R.string.set_audio_original)),
-                        s.audioFormat,
-                    ) { v -> set { it.copy(audioFormat = v) } }
+                    item("sec_quality", contentType = "section") { Section(stringResource(R.string.set_quality)) }
+                    item("q_profile", contentType = "choice") {
+                        Choice(stringResource(R.string.set_default_profile), Profile.entries.map { it to Downloads.profileLabel(context, it) }, s.defaultProfile) { v -> set { it.copy(defaultProfile = v) } }
+                    }
+                    item("q_kind", contentType = "choice") {
+                        Choice(
+                            "${stringResource(R.string.lib_type)} (${stringResource(R.string.kind_video)} / ${stringResource(R.string.kind_audio)})",
+                            listOf(
+                                DefaultKind.AUTO to stringResource(R.string.auto),
+                                DefaultKind.VIDEO to stringResource(R.string.kind_video),
+                                DefaultKind.AUDIO to stringResource(R.string.kind_audio),
+                            ),
+                            s.defaultKind,
+                        ) { v -> set { it.copy(defaultKind = v) } }
+                    }
+                    item("q_height", contentType = "choice") {
+                        Choice(
+                            stringResource(R.string.set_video_quality),
+                            listOf(0 to stringResource(R.string.quality_best), 2160 to "4K", 1440 to "1440p", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p"),
+                            s.maxHeight,
+                        ) { v -> set { it.copy(maxHeight = v) } }
+                    }
+                    item("q_h264", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_h264), stringResource(R.string.set_h264_desc), s.preferH264) { v -> set { it.copy(preferH264 = v) } }
+                    }
+                    item("q_hdr", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_hdr), stringResource(R.string.set_hdr_desc), s.allowHdr) { v -> set { it.copy(allowHdr = v) } }
+                    }
+                    item("q_audio_fmt", contentType = "choice") {
+                        Choice(
+                            stringResource(R.string.set_audio_format),
+                            listOf("mp3" to "MP3", "m4a" to "M4A (AAC)", "original" to stringResource(R.string.set_audio_original)),
+                            s.audioFormat,
+                        ) { v -> set { it.copy(audioFormat = v) } }
+                    }
                     if (s.audioFormat != "original") {
-                        Choice(
-                            stringResource(R.string.set_audio_quality),
-                            listOf("0" to stringResource(R.string.set_audio_best), "320K" to "320 kbps", "192K" to "192 kbps", "128K" to "128 kbps"),
-                            s.audioQuality,
-                        ) { v -> set { it.copy(audioQuality = v) } }
+                        item("q_audio_q", contentType = "choice") {
+                            Choice(
+                                stringResource(R.string.set_audio_quality),
+                                listOf("0" to stringResource(R.string.set_audio_best), "320K" to "320 kbps", "192K" to "192 kbps", "128K" to "128 kbps"),
+                                s.audioQuality,
+                            ) { v -> set { it.copy(audioQuality = v) } }
+                        }
                     }
-                    Toggle(stringResource(R.string.set_metadata), stringResource(R.string.set_metadata_desc), s.embedMetadata) { v -> set { it.copy(embedMetadata = v) } }
-                    Toggle(stringResource(R.string.set_subs), stringResource(R.string.set_subs_desc), s.embedSubs) { v -> set { it.copy(embedSubs = v) } }
+                    item("q_meta", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_metadata), stringResource(R.string.set_metadata_desc), s.embedMetadata) { v -> set { it.copy(embedMetadata = v) } }
+                    }
+                    item("q_subs", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_subs), stringResource(R.string.set_subs_desc), s.embedSubs) { v -> set { it.copy(embedSubs = v) } }
+                    }
                     if (s.embedSubs) {
-                        Choice(
-                            stringResource(R.string.set_sub_langs),
-                            listOf("en.*,fil,tl" to stringResource(R.string.set_sub_en_fil), "en.*" to stringResource(R.string.set_sub_en), "fil,tl" to stringResource(R.string.set_sub_fil), "all" to stringResource(R.string.set_sub_all)),
-                            s.subLangs,
-                        ) { v -> set { it.copy(subLangs = v) } }
+                        item("q_sub_langs", contentType = "choice") {
+                            Choice(
+                                stringResource(R.string.set_sub_langs),
+                                listOf("en.*,fil,tl" to stringResource(R.string.set_sub_en_fil), "en.*" to stringResource(R.string.set_sub_en), "fil,tl" to stringResource(R.string.set_sub_fil), "all" to stringResource(R.string.set_sub_all)),
+                                s.subLangs,
+                            ) { v -> set { it.copy(subLangs = v) } }
+                        }
                     }
-                    Toggle(stringResource(R.string.set_chapters), stringResource(R.string.set_chapters_desc), s.embedChapters) { v -> set { it.copy(embedChapters = v) } }
-                    Toggle(stringResource(R.string.set_sponsor), stringResource(R.string.set_sponsor_desc), s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } }
-                    Toggle(stringResource(R.string.set_turbo), stringResource(R.string.set_turbo_desc), s.turbo) { v -> set { it.copy(turbo = v) } }
+                    item("q_chapters", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_chapters), stringResource(R.string.set_chapters_desc), s.embedChapters) { v -> set { it.copy(embedChapters = v) } }
+                    }
+                    item("q_sponsor", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_sponsor), stringResource(R.string.set_sponsor_desc), s.sponsorBlock) { v -> set { it.copy(sponsorBlock = v) } }
+                    }
+                    item("q_turbo", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_turbo), stringResource(R.string.set_turbo_desc), s.turbo) { v -> set { it.copy(turbo = v) } }
+                    }
                 }
 
                 if (show("browser")) {
-                    // Browser & Ad blocking (Klipzu Shields)
-                    Section(stringResource(R.string.set_browser))
-                    Toggle(
-                        stringResource(R.string.set_shields),
-                        stringResource(R.string.set_shields_desc),
-                        s.browserAdBlock,
-                    ) { v -> set { it.copy(browserAdBlock = v) } }
+                    item("sec_browser", contentType = "section") { Section(stringResource(R.string.set_browser)) }
+                    item("br_adblock", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_shields), stringResource(R.string.set_shields_desc), s.browserAdBlock) { v -> set { it.copy(browserAdBlock = v) } }
+                    }
                     if (s.browserAdBlock) {
-                        Toggle(
-                            stringResource(R.string.set_sh_aggressive),
-                            stringResource(R.string.set_sh_aggressive_desc),
-                            s.browserShieldsAggressive,
-                        ) { v -> set { it.copy(browserShieldsAggressive = v) } }
-                        Toggle(
-                            stringResource(R.string.sh_block_popups),
-                            stringResource(R.string.sh_block_popups_desc),
-                            s.browserBlockPopups,
-                        ) { v -> set { it.copy(browserBlockPopups = v) } }
-                        Toggle(
-                            stringResource(R.string.sh_hide),
-                            stringResource(R.string.sh_hide_desc),
-                            s.browserCosmeticFilter,
-                        ) { v -> set { it.copy(browserCosmeticFilter = v) } }
-                        Toggle(
-                            stringResource(R.string.set_strip),
-                            stringResource(R.string.set_strip_desc),
-                            s.browserStripTrackers,
-                        ) { v -> set { it.copy(browserStripTrackers = v) } }
+                        item("br_aggr", contentType = "toggle") {
+                            Toggle(stringResource(R.string.set_sh_aggressive), stringResource(R.string.set_sh_aggressive_desc), s.browserShieldsAggressive) { v -> set { it.copy(browserShieldsAggressive = v) } }
+                        }
+                        item("br_pop", contentType = "toggle") {
+                            Toggle(stringResource(R.string.sh_block_popups), stringResource(R.string.sh_block_popups_desc), s.browserBlockPopups) { v -> set { it.copy(browserBlockPopups = v) } }
+                        }
+                        item("br_cosmetic", contentType = "toggle") {
+                            Toggle(stringResource(R.string.sh_hide), stringResource(R.string.sh_hide_desc), s.browserCosmeticFilter) { v -> set { it.copy(browserCosmeticFilter = v) } }
+                        }
+                        item("br_strip", contentType = "toggle") {
+                            Toggle(stringResource(R.string.set_strip), stringResource(R.string.set_strip_desc), s.browserStripTrackers) { v -> set { it.copy(browserStripTrackers = v) } }
+                        }
                     }
-                    var shields by remember { mutableStateOf<com.klipzu.app.ui.browser.AdBlockEngine?>(null) }
-                    LaunchedEffect(context) {
-                        shields = withContext(Dispatchers.IO) { com.klipzu.app.ui.browser.AdBlockEngine.get(context) }
-                    }
-                    Info(
-                        shields?.let { stringResource(R.string.set_rules, it.rulesVersion) } ?: stringResource(R.string.set_shields),
-                        shields?.let { stringResource(R.string.set_rules_desc, it.networkRuleCount, it.cosmeticRuleCount) } ?: "…",
-                    ) {
-                        scope.launch {
-                            val fresh = withContext(Dispatchers.IO) { com.klipzu.app.ui.browser.AdBlockEngine.resetToBundled(context) }
-                            shields = fresh
-                            Toast.makeText(context, context.getString(R.string.set_rules_reset, fresh.ruleCount), Toast.LENGTH_SHORT).show()
+                    item("br_rules", contentType = "info") {
+                        var shields by remember { mutableStateOf<com.klipzu.app.ui.browser.AdBlockEngine?>(null) }
+                        LaunchedEffect(context) {
+                            shields = withContext(Dispatchers.IO) { com.klipzu.app.ui.browser.AdBlockEngine.get(context) }
+                        }
+                        Info(
+                            shields?.let { stringResource(R.string.set_rules, it.rulesVersion) } ?: stringResource(R.string.set_shields),
+                            shields?.let { stringResource(R.string.set_rules_desc, it.networkRuleCount, it.cosmeticRuleCount) } ?: "…",
+                        ) {
+                            scope.launch {
+                                val fresh = withContext(Dispatchers.IO) { com.klipzu.app.ui.browser.AdBlockEngine.resetToBundled(context) }
+                                shields = fresh
+                                Toast.makeText(context, context.getString(R.string.set_rules_reset, fresh.ruleCount), Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                     if (s.browserShieldsAllowlist.isNotEmpty()) {
-                        Info(
-                            stringResource(R.string.set_sh_sites, s.browserShieldsAllowlist.size),
-                            stringResource(R.string.set_sh_sites_desc, s.browserShieldsAllowlist.sorted().joinToString(", ")),
-                        ) {
-                            set { it.copy(browserShieldsAllowlist = emptySet()) }
-                            Toast.makeText(context, context.getString(R.string.set_sh_sites_done), Toast.LENGTH_SHORT).show()
+                        item("br_allow", contentType = "info") {
+                            Info(
+                                stringResource(R.string.set_sh_sites, s.browserShieldsAllowlist.size),
+                                stringResource(R.string.set_sh_sites_desc, s.browserShieldsAllowlist.sorted().joinToString(", ")),
+                            ) {
+                                set { it.copy(browserShieldsAllowlist = emptySet()) }
+                                Toast.makeText(context, context.getString(R.string.set_sh_sites_done), Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
 
                 if (show("files")) {
-                    // Files and folders
-                    Section(stringResource(R.string.set_files))
-                    FileNameSetting(s.filenameTemplate) { v -> set { it.copy(filenameTemplate = v) } }
-                    Choice(
-                        stringResource(R.string.set_duplicates),
-                        listOf(
-                            DuplicateMode.KEEP_BOTH to stringResource(R.string.set_dup_keep),
-                            DuplicateMode.SKIP to stringResource(R.string.set_dup_skip),
-                            DuplicateMode.REPLACE to stringResource(R.string.set_dup_replace),
-                        ),
-                        s.duplicateMode,
-                    ) { v -> set { it.copy(duplicateMode = v) } }
-                    FolderSetting(stringResource(R.string.set_folder_video), MediaSaver.Category.VIDEO, s.folderVideo) { v -> set { it.copy(folderVideo = v) } }
-                    FolderSetting(stringResource(R.string.set_folder_music), MediaSaver.Category.MUSIC, s.folderMusic) { v -> set { it.copy(folderMusic = v) } }
-                    FolderSetting(stringResource(R.string.set_folder_photo), MediaSaver.Category.PHOTO, s.folderPhoto) { v -> set { it.copy(folderPhoto = v) } }
+                    item("sec_files", contentType = "section") { Section(stringResource(R.string.set_files)) }
+                    item("f_template", contentType = "info") { FileNameSetting(s.filenameTemplate) { v -> set { it.copy(filenameTemplate = v) } } }
+                    item("f_dup", contentType = "choice") {
+                        Choice(
+                            stringResource(R.string.set_duplicates),
+                            listOf(
+                                DuplicateMode.KEEP_BOTH to stringResource(R.string.set_dup_keep),
+                                DuplicateMode.SKIP to stringResource(R.string.set_dup_skip),
+                                DuplicateMode.REPLACE to stringResource(R.string.set_dup_replace),
+                            ),
+                            s.duplicateMode,
+                        ) { v -> set { it.copy(duplicateMode = v) } }
+                    }
+                    item("f_video", contentType = "folder") { FolderSetting(stringResource(R.string.set_folder_video), MediaSaver.Category.VIDEO, s.folderVideo) { v -> set { it.copy(folderVideo = v) } } }
+                    item("f_music", contentType = "folder") { FolderSetting(stringResource(R.string.set_folder_music), MediaSaver.Category.MUSIC, s.folderMusic) { v -> set { it.copy(folderMusic = v) } } }
+                    item("f_photo", contentType = "folder") { FolderSetting(stringResource(R.string.set_folder_photo), MediaSaver.Category.PHOTO, s.folderPhoto) { v -> set { it.copy(folderPhoto = v) } } }
                 }
 
                 if (show("network")) {
-                    // Network
-                    Section(stringResource(R.string.set_network))
-                    Toggle(stringResource(R.string.set_secure_dns), stringResource(R.string.set_secure_dns_desc), s.secureDns) { v -> set { it.copy(secureDns = v) } }
+                    item("sec_network", contentType = "section") { Section(stringResource(R.string.set_network)) }
+                    item("net_dns", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_secure_dns), stringResource(R.string.set_secure_dns_desc), s.secureDns) { v -> set { it.copy(secureDns = v) } }
+                    }
                 }
 
                 if (show("sharing")) {
-                    // Sharing and clipboard
-                    Section(stringResource(R.string.set_sharing))
-                    Choice(
-                        stringResource(R.string.set_share_action),
-                        listOf(
-                            ShareAction.ASK to stringResource(R.string.set_share_ask),
-                            ShareAction.VIDEO to stringResource(R.string.set_share_video),
-                            ShareAction.AUDIO to stringResource(R.string.set_share_audio),
-                        ),
-                        s.shareAction,
-                    ) { v -> set { it.copy(shareAction = v) } }
-                    Toggle(stringResource(R.string.set_clip_suggest), stringResource(R.string.set_clip_suggest_desc), s.clipboardSuggest) { v -> set { it.copy(clipboardSuggest = v) } }
-                    Toggle(stringResource(R.string.set_clip_analyze), stringResource(R.string.set_clip_analyze_desc), s.clipboardAutoAnalyze) { v ->
-                        set { it.copy(clipboardAutoAnalyze = v, clipboardAutoDownload = if (v) it.clipboardAutoDownload else false) }
+                    item("sec_sharing", contentType = "section") { Section(stringResource(R.string.set_sharing)) }
+                    item("sh_action", contentType = "choice") {
+                        Choice(
+                            stringResource(R.string.set_share_action),
+                            listOf(
+                                ShareAction.ASK to stringResource(R.string.set_share_ask),
+                                ShareAction.VIDEO to stringResource(R.string.set_share_video),
+                                ShareAction.AUDIO to stringResource(R.string.set_share_audio),
+                            ),
+                            s.shareAction,
+                        ) { v -> set { it.copy(shareAction = v) } }
+                    }
+                    item("sh_suggest", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_clip_suggest), stringResource(R.string.set_clip_suggest_desc), s.clipboardSuggest) { v -> set { it.copy(clipboardSuggest = v) } }
+                    }
+                    item("sh_analyze", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_clip_analyze), stringResource(R.string.set_clip_analyze_desc), s.clipboardAutoAnalyze) { v ->
+                            set { it.copy(clipboardAutoAnalyze = v, clipboardAutoDownload = if (v) it.clipboardAutoDownload else false) }
+                        }
                     }
                     if (s.clipboardAutoAnalyze) {
-                        Toggle(stringResource(R.string.set_clip_download), stringResource(R.string.set_clip_download_desc), s.clipboardAutoDownload) { v -> set { it.copy(clipboardAutoDownload = v) } }
+                        item("sh_dl", contentType = "toggle") {
+                            Toggle(stringResource(R.string.set_clip_download), stringResource(R.string.set_clip_download_desc), s.clipboardAutoDownload) { v -> set { it.copy(clipboardAutoDownload = v) } }
+                        }
                     }
                 }
 
                 if (show("player")) {
-                    // Player
-                    Section(stringResource(R.string.set_player))
-                    Toggle(stringResource(R.string.set_resume), stringResource(R.string.set_resume_desc), s.resumePlayback) { v -> set { it.copy(resumePlayback = v) } }
+                    item("sec_player", contentType = "section") { Section(stringResource(R.string.set_player)) }
+                    item("pl_resume", contentType = "toggle") {
+                        Toggle(stringResource(R.string.set_resume), stringResource(R.string.set_resume_desc), s.resumePlayback) { v -> set { it.copy(resumePlayback = v) } }
+                    }
                 }
 
                 if (show("tools")) {
-                    // Tools
-                    Section(stringResource(R.string.set_tools))
-                    Info(
-                        stringResource(R.string.dj_title),
-                        listOf(
-                            stringResource(R.string.dj_live),
-                            stringResource(R.string.dj_auto_mix),
-                            stringResource(R.string.dj_sfx),
-                            stringResource(R.string.dj_tab_mic),
-                        ).joinToString(" · "),
-                    ) { com.klipzu.app.dj.DjStudioActivity.start(context) }
-                    Info(stringResource(R.string.mix_title), stringResource(R.string.set_mixer_desc)) { com.klipzu.app.audio.MixerActivity.start(context) }
-                    Info(stringResource(R.string.studio_title), stringResource(R.string.set_studio_desc)) { com.klipzu.app.studio.StudioActivity.start(context) }
+                    item("sec_tools", contentType = "section") { Section(stringResource(R.string.set_tools)) }
+                    item("tool_mixer", contentType = "info") {
+                        Info(stringResource(R.string.mix_title), stringResource(R.string.set_mixer_desc)) { com.klipzu.app.audio.MixerActivity.start(context) }
+                    }
+                    item("tool_studio", contentType = "info") {
+                        Info(stringResource(R.string.studio_title), stringResource(R.string.set_studio_desc)) { com.klipzu.app.studio.StudioActivity.start(context) }
+                    }
                 }
 
                 if (show("look")) {
-                    // Look
-                    Section(stringResource(R.string.set_look))
-                    Choice(
-                        stringResource(R.string.set_theme),
-                        listOf(ThemeMode.SYSTEM to stringResource(R.string.set_theme_system), ThemeMode.DARK to stringResource(R.string.set_theme_dark), ThemeMode.LIGHT to stringResource(R.string.set_theme_light)),
-                        s.theme,
-                    ) { v -> set { it.copy(theme = v) } }
-                    Choice(
-                        stringResource(R.string.set_accent),
-                        listOf(Accent.LIME to stringResource(R.string.set_accent_lime), Accent.MINT to stringResource(R.string.set_accent_mint)),
-                        s.accent,
-                    ) { v -> set { it.copy(accent = v) } }
+                    item("sec_look", contentType = "section") { Section(stringResource(R.string.set_look)) }
+                    item("lk_theme", contentType = "choice") {
+                        Choice(
+                            stringResource(R.string.set_theme),
+                            listOf(ThemeMode.SYSTEM to stringResource(R.string.set_theme_system), ThemeMode.DARK to stringResource(R.string.set_theme_dark), ThemeMode.LIGHT to stringResource(R.string.set_theme_light)),
+                            s.theme,
+                        ) { v -> set { it.copy(theme = v) } }
+                    }
+                    item("lk_accent", contentType = "choice") {
+                        Choice(
+                            stringResource(R.string.set_accent),
+                            listOf(Accent.LIME to stringResource(R.string.set_accent_lime), Accent.MINT to stringResource(R.string.set_accent_mint)),
+                            s.accent,
+                        ) { v -> set { it.copy(accent = v) } }
+                    }
                     if (Build.VERSION.SDK_INT >= 31) {
-                        Toggle(stringResource(R.string.set_wallpaper), stringResource(R.string.set_wallpaper_desc), s.dynamicColor) { v -> set { it.copy(dynamicColor = v) } }
+                        item("lk_dyn", contentType = "toggle") {
+                            Toggle(stringResource(R.string.set_wallpaper), stringResource(R.string.set_wallpaper_desc), s.dynamicColor) { v -> set { it.copy(dynamicColor = v) } }
+                        }
                     }
                     if (Build.VERSION.SDK_INT >= 33) {
-                        Info(stringResource(R.string.set_language), stringResource(R.string.set_language_desc)) {
-                            runCatching {
-                                context.startActivity(Intent(AndroidSettings.ACTION_APP_LOCALE_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        item("lk_lang", contentType = "info") {
+                            Info(stringResource(R.string.set_language), stringResource(R.string.set_language_desc)) {
+                                runCatching {
+                                    context.startActivity(Intent(AndroidSettings.ACTION_APP_LOCALE_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
                             }
                         }
                     }
                 }
 
                 if (show("privacy")) {
-                    // Privacy
-                    Section(stringResource(R.string.set_privacy))
-                    SignedInSites()
+                    item("sec_privacy", contentType = "section") { Section(stringResource(R.string.set_privacy)) }
+                    item("priv_sites", contentType = "sites") { SignedInSites() }
                 }
 
                 if (show("storage")) {
-                    // Storage and diagnostics
-                    Section(stringResource(R.string.set_storage))
-                    StorageSetting()
-                    DiagnosticsSetting()
+                    item("sec_storage", contentType = "section") { Section(stringResource(R.string.set_storage)) }
+                    item("st_dj_limit", contentType = "choice") {
+                        Choice(
+                            stringResource(R.string.set_dj_cache_limit),
+                            listOf(250 to "250 MB", 500 to "500 MB", 1024 to "1 GB"),
+                            s.djCacheLimitMb,
+                        ) { v ->
+                            set { it.copy(djCacheLimitMb = v) }
+                            scope.launch(Dispatchers.IO) { DjStreamCache.setLimitMb(context, v) }
+                        }
+                    }
+                    item("st_dj_clear", contentType = "info") { DjCacheSetting() }
+                    item("st_temp", contentType = "info") { StorageSetting() }
+                    item("st_diag", contentType = "info") { DiagnosticsSetting() }
                 }
 
                 if (show("about")) {
-                    // About
-                    Section(stringResource(R.string.set_about))
-                    val engineVersion by produceState<String?>(initialValue = null, context) {
-                        value = withContext(Dispatchers.IO) { Engine.version(context) }
+                    item("sec_about", contentType = "section") { Section(stringResource(R.string.set_about)) }
+                    item("ab_where", contentType = "info") { Info(stringResource(R.string.set_where), stringResource(R.string.set_where_desc)) }
+                    item("ab_engine", contentType = "info") {
+                        val engineVersion by produceState<String?>(initialValue = null, context) {
+                            value = withContext(Dispatchers.IO) { Engine.version(context) }
+                        }
+                        Info(stringResource(R.string.set_engine), stringResource(R.string.set_engine_desc, engineVersion ?: "…"))
                     }
-                    Info(stringResource(R.string.set_where), stringResource(R.string.set_where_desc))
-                    Info(stringResource(R.string.set_engine), stringResource(R.string.set_engine_desc, engineVersion ?: "…"))
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://klipzu.onrender.com")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    item("ab_brand", contentType = "brand") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.m),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Logo(40.dp)
+                            Column(Modifier.padding(start = Space.m)) {
+                                Text("Klipzu ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall.tabular())
+                                Text(stringResource(R.string.set_about_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        }.padding(horizontal = Space.screen, vertical = Space.m),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Logo(40.dp)
-                        Column(Modifier.padding(start = Space.m)) {
-                            Text("Klipzu ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
-                            Text(stringResource(R.string.set_about_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -480,7 +491,7 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary)
                 Text(stringResource(R.string.set_updates), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = Space.s).weight(1f))
-                Text("v${AppUpdater.currentVersion()}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("v${AppUpdater.currentVersion()}", style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             when (val st = state) {
                 is AppUpdater.State.Available -> {
@@ -491,10 +502,10 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
                             Toast.makeText(context, context.getString(R.string.set_allow_install), Toast.LENGTH_LONG).show()
                             AppUpdater.openInstallPermission(context)
                         } else AppUpdater.startUpdate(context, st.info)
-                    }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.set_update_now)) }
+                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.set_update_now)) }
                 }
                 is AppUpdater.State.Downloading -> {
-                    Text(stringResource(R.string.set_update_downloading, st.info.version, st.percent), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.set_update_downloading, st.info.version, st.percent), style = MaterialTheme.typography.bodyMedium.tabular())
                     LinearProgressIndicator(progress = { st.percent / 100f }, modifier = Modifier.fillMaxWidth())
                 }
                 is AppUpdater.State.Installing -> {
@@ -515,7 +526,7 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
                 AppUpdater.State.Idle -> Unit
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                OutlinedButton(onClick = { scope.launch { AppUpdater.check() } }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.set_check_updates)) }
+                OutlinedButton(onClick = { scope.launch { AppUpdater.check() } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.set_check_updates)) }
                 OutlinedButton(enabled = !engineBusy, onClick = {
                     engineBusy = true
                     scope.launch {
@@ -526,7 +537,7 @@ private fun UpdatesCard(s: AppSettings, settings: Settings) {
                         engineBusy = false
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
-                }, modifier = Modifier.weight(1f)) { Text(stringResource(if (engineBusy) R.string.set_engine_updating else R.string.set_update_engine)) }
+                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(if (engineBusy) R.string.set_engine_updating else R.string.set_update_engine)) }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             CompactToggle(stringResource(R.string.set_auto_app), s.autoUpdateApp) { v -> scope.launch { settings.update { it.copy(autoUpdateApp = v) } } }
@@ -593,17 +604,47 @@ private fun FolderSetting(title: String, category: MediaSaver.Category, tree: St
         else -> stringResource(R.string.set_folder_gone, MediaSaver.defaultFolder(category))
     }
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
-        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = hairlineBorder(),
     ) {
-        Row(Modifier.fillMaxWidth().clickable { pick.launch(null) }.padding(horizontal = Space.m, vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { pick.launch(null) }.padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(label, style = MaterialTheme.typography.bodySmall, color = if (tree != null && !usable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (tree != null) TextButton(onClick = { MediaSaver.releaseAccess(context, tree); onChange(null) }) { Text(stringResource(R.string.set_reset)) }
         }
+    }
+}
+
+@Composable
+private fun DjCacheSetting() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var cached by remember { mutableLongStateOf(-1L) }
+    var confirm by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { cached = withContext(Dispatchers.IO) { DjStreamCache.totalSizeBytes(context) } }
+    Info(
+        stringResource(R.string.set_dj_cache_clear),
+        if (cached < 0) "…" else stringResource(R.string.set_dj_cache_desc, Format.size(cached) ?: "0 B"),
+    ) { confirm = true }
+    if (confirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.set_dj_cache_clear),
+            body = stringResource(R.string.set_dj_cache_clear_body),
+            confirm = stringResource(R.string.set_clear),
+            onConfirm = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { DjStreamCache.clearUnpinned(context) }
+                    cached = withContext(Dispatchers.IO) { DjStreamCache.totalSizeBytes(context) }
+                    Toast.makeText(context, context.getString(R.string.set_dj_cache_cleared), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { confirm = false },
+            destructive = false,
+        )
     }
 }
 

@@ -49,6 +49,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Button
@@ -76,6 +78,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -109,12 +112,15 @@ import com.klipzu.app.data.Diagnostics
 import com.klipzu.app.data.DuplicateMode
 import com.klipzu.app.data.SavedFile
 import com.klipzu.app.data.Settings
+import com.klipzu.app.data.ThemeMode
 import com.klipzu.app.download.MediaSaver
 import com.klipzu.app.media.Ffmpeg
 import com.klipzu.app.ui.Format
 import com.klipzu.app.ui.Open
 import com.klipzu.app.ui.theme.KlipzuTheme
 import com.klipzu.app.ui.theme.Space
+import com.klipzu.app.ui.theme.StudioColors
+import com.klipzu.app.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -216,9 +222,9 @@ class StudioActivity : ComponentActivity() {
         }
         setContent {
             val s by settings.flow.collectAsState(initial = AppSettings())
-            KlipzuTheme(s.theme, s.dynamicColor, s.accent) {
+            KlipzuTheme(ThemeMode.DARK, dynamic = false, accent = s.accent) {
                 BackHandler(phase == Phase.WORKING) { cancel() }
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen(s) }
+                Surface(Modifier.fillMaxSize(), color = StudioColors.canvas) { Screen(s) }
             }
         }
     }
@@ -864,7 +870,7 @@ class StudioActivity : ComponentActivity() {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 Text(stringResource(R.string.studio_intro), style = MaterialTheme.typography.bodyMedium)
                 Boundaries()
-                Button(onClick = onPick, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.studio_pick)) }
+                Button(onClick = onPick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.studio_pick)) }
                 Text(stringResource(R.string.studio_on_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -880,6 +886,8 @@ class StudioActivity : ComponentActivity() {
 
     @Composable
     private fun EditorControls(src: Source, settings: AppSettings, onPickAnother: () -> Unit, onPickMark: () -> Unit) {
+        var showFineTune by remember { mutableStateOf(false) }
+
         Text(src.title.orEmpty(), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
             listOfNotNull(
@@ -888,7 +896,7 @@ class StudioActivity : ComponentActivity() {
                 src.size.takeIf { it > 0 }?.let { Format.size(it) },
                 if (src.isVideo) stringResource(if (src.hasAudio) R.string.studio_has_audio else R.string.studio_no_audio) else null,
             ).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         src.site?.let {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
@@ -912,11 +920,34 @@ class StudioActivity : ComponentActivity() {
                 )
             }
         }
-        val pct = { v: Float -> "${(v * 100).roundToInt()}%" }
-        AreaSlider(stringResource(R.string.studio_x), region.x, pct(region.x)) { region = region.copy(x = it).clamped() }
-        AreaSlider(stringResource(R.string.studio_y), region.y, pct(region.y)) { region = region.copy(y = it).clamped() }
-        AreaSlider(stringResource(R.string.studio_w), region.w, pct(region.w)) { region = region.copy(w = it).clamped() }
-        AreaSlider(stringResource(R.string.studio_h), region.h, pct(region.h)) { region = region.copy(h = it).clamped() }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .clickable { showFineTune = !showFineTune }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.studio_fine_tune),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                if (showFineTune) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (showFineTune) {
+            val pct = { v: Float -> "${(v * 100).roundToInt()}%" }
+            AreaSlider(stringResource(R.string.studio_x), region.x, pct(region.x)) { region = region.copy(x = it).clamped() }
+            AreaSlider(stringResource(R.string.studio_y), region.y, pct(region.y)) { region = region.copy(y = it).clamped() }
+            AreaSlider(stringResource(R.string.studio_w), region.w, pct(region.w)) { region = region.copy(w = it).clamped() }
+            AreaSlider(stringResource(R.string.studio_h), region.h, pct(region.h)) { region = region.copy(h = it).clamped() }
+        }
 
         Heading(stringResource(R.string.studio_action))
         val ops = buildList {
@@ -941,7 +972,7 @@ class StudioActivity : ComponentActivity() {
                     valueRange = 4f..60f,
                     modifier = Modifier.weight(1f).semantics { contentDescription = blurLabel; stateDescription = blurText },
                 )
-                Text(blurText, style = MaterialTheme.typography.labelLarge)
+                Text(blurText, style = MaterialTheme.typography.labelLarge.tabular())
             }
         }
         if (op == StudioOp.SMOOTH && (!src.isVideo || shapeAvailable)) {
@@ -964,13 +995,13 @@ class StudioActivity : ComponentActivity() {
             }
         }
         if (op == StudioOp.REPLACE) {
-            OutlinedButton(onClick = onPickMark) {
+            OutlinedButton(onClick = onPickMark, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(if (overlayUri == null) R.string.studio_pick_image else R.string.studio_change_image))
             }
         }
 
         if (src.isVideo) {
-            Heading("Export Quality")
+            Heading(stringResource(R.string.studio_export_quality))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 ExportQuality.entries.forEach { q ->
                     FilterChip(
@@ -986,9 +1017,12 @@ class StudioActivity : ComponentActivity() {
             )
         }
 
-        Boundaries()
         Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { confirmed = !confirmed }
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .clickable(role = Role.Checkbox) { confirmed = !confirmed }
                 .semantics { toggleableState = ToggleableState(confirmed) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -998,7 +1032,7 @@ class StudioActivity : ComponentActivity() {
         Button(
             onClick = { export(settings) },
             enabled = confirmed && (op != StudioOp.REPLACE || overlayUri != null),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) {
             Icon(Icons.Rounded.AutoFixHigh, null)
             Text(stringResource(R.string.studio_save), Modifier.padding(start = Space.s))
@@ -1007,7 +1041,7 @@ class StudioActivity : ComponentActivity() {
             stringResource(if (src.isVideo) R.string.studio_estimate_video else R.string.studio_estimate_photo),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        TextButton(onClick = onPickAnother) { Text(stringResource(R.string.studio_pick_other)) }
+        TextButton(onClick = onPickAnother, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.studio_pick_other)) }
     }
 
     /** The areas you changed before on pictures of this shape: tap to use one again. */
@@ -1025,7 +1059,7 @@ class StudioActivity : ComponentActivity() {
                 InputChip(
                     selected = used, onClick = { use(spot) }, label = { Text(label) },
                     trailingIcon = {
-                        IconButton(onClick = { forget(spot) }, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = { forget(spot) }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Rounded.Close, stringResource(R.string.studio_forget_spot, label), Modifier.size(18.dp))
                         }
                     },
@@ -1063,7 +1097,7 @@ class StudioActivity : ComponentActivity() {
                 value = value, onValueChange = { onChange(it); clearPreview() }, valueRange = 0f..1f,
                 modifier = Modifier.weight(1f).semantics { contentDescription = label; stateDescription = text },
             )
-            Text(text, style = MaterialTheme.typography.labelLarge)
+            Text(text, style = MaterialTheme.typography.labelLarge.tabular())
         }
     }
 
@@ -1076,6 +1110,7 @@ class StudioActivity : ComponentActivity() {
             ?: (src.width.toFloat() / src.height.coerceAtLeast(1))
         var box by remember { mutableStateOf(IntSize.Zero) }
         val accent = MaterialTheme.colorScheme.primary
+        val scrimColor = remember { Color.Black.copy(alpha = 0.25f) }
         val description = stringResource(R.string.studio_area_desc)
         val zoom = if (pickerZoom && !showAfter) 2f else 1f
         val zoomFocus = remember(pickerZoom) {
@@ -1141,6 +1176,8 @@ class StudioActivity : ComponentActivity() {
                         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
                     }
                     if (!showAfter) {
+                        val density = androidx.compose.ui.platform.LocalDensity.current
+                        val borderStroke = remember(density, zoom) { Stroke(width = with(density) { 2.dp.toPx() } / zoom) }
                         Canvas(
                             Modifier.fillMaxSize().pointerInput(box, zoom) {
                                 val hitRadius = 28.dp.toPx() / zoom
@@ -1216,22 +1253,28 @@ class StudioActivity : ComponentActivity() {
                             },
                         ) {
                             val r = region
-                            val tl = Offset(r.x * size.width, r.y * size.height)
-                            val sz = Size(r.w * size.width, r.h * size.height)
-                            val strokeW = 2.dp.toPx() / zoom
+                            val tlX = r.x * size.width
+                            val tlY = r.y * size.height
+                            val w = r.w * size.width
+                            val h = r.h * size.height
+                            val tl = Offset(tlX, tlY)
+                            val sz = Size(w, h)
+                            val strokeW = borderStroke.width
                             val handleR = 7.dp.toPx() / zoom
-                            drawRect(Color.Black.copy(alpha = 0.25f), tl, sz)
-                            drawRect(accent, tl, sz, style = Stroke(width = strokeW))
-                            val pts = listOf(
-                                tl,
-                                Offset(tl.x + sz.width, tl.y),
-                                Offset(tl.x, tl.y + sz.height),
-                                Offset(tl.x + sz.width, tl.y + sz.height),
-                            )
-                            pts.forEach { pt ->
-                                drawCircle(Color.White, radius = handleR + strokeW * 0.7f, center = pt)
-                                drawCircle(accent, radius = handleR, center = pt)
-                            }
+                            val outerR = handleR + strokeW * 0.7f
+                            drawRect(scrimColor, tl, sz)
+                            drawRect(accent, tl, sz, style = borderStroke)
+                            val tr = Offset(tlX + w, tlY)
+                            val bl = Offset(tlX, tlY + h)
+                            val br = Offset(tlX + w, tlY + h)
+                            drawCircle(Color.White, radius = outerR, center = tl)
+                            drawCircle(accent, radius = handleR, center = tl)
+                            drawCircle(Color.White, radius = outerR, center = tr)
+                            drawCircle(accent, radius = handleR, center = tr)
+                            drawCircle(Color.White, radius = outerR, center = bl)
+                            drawCircle(accent, radius = handleR, center = bl)
+                            drawCircle(Color.White, radius = outerR, center = br)
+                            drawCircle(accent, radius = handleR, center = br)
                         }
                     }
                 }
@@ -1245,7 +1288,7 @@ class StudioActivity : ComponentActivity() {
         if (source?.isVideo == true) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         else LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(stringResource(R.string.studio_keep_open), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        TextButton(onClick = ::cancel) { Text(stringResource(R.string.cancel)) }
+        TextButton(onClick = ::cancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cancel)) }
     }
 
     @Composable
@@ -1260,7 +1303,7 @@ class StudioActivity : ComponentActivity() {
                 Text(
                     summary,
                     Modifier.padding(Space.l),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
@@ -1268,11 +1311,11 @@ class StudioActivity : ComponentActivity() {
         Text(stringResource(R.string.studio_original_kept), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Button(onClick = { Open.media(this@StudioActivity, Uri.parse(file.uri), file.mime, file.name) }) { Text(stringResource(R.string.open)) }
-            OutlinedButton(onClick = { Open.share(this@StudioActivity, listOf(Uri.parse(file.uri)), listOf(file.mime)) }) { Text(stringResource(R.string.share)) }
+            Button(onClick = { Open.media(this@StudioActivity, Uri.parse(file.uri), file.mime, file.name) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.open)) }
+            OutlinedButton(onClick = { Open.share(this@StudioActivity, listOf(Uri.parse(file.uri)), listOf(file.mime)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.share)) }
         }
-        OutlinedButton(onClick = onSaveCopy) { Text(stringResource(R.string.studio_save_copy)) }
-        TextButton(onClick = { phase = Phase.EDIT; saved = null; note = null; exportSummary = null }) { Text(stringResource(R.string.studio_edit_again)) }
-        TextButton(onClick = onAnother) { Text(stringResource(R.string.studio_pick_other)) }
+        OutlinedButton(onClick = onSaveCopy, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.studio_save_copy)) }
+        TextButton(onClick = { phase = Phase.EDIT; saved = null; note = null; exportSummary = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.studio_edit_again)) }
+        TextButton(onClick = onAnother, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.studio_pick_other)) }
     }
 }

@@ -55,8 +55,13 @@ object AppUpdater {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
     private val downloadMutex = Mutex()
-    private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true).build()
+    private val http by lazy {
+        com.klipzu.app.net.NetClient.newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
     private val json = Json { ignoreUnknownKeys = true }
 
     fun currentVersion(): String = BuildConfig.VERSION_NAME.substringBefore("-")

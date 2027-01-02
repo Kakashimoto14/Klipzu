@@ -303,7 +303,10 @@ class MusicService : MediaSessionService() {
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
     }
 
+    @Volatile private var destroyed = false
+
     override fun onDestroy() {
+        destroyed = true
         session?.run {
             // Written right away: anything started on the scope is cancelled below.
             write(snapshot(player))
@@ -324,11 +327,22 @@ class MusicService : MediaSessionService() {
     }
 
     @Synchronized
-    private fun write(q: SavedQueue) { runCatching { queueFile.writeText(History.json.encodeToString(q)) } }
+    private fun write(q: SavedQueue) {
+        runCatching {
+            val payload = History.json.encodeToString(q)
+            val tmp = File(queueFile.parentFile, "${queueFile.name}.tmp")
+            tmp.writeText(payload)
+            if (!tmp.renameTo(queueFile)) {
+                queueFile.writeText(payload)
+                tmp.delete()
+            }
+        }
+    }
 
     private fun save(player: Player) {
+        if (destroyed) return
         val q = snapshot(player)
-        scope.launch(Dispatchers.IO) { write(q) }
+        scope.launch(Dispatchers.IO) { if (!destroyed) write(q) }
     }
 
     private fun restore(player: ExoPlayer) {

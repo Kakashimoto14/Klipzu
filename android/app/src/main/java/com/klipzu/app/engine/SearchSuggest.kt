@@ -47,7 +47,7 @@ data class WatchStreamData(
 object SearchSuggest {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val client by lazy {
-        OkHttpClient.Builder()
+        com.klipzu.app.net.NetClient.newBuilder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(3, TimeUnit.SECONDS)
             .build()

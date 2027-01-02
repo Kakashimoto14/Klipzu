@@ -81,13 +81,15 @@ class DjVoice(private val rate: Int) {
     private var made: MicStyle? = null
     private val attack = (1 - exp(-1.0 / (0.004 * rate))).toFloat()
     private val release = (1 - exp(-1.0 / (0.12 * rate))).toFloat()
+    private val glideAlpha = (1.0 - exp(-1.0 / (0.105 * rate))).toFloat()
+    private val dampAlpha = (1.0 - exp(-2.0 * PI * 4_600.0 / rate)).toFloat().coerceIn(0.15f, 0.9f)
 
     private fun make(s: MicStyle) {
-        cut.coefs = DjDsp.highPass(s.from, 0.707, rate)
-        warm.coefs = Biquad.lowShelf(180.0, s.warm, rate)
-        bright.coefs = Biquad.highShelf(min(3_500.0, rate * 0.3), s.bright, rate)
+        cut.setHighPass(s.from, 0.707, rate)
+        warm.setLowShelf(180.0, s.warm, rate)
+        bright.setHighShelf(min(3_500.0, rate * 0.3), s.bright, rate)
         topOn = s.to > 0
-        if (topOn) top.coefs = DjDsp.lowPass(min(s.to, rate * 0.42), 0.9, rate)
+        if (topOn) top.setLowPass(min(s.to, rate * 0.42), 0.9, rate)
         shifters.forEach { it.reset() }
         made = s
     }
@@ -118,8 +120,8 @@ class DjVoice(private val rate: Int) {
         } else v = tuned(v, pitch)
         if (size != body) {
             body = size
-            bodyLow.coefs = Biquad.lowShelf(230.0, if (size > 0) 8.0 * size else 14.0 * size, rate)
-            bodyHigh.coefs = Biquad.highShelf(min(2_800.0, rate * 0.3), if (size > 0) -3.0 * size else -5.0 * size, rate)
+            bodyLow.setLowShelf(230.0, if (size > 0) 8.0 * size else 14.0 * size, rate)
+            bodyHigh.setHighShelf(min(2_800.0, rate * 0.3), if (size > 0) -3.0 * size else -5.0 * size, rate)
         }
         if (abs(size) > 0.02f) {
             val second = layer.next(v, if (size > 0) 0.707f else 1.414f)
@@ -138,8 +140,6 @@ class DjVoice(private val rate: Int) {
         // The echo loses its highs each time around, like on tape.
         var time = (if (beatMs > 0f) beatMs * 0.75f else 300f)
         while (time > 520f) time /= 2f
-        val glideAlpha = (1.0 - exp(-1.0 / (0.105 * rate))).toFloat()
-        val dampAlpha = (1.0 - exp(-2.0 * PI * 4_600.0 / rate)).toFloat().coerceIn(0.15f, 0.9f)
         echoTime += (time / 1000f * rate - echoTime) * glideAlpha
         var from = at - echoTime
         if (from < 0) from += ring.size

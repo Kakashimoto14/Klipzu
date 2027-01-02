@@ -98,10 +98,10 @@ class MixTimeline(val rate: Int = 48_000) {
         source.lastR = pcm[(frames - 1) * channels + if (channels >= 2) 1 else 0]
     }
 
-    /** The finished sound up to [now], as 16-bit stereo. */
-    @Synchronized fun take(now: Long): ShortArray {
-        val frames = (now - read).coerceIn(0, size.toLong()).toInt()
-        val out = ShortArray(frames * 2)
+    /** Writes up to [out].size/2 frames of finished 16-bit stereo sound up to [now] into [out], returning shorts written. */
+    @Synchronized fun takeInto(out: ShortArray, now: Long): Int {
+        val avail = (now - read).coerceIn(0, size.toLong()).toInt()
+        val frames = minOf(avail, out.size / 2)
         for (f in 0 until frames) {
             val o = ((read % size) * 2).toInt()
             val l = ring[o]; val r = ring[o + 1]
@@ -111,6 +111,24 @@ class MixTimeline(val rate: Int = 48_000) {
             out[f * 2 + 1] = (r * g * 32767f).toInt().coerceIn(-32768, 32767).toShort()
             read++
         }
+        return frames * 2
+    }
+
+    /** Discards frames up to [now] without allocating. */
+    @Synchronized fun discardTo(now: Long) {
+        val frames = (now - read).coerceIn(0, size.toLong()).toInt()
+        for (f in 0 until frames) {
+            val o = ((read % size) * 2).toInt()
+            ring[o] = 0f; ring[o + 1] = 0f
+            read++
+        }
+    }
+
+    /** The finished sound up to [now], as 16-bit stereo. */
+    @Synchronized fun take(now: Long): ShortArray {
+        val frames = (now - read).coerceIn(0, size.toLong()).toInt()
+        val out = ShortArray(frames * 2)
+        takeInto(out, now)
         return out
     }
 }

@@ -162,10 +162,8 @@ class DjStudioActivity : ComponentActivity() {
     @Composable
     private fun Screen() {
         val midiDevice by midi.connectedDeviceName.collectAsState()
-        BackHandler(stage) { stage(false) }
-        if (stage) PartyStage(mixer, ::turn) { stage(false) }
-        else DjConsole(
-            mixer, online,
+        val bringingNow = dj.bringing > 0
+        val actions = androidx.compose.runtime.remember(midiDevice, midiLearnActive, bringingNow) {
             DjActions(
                 back = ::finish,
                 pick = { picking = Picking(it) },
@@ -174,7 +172,7 @@ class DjStudioActivity : ComponentActivity() {
                 toggleRecord = ::toggleRecord,
                 say = ::say,
                 bringSounds = { bringSounds.launch(arrayOf("audio/*", "video/*", "application/ogg")) },
-                bringing = dj.bringing > 0,
+                bringing = bringingNow,
                 exportMixVideo = { showMixExport = true },
                 midiDevice = midiDevice,
                 midiLearn = midiLearnActive,
@@ -183,8 +181,11 @@ class DjStudioActivity : ComponentActivity() {
                     if (midiLearnActive) midi.mapper.startLearn(MidiControl.CROSSFADER) else midi.mapper.cancelLearn()
                 },
                 openYouTubeSignIn = ::openYouTubeSignIn,
-            ),
-        ) { stage(true) }
+            )
+        }
+        BackHandler(stage) { stage(false) }
+        if (stage) PartyStage(mixer, ::turn) { stage(false) }
+        else DjConsole(mixer, online, actions) { stage(true) }
 
         if (showMixExport) {
             val savedMix = mixer.lastRecordedMix
@@ -317,10 +318,9 @@ class DjStudioActivity : ComponentActivity() {
     private fun scanLibrary() {
         lifecycleScope.launch {
             val kinds = setOf(LocalMedia.Kind.AUDIO, LocalMedia.Kind.VIDEO)
-            val klipzu = runCatching { MediaRepo.scan(applicationContext, kinds, klipzuOnly = true) }.getOrDefault(emptyList())
             val all = runCatching { MediaRepo.scan(applicationContext, kinds, klipzuOnly = false) }.getOrDefault(emptyList())
-            library = (klipzu + all).distinctBy { it.uri }
-            mixer.library = library
+            library = all
+            mixer.library = all
         }
     }
 

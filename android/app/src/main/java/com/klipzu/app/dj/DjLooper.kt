@@ -8,18 +8,35 @@ package com.klipzu.app.dj
  * [start], [stop] and [clear] may be called from any thread; [process] runs on the audio thread.
  */
 class DjLooper {
-    private class Loop(val frames: Int, val channels: Int, var source: Loop?) {
-        val data = FloatArray(frames * channels)
+    private class Loop {
+        var frames = 0
+        var channels = 0
+        var source: Loop? = null
+        var data = FloatArray(0)
         /** What came right after the loop, blended into its start so the seam doesn't click. */
-        val seam = minOf(256, frames / 4)
-        val tail = FloatArray(seam * channels)
+        var seam = 0
+        var tail = FloatArray(0)
         var filled = 0
         var tailFilled = 0
         var at = 0
 
+        fun resetFor(frames: Int, channels: Int) {
+            this.frames = frames
+            this.channels = channels
+            this.source = null
+            val needData = frames * channels
+            if (data.size < needData) data = FloatArray(needData)
+            seam = minOf(256, frames / 4)
+            val needTail = seam * channels
+            if (tail.size < needTail) tail = FloatArray(needTail)
+            filled = 0
+            tailFilled = 0
+            at = 0
+        }
+
         /** Replaces the frame at [o] with what this loop plays now. */
-        fun step(buf: FloatArray, o: Int) {
-            source?.step(buf, o)
+        fun step(buf: FloatArray, o: Int, recycle: (Loop) -> Unit) {
+            source?.step(buf, o, recycle)
             if (filled < frames) {
                 for (c in 0 until channels) data[filled * channels + c] = buf[o + c]
                 filled++
@@ -27,7 +44,10 @@ class DjLooper {
             }
             if (tailFilled < seam) {
                 for (c in 0 until channels) tail[tailFilled * channels + c] = buf[o + c]
-                if (++tailFilled == seam) source = null
+                if (++tailFilled == seam) {
+                    source?.let(recycle)
+                    source = null
+                }
             }
             if (at < seam) {
                 val g = at.toFloat() / seam
@@ -46,15 +66,33 @@ class DjLooper {
     }
 
     private val commands = java.util.concurrent.ConcurrentLinkedQueue<Command>()
+    private val pool = java.util.concurrent.ConcurrentLinkedQueue<Loop>()
     private var current: Loop? = null
     private var leaving: Loop? = null
     private var leaveAt = 0
     private var scratch = FloatArray(0)
+    private val recycler: (Loop) -> Unit = ::recycleLoop
+
+    private fun acquire(frames: Int, channels: Int): Loop {
+        val reuse = pool.poll() ?: Loop()
+        reuse.resetFor(frames, channels)
+        return reuse
+    }
+
+    private fun recycleLoop(loop: Loop) {
+        var cur: Loop? = loop
+        while (cur != null) {
+            val next = cur.source
+            cur.source = null
+            if (pool.size < 3) pool.offer(cur)
+            cur = next
+        }
+    }
 
     /** Loops the next [frames] frames. Started during another loop, it loops what that one is playing. */
     fun start(frames: Int, channels: Int) {
         if (frames < 64 || channels < 1) return
-        commands += Command.Start(Loop(frames, channels, null))
+        commands += Command.Start(acquire(frames, channels))
     }
 
     /** Fades back to the song. */
@@ -69,14 +107,31 @@ class DjLooper {
     fun process(buf: FloatArray, frames: Int, channels: Int) {
         while (true) {
             when (val c = commands.poll() ?: break) {
-                is Command.Start -> if (c.loop.channels == channels) { c.loop.source = current; current = c.loop; leaving = null }
-                Command.Stop -> if (current != null) { leaving = current; current = null; leaveAt = 0 }
-                Command.Clear -> { current = null; leaving = null }
+                is Command.Start -> if (c.loop.channels == channels) {
+                    leaving?.let(recycler)
+                    leaving = null
+                    c.loop.source = current
+                    current = c.loop
+                } else {
+                    recycleLoop(c.loop)
+                }
+                Command.Stop -> if (current != null) {
+                    leaving?.let(recycler)
+                    leaving = current
+                    current = null
+                    leaveAt = 0
+                }
+                Command.Clear -> {
+                    current?.let(recycler)
+                    leaving?.let(recycler)
+                    current = null
+                    leaving = null
+                }
             }
         }
         val now = current
         if (now != null && now.channels == channels) {
-            for (f in 0 until frames) now.step(buf, f * channels)
+            for (f in 0 until frames) now.step(buf, f * channels, recycler)
             return
         }
         val old = leaving ?: return
@@ -84,10 +139,14 @@ class DjLooper {
         for (f in 0 until frames) {
             val o = f * channels
             for (c in 0 until channels) scratch[c] = buf[o + c]
-            old.step(buf, o)
+            old.step(buf, o, recycler)
             val g = leaveAt.toFloat() / FADE
             for (c in 0 until channels) buf[o + c] = buf[o + c] * (1f - g) + scratch[c] * g
-            if (++leaveAt == FADE) { leaving = null; return }
+            if (++leaveAt == FADE) {
+                recycleLoop(old)
+                leaving = null
+                return
+            }
         }
     }
 

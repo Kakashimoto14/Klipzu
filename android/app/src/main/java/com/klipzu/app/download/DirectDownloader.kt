@@ -46,13 +46,11 @@ import kotlin.coroutines.resumeWithException
  */
 object DirectDownloader {
     private val client by lazy {
-        OkHttpClient.Builder()
-            .dns(DohProxy.fallbackDns)
-            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
+        com.klipzu.app.net.NetClient.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
             .ownSiteCookies()
-            .connectTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
     }

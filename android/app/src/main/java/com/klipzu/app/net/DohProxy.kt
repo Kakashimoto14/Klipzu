@@ -56,7 +56,14 @@ object DohProxy {
     }
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val http = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(NetClient.connectionPool)
+            .dispatcher(NetClient.dispatcher)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
 
     /** OkHttp Dns that uses system DNS first and falls back to DoH on failure or sinkhole answers. */
     val fallbackDns: Dns = object : Dns {

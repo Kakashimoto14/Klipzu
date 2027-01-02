@@ -62,15 +62,18 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -108,6 +111,7 @@ import com.klipzu.app.ui.components.ScreenTitle
 import com.klipzu.app.ui.components.SearchPill
 import com.klipzu.app.ui.theme.Space
 import com.klipzu.app.ui.theme.hairlineBorder
+import com.klipzu.app.ui.theme.tabular
 import kotlinx.coroutines.launch
 
 private val StringSetSaver: Saver<Set<String>, ArrayList<String>> = Saver(
@@ -124,7 +128,7 @@ private enum class LibTab(val label: Int, val icon: ImageVector) {
 }
 
 /** Everything you downloaded (or, if you allow it, everything on the phone), sorted and searchable. */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPlaying: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
@@ -134,7 +138,6 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
     val klipzuOnly by vm.klipzuOnly.collectAsState()
     val favorites by vm.favorites.collectAsState()
     val playlists by vm.playlists.collectAsState()
-    var libraryMenuOpen by remember { mutableStateOf(false) }
 
     var tab by rememberSaveable { mutableStateOf(LibTab.VIDEOS) }
     var grid by rememberSaveable { mutableStateOf(true) }
@@ -298,12 +301,13 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
             )
         }
         if (group == null) {
-            TabRow(
-                selectedTabIndex = if (tab.ordinal <= LibTab.PHOTOS.ordinal) tab.ordinal else 3,
+            PrimaryScrollableTabRow(
+                selectedTabIndex = tab.ordinal,
                 containerColor = Color.Transparent,
+                edgePadding = Space.screen,
                 divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) },
             ) {
-                LibTab.entries.take(3).forEach { t ->
+                LibTab.entries.forEach { t ->
                     Tab(
                         selected = tab == t,
                         onClick = {
@@ -312,30 +316,24 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                             selected = emptySet()
                             if (t == LibTab.AUDIO) { searching = false; query = "" }
                         },
-                        text = { Text(stringResource(t.label)) },
+                        text = { Text(stringResource(t.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         icon = { Icon(t.icon, null) },
                     )
                 }
-                Tab(
-                    selected = tab == LibTab.FAVORITES || tab == LibTab.COLLECTIONS,
-                    onClick = { libraryMenuOpen = true },
-                    text = { Text(stringResource(R.string.more)) },
-                    icon = {
-                        Box {
-                            Icon(Icons.Rounded.MoreVert, null)
-                            DropdownMenu(libraryMenuOpen, { libraryMenuOpen = false }) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.lib_favorites)) }, leadingIcon = { Icon(Icons.Rounded.Favorite, null) }, onClick = { tab = LibTab.FAVORITES; openGroup = null; selected = emptySet(); libraryMenuOpen = false })
-                                DropdownMenuItem(text = { Text(stringResource(R.string.lib_collections)) }, leadingIcon = { Icon(Icons.Rounded.Folder, null) }, onClick = { tab = LibTab.COLLECTIONS; openGroup = null; selected = emptySet(); libraryMenuOpen = false })
-                            }
-                        }
-                    },
-                )
             }
-            if (tab != LibTab.AUDIO) {
-                Row(Modifier.padding(horizontal = Space.screen, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    FilterChip(selected = klipzuOnly, onClick = { vm.setKlipzuOnly(true) }, label = { Text(stringResource(R.string.lib_from_klipzu)) })
-                    FilterChip(selected = !klipzuOnly, onClick = { requestAllOnPhone() }, label = { Text(stringResource(R.string.lib_all_on_phone)) })
-                }
+            SingleChoiceSegmentedButtonRow(
+                Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.xs),
+            ) {
+                SegmentedButton(
+                    selected = klipzuOnly,
+                    onClick = { vm.setKlipzuOnly(true) },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                ) { Text(stringResource(R.string.lib_from_klipzu), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                SegmentedButton(
+                    selected = !klipzuOnly,
+                    onClick = { requestAllOnPhone() },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                ) { Text(stringResource(R.string.lib_all_on_phone), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Space.screen))
@@ -355,9 +353,7 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
                 onNowPlaying = onNowPlaying,
                 embedded = true,
                 klipzuOnly = klipzuOnly,
-                onSelectSource = { onlyKlipzu ->
-                    if (onlyKlipzu) vm.setKlipzuOnly(true) else requestAllOnPhone()
-                },
+                onSelectSource = null,
                 modifier = Modifier.weight(1f),
             )
             return@Column
@@ -375,7 +371,7 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
 
         if (tab == LibTab.COLLECTIONS && group == null) {
             LazyVerticalGrid(GridCells.Adaptive(160.dp), contentPadding = PaddingValues(Space.screen), horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                items(groups, key = { it.key }) { g -> GroupCard(g) { openGroup = g.key } }
+                items(groups, key = { it.key }, contentType = { "group" }) { g -> GroupCard(g) { openGroup = g.key } }
             }
             return@Column
         }
@@ -387,13 +383,13 @@ fun LibraryScreen(vm: LibraryViewModel, nowPlayingOpen: Boolean = false, onNowPl
             verticalArrangement = Arrangement.spacedBy(Space.s),
             modifier = Modifier.fillMaxSize(),
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "count_header", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     stringResource(R.string.lib_n_items, shown.size, Format.size(totalSize) ?: "0 B"),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            items(shown, key = { it.uri.toString() }) { item ->
+            items(shown, key = { it.uri.toString() }, contentType = { if (grid) "grid" else "list" }) { item ->
                 val uriKey = item.uri.toString()
                 val isSel = uriKey in selected
                 val onClick: () -> Unit = {
@@ -473,7 +469,7 @@ private fun SelectionBar(
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.s, vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.done_selecting)) }
-        Text(stringResource(R.string.n_selected, count), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.n_selected, count), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.tabular())
         if (canCombine) IconButton(onClick = onCombine) { Icon(Icons.Rounded.Movie, stringResource(R.string.editor_combine_auto_edit)) }
         IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, stringResource(R.string.select_all)) }
         IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, stringResource(R.string.share)) }
@@ -551,10 +547,17 @@ private fun GridTile(
                 Text(
                     Format.durationMs(item.durationMs),
                     Modifier.align(Alignment.BottomEnd).padding(Space.xs).background(Color.Black.copy(alpha = 0.72f), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
-                    style = MaterialTheme.typography.labelSmall, color = Color.White,
+                    style = MaterialTheme.typography.labelSmall.tabular(), color = Color.White,
                 )
             }
-            if (favorite) Icon(Icons.Rounded.Favorite, null, Modifier.align(Alignment.TopStart).padding(Space.xs).size(18.dp), tint = Color.White)
+            if (favorite) {
+                Box(
+                    Modifier.align(Alignment.TopStart).padding(Space.xs).size(24.dp).background(Color.Black.copy(alpha = 0.56f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Favorite, null, Modifier.size(14.dp), tint = Color.White)
+                }
+            }
             if (selected) Icon(Icons.Rounded.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(Space.xs), tint = MaterialTheme.colorScheme.primary)
             if (video && !selected) {
                 Icon(Icons.Rounded.PlayArrow, null, Modifier.align(Alignment.Center).size(32.dp).background(Color.Black.copy(alpha = 0.48f), CircleShape).padding(4.dp), tint = Color.White)
@@ -568,7 +571,7 @@ private fun GridTile(
                     item.site ?: item.folder?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
                     Format.size(item.size),
                 ).joinToString(" · ")
-                if (meta.isNotBlank()) Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (meta.isNotBlank()) Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (!selecting) menu()
         }
@@ -599,7 +602,7 @@ private fun ListRow(item: LocalMedia, selected: Boolean, favorite: Boolean, onCl
                     item.durationMs.takeIf { it > 0 }?.let { Format.durationMs(it) },
                     Format.size(item.size),
                 ).joinToString(" · ")
-                Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(meta, style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (favorite) Icon(Icons.Rounded.Favorite, stringResource(R.string.lib_favorites), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
             menu()
@@ -650,7 +653,7 @@ private fun GroupCard(g: Group, onClick: () -> Unit) {
             Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             Text(
                 stringResource(R.string.lib_n_files, g.items.size),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

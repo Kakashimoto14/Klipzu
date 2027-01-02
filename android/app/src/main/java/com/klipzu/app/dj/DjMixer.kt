@@ -47,6 +47,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** A song or video on its way to a deck. */
+@androidx.compose.runtime.Immutable
 data class DjTrack(
     val uri: Uri, val title: String, val artist: String?, val isVideo: Boolean,
     /** Known already for songs found online. */
@@ -59,6 +60,8 @@ data class DjTrack(
     val pinned: Boolean = false,
     /** Unique queue identity so duplicate URIs reorder and animate cleanly. */
     val uid: Long = nextUid(),
+    /** Optional Media3 SimpleCache key for instant Play-While-Caching remote streams. */
+    val cacheKey: String? = null,
 ) {
     /** The DJ may play it whenever it fits best. */
     val free get() = fromSet && !pinned
@@ -213,6 +216,7 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
     internal var jumping = false
     internal val jump = BeatJump()
     internal var resumeAfterScrub = false
+    internal var pinnedCacheKey: String? = null
 
     val looping get() = loopLength > 0L
     /** The tempo you hear, or 0. */
@@ -236,6 +240,9 @@ class Deck(val id: String, val accent: Color, context: Context, recorder: MixRec
                     .build(), processor, feed, second)
         }
         player = ExoPlayer.Builder(context, renderers)
+            .setMediaSourceFactory(
+                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(DjStreamCache.dataSourceFactory(context)),
+            )
             // Two players asking for audio focus would pause each other, so the screen asks for both.
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false)
             .setHandleAudioBecomingNoisy(true)
@@ -341,6 +348,7 @@ class DjMixer(
     private val store = TrackStore(File(app.filesDir, "dj"))
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     private val storeThread = Dispatchers.IO.limitedParallelism(1)
+    private val storeScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + storeThread)
 
     /** Plays everything on another speaker as well. */
     val speaker = SecondSpeaker(app)
@@ -847,9 +855,13 @@ class DjMixer(
         for (i in d.hotCues.indices) d.hotCues[i] = null
         d.fresh = true
         setSpeed(d, vibe.speed)
+        DjStreamCache.unpin(d.pinnedCacheKey)
+        d.pinnedCacheKey = track.cacheKey
+        DjStreamCache.pin(track.cacheKey)
         d.player.pause()
         d.player.setMediaItem(
             MediaItem.Builder().setUri(track.uri)
+                .apply { track.cacheKey?.let { setCustomCacheKey(it) } }
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist ?: "DJ Studio · Deck ${d.id}").build())
                 .build()
         )
@@ -862,7 +874,7 @@ class DjMixer(
             while (recentArtistList.size > 3) recentArtistList.removeFirst()
         }
 
-        val key = track.uri.toString()
+        val key = track.cacheKey ?: track.uri.toString()
         d.analyzing = track.info == null || track.glance
         track.info?.let { learn(d, it) }
         d.analysis = scope.launch {
@@ -874,7 +886,7 @@ class DjMixer(
             if (cached != null) {
                 d.analyzing = false
                 learn(d, cached)
-                if (saved.needsUpgrade) {
+                if (saved.needsUpgrade && track.cacheKey == null) {
                     val upgraded = withContext(Dispatchers.IO) {
                         runCatching { TrackReader.analyze(app, track.uri, { !isActive }) {} }.getOrNull()
                     }
@@ -884,6 +896,64 @@ class DjMixer(
                         remember(d)
                     }
                 }
+                return@launch
+            }
+            val streamKey = track.cacheKey
+            if (streamKey != null) {
+                // Play-While-Caching: analyze a private safe snapshot of SimpleCache spans on Dispatchers.Default
+                // without ever blocking Deck A playback or colliding with active Media3 cache writes.
+                val snapFile = File(app.cacheDir, "dj_snap_${d.id}_${track.uid}.tmp")
+                try {
+                    var waited = 0
+                    while (isActive && !DjStreamCache.hasCachedStart(app, streamKey, 256 * 1024L) && waited < 15_000) {
+                        delay(250L)
+                        waited += 250
+                    }
+                    val firstBytes = withContext(Dispatchers.IO) {
+                        DjStreamCache.snapshotCachedPrefix(app, streamKey, snapFile, maxBytes = 2L * 1024 * 1024)
+                    }
+                    if (firstBytes >= 128 * 1024L && isActive && d.track === track) {
+                        val quickInfo = withContext(Dispatchers.Default) {
+                            runCatching { TrackReader.analyze(app, Uri.fromFile(snapFile), { !isActive }) {} }.getOrNull()
+                        }
+                        if (quickInfo != null && d.track === track) {
+                            learn(d, quickInfo, all = false)
+                        }
+                    }
+                    // Wait for the rest of the stream to settle in SimpleCache, then compute full grid + waveform.
+                    var prevBytes = firstBytes
+                    var stableTicks = 0
+                    var fullWait = 0
+                    while (isActive && d.track === track && fullWait < 45_000) {
+                        delay(600L)
+                        fullWait += 600
+                        val cur = DjStreamCache.cachedBytes(app, streamKey)
+                        if (cur > prevBytes) {
+                            prevBytes = cur
+                            stableTicks = 0
+                        } else if (cur > 0L) {
+                            stableTicks++
+                            if (stableTicks >= 3) break
+                        }
+                    }
+                    val fullBytes = withContext(Dispatchers.IO) {
+                        DjStreamCache.snapshotCachedPrefix(app, streamKey, snapFile)
+                    }
+                    if (fullBytes >= 128 * 1024L && isActive && d.track === track) {
+                        val fullInfo = withContext(Dispatchers.Default) {
+                            runCatching { TrackReader.analyze(app, Uri.fromFile(snapFile), { !isActive }) {} }.getOrNull()
+                        }
+                        if (fullInfo != null && d.track === track) {
+                            d.analyzing = false
+                            learn(d, fullInfo, all = true)
+                            remember(d)
+                            return@launch
+                        }
+                    }
+                } finally {
+                    snapFile.delete()
+                }
+                d.analyzing = false
                 return@launch
             }
             val info = withContext(Dispatchers.IO) {
@@ -906,14 +976,14 @@ class DjMixer(
     }
 
     private fun remember(d: Deck) {
-        val key = d.track?.uri?.toString() ?: return
+        val key = d.track?.let { it.cacheKey ?: it.uri.toString() } ?: return
         val peaks = d.peaks; val bass = d.bass
         val info = if (peaks != null && bass != null && !d.analyzing) {
             TrackInfo(d.bpm, d.beatMs, peaks, bass, d.ownKey, d.loudness, d.depth, d.highs ?: ByteArray(0), d.mids ?: ByteArray(0), d.beatSure)
         } else null
         val cues = d.hotCues.toList()
-        // Its own scope: the screen may be closing.
-        CoroutineScope(storeThread).launch { store.save(key, TrackStore.Saved(info, cues)) }
+        // Managed SupervisorJob scope: finishes saving even if the screen is closing.
+        storeScope.launch { store.save(key, TrackStore.Saved(info, cues)) }
     }
 
     fun togglePlay(d: Deck) {
@@ -1449,20 +1519,23 @@ class DjMixer(
         applyVolumes()
     }
 
+    private fun applyDeckVolume(d: Deck, g: Float) {
+        val v = (d.volume * g * duck).coerceIn(0f, 1f)
+        d.gain = v
+        if (splitCue) {
+            // Keep ExoPlayer at unity so Pre-Fader Listen (Right channel) stays audible even when fader/crossfader is 0.
+            if (d.player.volume != 1f) d.player.volume = 1f
+            pushFx(d)
+        } else {
+            if (d.player.volume != v) d.player.volume = v
+        }
+    }
+
     private fun applyVolumes() {
         // During an automatic mix the plans of both decks do it, in time.
         val (gainA, gainB) = if (fade != null) 1f to 1f else if (sharpFader) DjMath.cutGains(crossfader) else DjMath.equalPowerGains(crossfader)
-        for ((d, g) in listOf(a to gainA, b to gainB)) {
-            val v = (d.volume * g * duck).coerceIn(0f, 1f)
-            d.gain = v
-            if (splitCue) {
-                // Keep ExoPlayer at unity so Pre-Fader Listen (Right channel) stays audible even when fader/crossfader is 0.
-                if (d.player.volume != 1f) d.player.volume = 1f
-                pushFx(d)
-            } else {
-                if (d.player.volume != v) d.player.volume = v
-            }
-        }
+        applyDeckVolume(a, gainA)
+        applyDeckVolume(b, gainB)
     }
 
     /** The deck you hear most. */
@@ -1942,6 +2015,8 @@ class DjMixer(
         d.fetching?.cancel()
         d.fetching = null
         d.coming = null
+        DjStreamCache.unpin(d.pinnedCacheKey)
+        d.pinnedCacheKey = null
         d.track = null
         d.fresh = false
         d.isPlaying = false
@@ -1975,6 +2050,7 @@ class DjMixer(
         d.onAirRecorded = false
         d.onAirMs = 0L
         for (i in d.hotCues.indices) d.hotCues[i] = null
+        d.processor.newSong()
         d.player.stop()
         d.player.clearMediaItems()
     }
@@ -2066,8 +2142,10 @@ class DjMixer(
         return if (known.size >= 4) best(known) { heard[it.uri] } else some.firstOrNull()?.let(::DjTrack)
     }
 
-    /** What is known about songs from your music. */
-    private val heard = HashMap<Uri, TrackInfo>()
+    /** What is known about songs from your music (bounded LRU to prevent unbounded RAM growth). */
+    private val heard = object : LinkedHashMap<Uri, TrackInfo>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Uri, TrackInfo>?): Boolean = size > 64
+    }
     private var scouting: Job? = null
 
     /** Listens to a few songs in the background, so there's a choice next time. */
@@ -2310,7 +2388,7 @@ class DjMixer(
         mic.beatMs = leading().let { if (it.isPlaying && it.bpm > 0f) it.beatLength / it.speed else 0f }
         mic.micAutoDuck = autoDuck
         val bed = pads.bedOn && pads.lowerMusic
-        val micDuck = if (autoDuck && mic.active.value) mic.duckGain.value else 1f
+        val micDuck = if (autoDuck && mic.active.value) mic.currentDuckGain else 1f
         val baseLoud = if (bed) UNDER_BED else micDuck
         val loud = (baseLoud * focusDuck).coerceIn(0f, 1f)
         // Music makes room for other music gently; MicDuckEnvelope already shapes 40ms attack / 350ms release.
@@ -2324,14 +2402,20 @@ class DjMixer(
         speaker.stop()
         recorder.stop()
         hold.keep(null)
-        decks.forEach { it.analysis?.cancel(); it.fetching?.cancel(); it.player.release() }
+        decks.forEach {
+            it.analysis?.cancel()
+            it.fetching?.cancel()
+            DjStreamCache.unpin(it.pinnedCacheKey)
+            it.pinnedCacheKey = null
+            it.player.release()
+        }
         mic.stopMonitoringDevices()
         pads.release()
     }
 
     companion object {
-        val DECK_A = Color(0xFF35D7FF)
-        val DECK_B = Color(0xFFFFB13D)
+        val DECK_A = com.klipzu.app.ui.theme.StudioColors.deckA
+        val DECK_B = com.klipzu.app.ui.theme.StudioColors.deckB
         /** Further off the beat than this (ms), a song in a mix jumps to it. */
         private const val FAR_OFF = 400f
         /** Auto-Mix only matches tempos this close with Key Lock ON: more would make the song sound wrong. */

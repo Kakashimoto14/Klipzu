@@ -31,10 +31,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -94,9 +96,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,6 +115,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -130,6 +134,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.klipzu.app.R
 import com.klipzu.app.data.ThemeMode
 import com.klipzu.app.dj.SongParts
 import com.klipzu.app.dj.TrackInfo
@@ -139,6 +145,8 @@ import com.klipzu.app.library.MediaRepo
 import com.klipzu.app.ui.Open
 import com.klipzu.app.ui.theme.Brand
 import com.klipzu.app.ui.theme.KlipzuTheme
+import com.klipzu.app.ui.theme.StudioColors
+import com.klipzu.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -192,20 +200,20 @@ class VideoEditorActivity : ComponentActivity() {
         }
     }
 
-    private enum class DockTab(val label: String, val icon: ImageVector) {
-        EDIT("Edit", Icons.Rounded.ContentCut),
-        AUDIO("Audio", Icons.Rounded.MusicNote),
-        TEXT("Text", Icons.Rounded.TextFields),
-        FILTERS("Filters", Icons.Rounded.Tune),
-        CANVAS("Canvas", Icons.Rounded.AspectRatio),
+    private enum class DockTab(val labelRes: Int, val icon: ImageVector) {
+        EDIT(R.string.ed_tab_edit, Icons.Rounded.ContentCut),
+        AUDIO(R.string.ed_tab_audio, Icons.Rounded.MusicNote),
+        TEXT(R.string.ed_tab_text, Icons.Rounded.TextFields),
+        FILTERS(R.string.ed_tab_filters, Icons.Rounded.Tune),
+        CANVAS(R.string.ed_tab_canvas, Icons.Rounded.AspectRatio),
     }
 
-    private val bgCanvas = Color(0xFF07090C)
-    private val bgPanel = Color(0xFF10141B)
-    private val bgCard = Color(0xFF181E28)
-    private val borderSubtle = Color(0xFF262F3F)
-    private val textPrimary = Color(0xFFF3F6FA)
-    private val textSecondary = Color(0xFF9AA5B6)
+    private val bgCanvas get() = StudioColors.canvas
+    private val bgPanel get() = StudioColors.surface
+    private val bgCard get() = StudioColors.control
+    private val borderSubtle get() = StudioColors.border
+    private val textPrimary get() = StudioColors.text
+    private val textSecondary get() = StudioColors.muted
 
     private lateinit var draftStore: EditorDraftStore
     private lateinit var videoPlayer: ExoPlayer
@@ -213,10 +221,11 @@ class VideoEditorActivity : ComponentActivity() {
 
     private var history by mutableStateOf(EditorHistory(EditorProject()))
     private val project: EditorProject get() = history.current
+    private var dragStartProject: EditorProject? = null
 
     private var selectedClipId by mutableStateOf<String?>(null)
     private var selectedTextId by mutableStateOf<String?>(null)
-    private var activeTab by mutableStateOf(DockTab.EDIT)
+    private var activeSheetTab by mutableStateOf<DockTab?>(null)
     private var playheadMs by mutableLongStateOf(0L)
     private var isPlaying by mutableStateOf(false)
     private var isLoadingClips by mutableStateOf(true)
@@ -341,6 +350,7 @@ class VideoEditorActivity : ComponentActivity() {
     }
 
     private fun commit(next: EditorProject) {
+        dragStartProject = null
         val stamped = next.copy(updatedAtMs = System.currentTimeMillis())
         history = history.push(stamped)
         val total = stamped.totalDurationMs
@@ -349,6 +359,26 @@ class VideoEditorActivity : ComponentActivity() {
             selectedClipId = stamped.clips.firstOrNull()?.id
         }
         scheduleDraftSave(stamped)
+    }
+
+    /** Live preview update during slider drag without spamming the Undo stack. */
+    private fun previewDrag(next: EditorProject) {
+        if (dragStartProject == null) dragStartProject = project
+        history = history.copy(current = next)
+        val total = next.totalDurationMs
+        if (playheadMs > total) playheadMs = total
+    }
+
+    /** Commits exactly one Undo entry when a slider drag finishes. */
+    private fun finishDragCommit() {
+        val start = dragStartProject ?: return
+        dragStartProject = null
+        val end = project
+        if (end != start) {
+            val stamped = end.copy(updatedAtMs = System.currentTimeMillis())
+            history = history.copy(current = start).push(stamped)
+            scheduleDraftSave(stamped)
+        }
     }
 
     private fun scheduleDraftSave(proj: EditorProject) {
@@ -625,15 +655,16 @@ class VideoEditorActivity : ComponentActivity() {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = Brand.Lime)
                         Spacer(Modifier.height(12.dp))
-                        Text("Loading clips…", color = textSecondary)
+                        Text(stringResource(R.string.ed_loading_clips), color = textSecondary)
                     }
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
                     TopActionBar()
 
-                    // Preview Stage
+                    // Preview Stage (spacious — no permanent 152dp peephole below!)
                     PreviewStage(
+                        playheadProvider = { playheadMs },
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -641,16 +672,44 @@ class VideoEditorActivity : ComponentActivity() {
                     )
 
                     // Playback bar
-                    PlaybackTransportBar()
+                    PlaybackTransportBar(playheadProvider = { playheadMs })
 
                     // Multi-clip timeline + audio beat strip + text pills
-                    TimelineSection()
+                    TimelineSection(playheadProvider = { playheadMs })
 
-                    // Active tool controls panel
-                    ToolControlPanel()
-
-                    // Bottom Tool Dock
+                    // Bottom Tool Dock (opens spacious ModalBottomSheet per tool)
                     BottomToolDock()
+                }
+            }
+        }
+
+        // Active Tool ModalBottomSheet (45-75% breathable workspace)
+        activeSheetTab?.let { tab ->
+            ModalBottomSheet(
+                onDismissRequest = { activeSheetTab = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+                containerColor = bgPanel,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 24.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = stringResource(tab.labelRes),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = textPrimary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    when (tab) {
+                        DockTab.EDIT -> EditToolControls()
+                        DockTab.AUDIO -> AudioToolControls()
+                        DockTab.TEXT -> TextToolControls()
+                        DockTab.FILTERS -> FiltersToolControls()
+                        DockTab.CANVAS -> CanvasToolControls()
+                    }
                 }
             }
         }
@@ -706,7 +765,7 @@ class VideoEditorActivity : ComponentActivity() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { finish() }) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = textPrimary)
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), tint = textPrimary)
             }
 
             IconButton(
@@ -721,7 +780,7 @@ class VideoEditorActivity : ComponentActivity() {
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = "Undo",
+                    contentDescription = stringResource(R.string.ed_undo),
                     tint = if (history.canUndo) textPrimary else textSecondary.copy(alpha = 0.35f),
                 )
             }
@@ -738,12 +797,12 @@ class VideoEditorActivity : ComponentActivity() {
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.Redo,
-                    contentDescription = "Redo",
+                    contentDescription = stringResource(R.string.ed_redo),
                     tint = if (history.canRedo) textPrimary else textSecondary.copy(alpha = 0.35f),
                 )
             }
 
-            // Aspect ratio quick-cycle chip
+            // Aspect ratio quick-cycle chip (>= 48dp touch height)
             Surface(
                 onClick = {
                     val ratios = AspectRatio.entries
@@ -753,14 +812,15 @@ class VideoEditorActivity : ComponentActivity() {
                 shape = RoundedCornerShape(10.dp),
                 color = bgCard,
                 border = BorderStroke(1.dp, borderSubtle),
+                modifier = Modifier.heightIn(min = 40.dp),
             ) {
-                Text(
-                    text = project.aspectRatio.label,
-                    color = textPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
+                Box(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = project.aspectRatio.label,
+                        color = textPrimary,
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                    )
+                }
             }
 
             Spacer(Modifier.weight(1f))
@@ -771,14 +831,15 @@ class VideoEditorActivity : ComponentActivity() {
                 shape = RoundedCornerShape(20.dp),
                 color = Brand.Mint.copy(alpha = 0.16f),
                 border = BorderStroke(1.dp, Brand.Mint.copy(alpha = 0.65f)),
+                modifier = Modifier.heightIn(min = 40.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Brand.Mint, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Auto Edit", color = Brand.Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.ed_auto_edit), color = Brand.Mint, style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -795,19 +856,25 @@ class VideoEditorActivity : ComponentActivity() {
                     containerColor = Brand.Lime,
                     contentColor = Brand.Ink,
                 ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.heightIn(min = 42.dp),
             ) {
-                Text("Export", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                Text(stringResource(R.string.ed_export), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
 
     @Composable
-    private fun PreviewStage(modifier: Modifier = Modifier) {
-        val hit = EditorTimeline.clipAtPlayhead(project.clips, playheadMs)
-        val activeClip = hit?.let { project.clips.getOrNull(it.first) }
-        val localMs = hit?.second ?: 0L
+    private fun PreviewStage(playheadProvider: () -> Long, modifier: Modifier = Modifier) {
+        val clips = project.clips
+        val activeClipIndex by remember(clips) {
+            derivedStateOf { EditorTimeline.clipAtPlayhead(clips, playheadProvider())?.first }
+        }
+        val activeClip = activeClipIndex?.let { clips.getOrNull(it) }
+        val activeClipStartMs = remember(clips, activeClipIndex) {
+            activeClipIndex?.let { EditorTimeline.clipTimelineStartMs(clips, it) } ?: 0L
+        }
         val colorFilter = remember(project.colorGrade) { buildPreviewColorFilter(project.colorGrade) }
 
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -824,12 +891,11 @@ class VideoEditorActivity : ComponentActivity() {
 
                 if (activeClip == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Add a video or photo clip", color = textSecondary, fontSize = 13.sp)
+                        Text(stringResource(R.string.ed_add_clip_hint), color = textSecondary, style = MaterialTheme.typography.bodyMedium)
                     }
                 } else if (activeClip.isPhoto) {
-                    // Direct Compose photo rendering + smooth Ken Burns scale (zero ExoPlayer lag!)
-                    val frac = (localMs.toFloat() / activeClip.effectiveDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
-                    val kenBurnsScale = 1f + 0.14f * frac
+                    // Direct Compose photo rendering + draw-phase Ken Burns scale (zero 30Hz recomposition!)
+                    val effDur = activeClip.effectiveDurationMs.coerceAtLeast(1L).toFloat()
                     val contentScale = if (project.canvasFit == CanvasFit.CROP_FILL) ContentScale.Crop else ContentScale.Fit
 
                     if (project.canvasFit == CanvasFit.FIT_BLUR) {
@@ -841,7 +907,10 @@ class VideoEditorActivity : ComponentActivity() {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .blur(22.dp)
-                                .graphicsLayer(scaleX = 1.1f, scaleY = 1.1f),
+                                .graphicsLayer {
+                                    scaleX = 1.1f
+                                    scaleY = 1.1f
+                                },
                         )
                     }
                     AsyncImage(
@@ -851,7 +920,12 @@ class VideoEditorActivity : ComponentActivity() {
                         colorFilter = colorFilter,
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer(scaleX = kenBurnsScale, scaleY = kenBurnsScale),
+                            .graphicsLayer {
+                                val local = (playheadProvider() - activeClipStartMs).coerceIn(0L, activeClip.effectiveDurationMs)
+                                val kb = 1f + 0.14f * (local / effDur).coerceIn(0f, 1f)
+                                scaleX = kb
+                                scaleY = kb
+                            },
                     )
                 } else {
                     // Video preview via Media3 ExoPlayer with software fallback
@@ -885,27 +959,16 @@ class VideoEditorActivity : ComponentActivity() {
                     }
                 }
 
-                // Live timed text overlays positioned at normalized (x, y)
-                val visibleTexts = project.textOverlays.filter {
-                    it.text.isNotBlank() && playheadMs in it.startMs..it.endMs
-                }
-                for (ov in visibleTexts) {
+                // Live timed text overlays — read playheadMs inside graphicsLayer (zero 30Hz parent recomposition)
+                for (ov in project.textOverlays) {
+                    if (ov.text.isBlank()) continue
                     val parsedColor = remember(ov.colorHex) {
                         runCatching { Color(android.graphics.Color.parseColor(ov.colorHex)) }.getOrDefault(Color.White)
                     }
-                    val fadeAlpha = if (ov.animation == TextAnimation.FADE) {
-                        val elapsed = playheadMs - ov.startMs
-                        val remaining = ov.endMs - playheadMs
-                        minOf(1f, elapsed / 200f, remaining / 200f).coerceIn(0f, 1f)
-                    } else {
-                        1f
+                    val visible by remember(ov) {
+                        derivedStateOf { playheadProvider() in ov.startMs..ov.endMs }
                     }
-                    val popScale = if (ov.animation == TextAnimation.POP) {
-                        val elapsed = (playheadMs - ov.startMs).coerceIn(0L, 180L)
-                        0.75f + 0.25f * (elapsed / 180f)
-                    } else {
-                        1f
-                    }
+                    if (!visible) continue
                     Box(
                         modifier = Modifier
                             .offset {
@@ -915,7 +978,18 @@ class VideoEditorActivity : ComponentActivity() {
                                 )
                             }
                             .align(Alignment.Center)
-                            .graphicsLayer(alpha = fadeAlpha, scaleX = popScale, scaleY = popScale)
+                            .graphicsLayer {
+                                val t = playheadProvider()
+                                alpha = if (ov.animation == TextAnimation.FADE) {
+                                    minOf(1f, (t - ov.startMs) / 200f, (ov.endMs - t) / 200f).coerceIn(0f, 1f)
+                                } else 1f
+                                val sc = if (ov.animation == TextAnimation.POP) {
+                                    val elapsed = (t - ov.startMs).coerceIn(0L, 180L)
+                                    0.75f + 0.25f * (elapsed / 180f)
+                                } else 1f
+                                scaleX = sc
+                                scaleY = sc
+                            }
                             .then(
                                 if (ov.bgPill) {
                                     Modifier
@@ -950,25 +1024,32 @@ class VideoEditorActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun PlaybackTransportBar() {
+    private fun PlayheadTimecode(playheadProvider: () -> Long, totalMs: Long) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = formatTimeMs(playheadProvider()),
+                color = Brand.Lime,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = " / ${formatTimeMs(totalMs)}",
+                color = textSecondary,
+                style = MaterialTheme.typography.labelMedium.tabular(),
+            )
+        }
+    }
+
+    @Composable
+    private fun PlaybackTransportBar(playheadProvider: () -> Long) {
         val total = project.totalDurationMs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 2.dp),
+                .padding(horizontal = 14.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = formatTimeMs(playheadMs),
-                color = Brand.Lime,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = " / ${formatTimeMs(total)}",
-                color = textSecondary,
-                fontSize = 12.sp,
-            )
+            PlayheadTimecode(playheadProvider = playheadProvider, totalMs = total)
             Spacer(Modifier.weight(1f))
             IconButton(
                 onClick = {
@@ -980,52 +1061,57 @@ class VideoEditorActivity : ComponentActivity() {
                     }
                 },
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(bgCard),
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    contentDescription = stringResource(if (isPlaying) R.string.pause else R.string.music_play),
                     tint = textPrimary,
                 )
             }
             Spacer(Modifier.weight(1f))
             Text(
-                text = "${project.clips.size} clip${if (project.clips.size == 1) "" else "s"}",
+                text = if (project.clips.size == 1) stringResource(R.string.ed_clip_one) else stringResource(R.string.ed_clips_n, project.clips.size),
                 color = textSecondary,
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelSmall.tabular(),
             )
         }
     }
 
     @Composable
-    private fun TimelineSection() {
-        val total = project.totalDurationMs.coerceAtLeast(1L)
+    private fun PlayheadScrubber(playheadProvider: () -> Long, totalMs: Long) {
+        val total = totalMs.coerceAtLeast(1L)
+        Slider(
+            value = (playheadProvider().toFloat() / total.toFloat()).coerceIn(0f, 1f),
+            onValueChange = { frac ->
+                if (isPlaying) pausePlayback()
+                playheadMs = (frac * total).roundToLong()
+                syncPlayersToPlayhead(seekNow = true)
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = Brand.Lime,
+                activeTrackColor = Brand.Lime,
+                inactiveTrackColor = borderSubtle,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .padding(horizontal = 12.dp),
+        )
+    }
+
+    @Composable
+    private fun TimelineSection(playheadProvider: () -> Long) {
+        val context = LocalContext.current
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(bgPanel)
-                .padding(top = 4.dp, bottom = 6.dp),
+                .padding(top = 4.dp, bottom = 8.dp),
         ) {
-            // Playhead scrub slider
-            Slider(
-                value = (playheadMs.toFloat() / total.toFloat()).coerceIn(0f, 1f),
-                onValueChange = { frac ->
-                    if (isPlaying) pausePlayback()
-                    playheadMs = (frac * total).roundToLong()
-                    syncPlayersToPlayhead(seekNow = true)
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = Brand.Lime,
-                    activeTrackColor = Brand.Lime,
-                    inactiveTrackColor = borderSubtle,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp)
-                    .padding(horizontal = 12.dp),
-            )
+            PlayheadScrubber(playheadProvider = playheadProvider, totalMs = project.totalDurationMs)
 
             // Horizontal clip track with transition badges between clips
             LazyRow(
@@ -1033,15 +1119,18 @@ class VideoEditorActivity : ComponentActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(74.dp),
+                    .height(78.dp),
             ) {
-                itemsIndexed(project.clips, key = { _, c -> c.id }) { idx, clip ->
+                itemsIndexed(project.clips, key = { _, c -> c.id }, contentType = { _, _ -> "clip" }) { idx, clip ->
                     val selected = clip.id == selectedClipId
                     val widthDp = ((clip.effectiveDurationMs / 1000f) * 28f).coerceIn(76f, 160f).dp
+                    val clipThumbReq = remember(context, clip.uri) {
+                        ImageRequest.Builder(context).data(Uri.parse(clip.uri)).size(240, 240).build()
+                    }
                     Box(
                         modifier = Modifier
                             .width(widthDp)
-                            .height(62.dp)
+                            .height(64.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(bgCard)
                             .border(
@@ -1056,12 +1145,12 @@ class VideoEditorActivity : ComponentActivity() {
                             },
                     ) {
                         AsyncImage(
-                            model = Uri.parse(clip.uri),
+                            model = clipThumbReq,
                             contentDescription = clip.displayName,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer(alpha = 0.55f),
+                                .graphicsLayer { alpha = 0.55f },
                         )
                         Column(
                             modifier = Modifier
@@ -1084,14 +1173,14 @@ class VideoEditorActivity : ComponentActivity() {
                                 Text(
                                     text = "%.1fs".format(Locale.US, clip.effectiveDurationMs / 1000f),
                                     color = Brand.Lime,
-                                    fontSize = 10.sp,
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
                                     fontWeight = FontWeight.Bold,
                                 )
                                 if (abs(clip.clampedSpeed - 1f) > 0.05f) {
                                     Text(
                                         text = "${clip.clampedSpeed}x",
                                         color = Brand.Mint,
-                                        fontSize = 9.sp,
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
@@ -1102,31 +1191,36 @@ class VideoEditorActivity : ComponentActivity() {
                         }
                     }
 
-                    // Tappable transition badge between clip idx and clip idx + 1
+                    // Tappable transition badge between clip idx and clip idx + 1 (48dp touch zone, crisp vector icon)
                     if (idx < project.clips.lastIndex) {
                         val hasTrans = clip.transition != ClipTransition.NONE
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .size(26.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (hasTrans) Brand.Mint.copy(alpha = 0.22f) else bgCard)
-                                .border(1.dp, if (hasTrans) Brand.Mint else borderSubtle, RoundedCornerShape(7.dp))
+                                .sizeIn(minWidth = 36.dp, minHeight = 48.dp)
                                 .clickable { transitionEditIndex = idx },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = if (hasTrans) "✦" else "+",
-                                color = if (hasTrans) Brand.Mint else textSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (hasTrans) Brand.Mint.copy(alpha = 0.22f) else bgCard)
+                                    .border(1.dp, if (hasTrans) Brand.Mint else borderSubtle, RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (hasTrans) Icons.Rounded.AutoAwesome else Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.ed_transition_badge),
+                                    tint = if (hasTrans) Brand.Mint else textSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                 }
 
                 // Add clip button at end of track
-                item(key = "add_clip_end") {
+                item(key = "add_clip_end", contentType = "add") {
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
@@ -1137,7 +1231,7 @@ class VideoEditorActivity : ComponentActivity() {
                             .clickable { pickClipsLauncher.launch(arrayOf("video/*", "image/*")) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Add Clips", tint = Brand.Lime)
+                        Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.ed_add_clips), tint = Brand.Lime)
                     }
                 }
             }
@@ -1148,11 +1242,11 @@ class VideoEditorActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp)
-                        .height(28.dp)
+                        .height(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF102422))
                         .border(1.dp, Brand.Mint.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                        .clickable { activeTab = DockTab.AUDIO },
+                        .clickable { activeSheetTab = DockTab.AUDIO },
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val dur = project.totalDurationMs.coerceAtLeast(1L).toFloat()
@@ -1179,11 +1273,11 @@ class VideoEditorActivity : ComponentActivity() {
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = buildString {
-                                append(bgm.title.ifBlank { "Background Music" })
+                                append(bgm.title.ifBlank { getString(R.string.ed_bg_music) })
                                 if (bgm.bpm > 0f) append(" · ${bgm.bpm.roundToInt()} BPM")
                             },
                             color = textPrimary,
-                            fontSize = 11.sp,
+                            style = MaterialTheme.typography.labelSmall.tabular(),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1197,9 +1291,9 @@ class VideoEditorActivity : ComponentActivity() {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 2.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                 ) {
-                    items(project.textOverlays, key = { it.id }) { ov ->
+                    items(project.textOverlays, key = { it.id }, contentType = { "text_pill" }) { ov ->
                         Surface(
                             onClick = {
                                 selectedTextId = ov.id
@@ -1213,33 +1307,12 @@ class VideoEditorActivity : ComponentActivity() {
                             Text(
                                 text = "T ${ov.text.take(18)} (${formatTimeMs(ov.startMs)})",
                                 color = Color.White,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
                     }
                 }
-            }
-        }
-    }
-
-    @Composable
-    private fun ToolControlPanel() {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(152.dp)
-                .background(bgCanvas)
-                .border(BorderStroke(1.dp, borderSubtle))
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            when (activeTab) {
-                DockTab.EDIT -> EditToolControls()
-                DockTab.AUDIO -> AudioToolControls()
-                DockTab.TEXT -> TextToolControls()
-                DockTab.FILTERS -> FiltersToolControls()
-                DockTab.CANVAS -> CanvasToolControls()
             }
         }
     }
@@ -1254,86 +1327,91 @@ class VideoEditorActivity : ComponentActivity() {
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SmallToolChip("Split", Icons.Rounded.ContentCut) {
+            SmallToolChip(stringResource(R.string.ed_split), Icons.Rounded.ContentCut) {
                 commit(EditorTimeline.splitAtPlayhead(project, playheadMs))
             }
             if (clip != null) {
-                SmallToolChip("Move Left", Icons.Rounded.ChevronLeft, enabled = clipIdx > 0) {
+                SmallToolChip(stringResource(R.string.ed_move_left), Icons.Rounded.ChevronLeft, enabled = clipIdx > 0) {
                     commit(EditorTimeline.reorder(project, clipIdx, clipIdx - 1))
                 }
-                SmallToolChip("Move Right", Icons.Rounded.ChevronRight, enabled = clipIdx < project.clips.lastIndex) {
+                SmallToolChip(stringResource(R.string.ed_move_right), Icons.Rounded.ChevronRight, enabled = clipIdx < project.clips.lastIndex) {
                     commit(EditorTimeline.reorder(project, clipIdx, clipIdx + 1))
                 }
-                SmallToolChip("Duplicate", Icons.Rounded.ContentCopy) {
+                SmallToolChip(stringResource(R.string.ed_duplicate), Icons.Rounded.ContentCopy) {
                     commit(EditorTimeline.duplicate(project, clip.id))
                 }
                 if (!clip.isPhoto) {
                     SmallToolChip(
-                        if (clip.muted) "Unmute" else "Mute",
+                        stringResource(if (clip.muted) R.string.ed_unmute else R.string.ed_mute),
                         if (clip.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                     ) {
                         val updated = project.clips.map { if (it.id == clip.id) it.copy(muted = !it.muted) else it }
                         commit(project.copy(clips = updated))
                     }
                 }
-                SmallToolChip("Delete", Icons.Rounded.Delete, enabled = project.clips.size > 1) {
+                SmallToolChip(stringResource(R.string.delete), Icons.Rounded.Delete, enabled = project.clips.size > 1) {
                     commit(EditorTimeline.delete(project, clip.id))
                 }
             }
-            SmallToolChip("Add Clips", Icons.Rounded.Add) {
+            SmallToolChip(stringResource(R.string.ed_add_clips), Icons.Rounded.Add) {
                 pickClipsLauncher.launch(arrayOf("video/*", "image/*"))
             }
         }
 
         if (clip != null) {
-            Spacer(Modifier.height(8.dp))
-            // Trim slider (for video: sourceDurationMs; for photo: 0.5s..10s duration)
+            Spacer(Modifier.height(12.dp))
+            // Trim slider (undo committed on finger release only!)
             if (clip.isPhoto) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Photo duration: %.1fs".format(Locale.US, clip.effectiveDurationMs / 1000f), color = textSecondary, fontSize = 11.sp)
+                    Text(
+                        stringResource(R.string.ed_photo_duration, "%.1f".format(Locale.US, clip.effectiveDurationMs / 1000f)),
+                        color = textSecondary,
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                    )
                     Spacer(Modifier.width(8.dp))
                     Slider(
                         value = (clip.trimEndMs / 1000f).coerceIn(0.5f, 10f),
                         onValueChange = { sec ->
-                            commit(EditorTimeline.trim(project, clip.id, 0L, (sec * 1000f).roundToLong()))
+                            previewDrag(EditorTimeline.trim(project, clip.id, 0L, (sec * 1000f).roundToLong()))
                         },
+                        onValueChangeFinished = ::finishDragCommit,
                         valueRange = 0.5f..10f,
                         colors = SliderDefaults.colors(thumbColor = Brand.Lime, activeTrackColor = Brand.Lime),
-                        modifier = Modifier.weight(1f).height(24.dp),
+                        modifier = Modifier.weight(1f),
                     )
                 }
             } else {
                 val maxDur = clip.sourceDurationMs.coerceAtLeast(EditorClip.MIN_CLIP_MS).toFloat()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Trim ${formatTimeMs(clip.trimStartMs)}–${formatTimeMs(clip.trimEndMs)}",
-                        color = textSecondary,
-                        fontSize = 11.sp,
-                    )
-                }
+                Text(
+                    stringResource(R.string.ed_trim_range, formatTimeMs(clip.trimStartMs), formatTimeMs(clip.trimEndMs)),
+                    color = textSecondary,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                )
                 RangeSlider(
                     value = (clip.trimStartMs / maxDur).coerceIn(0f, 1f)..(clip.trimEndMs / maxDur).coerceIn(0f, 1f),
                     onValueChange = { range ->
                         val s = (range.start * maxDur).roundToLong()
                         val e = (range.endInclusive * maxDur).roundToLong()
-                        commit(EditorTimeline.trim(project, clip.id, s, e))
+                        previewDrag(EditorTimeline.trim(project, clip.id, s, e))
                     },
+                    onValueChangeFinished = ::finishDragCommit,
                     colors = SliderDefaults.colors(thumbColor = Brand.Lime, activeTrackColor = Brand.Lime),
-                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
+                Spacer(Modifier.height(8.dp))
                 // Speed selector chips
                 val speeds = listOf(0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = textSecondary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = textSecondary, modifier = Modifier.size(18.dp))
                     for (spd in speeds) {
                         val active = abs(clip.clampedSpeed - spd) < 0.05f
                         FilterChip(
@@ -1342,7 +1420,7 @@ class VideoEditorActivity : ComponentActivity() {
                                 val updated = project.clips.map { if (it.id == clip.id) it.copy(speed = spd) else it }
                                 commit(project.copy(clips = updated))
                             },
-                            label = { Text("${spd}x", fontSize = 11.sp) },
+                            label = { Text("${spd}x", style = MaterialTheme.typography.labelMedium.tabular()) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Brand.Lime.copy(alpha = 0.22f),
                                 selectedLabelColor = Brand.Lime,
@@ -1358,21 +1436,21 @@ class VideoEditorActivity : ComponentActivity() {
     private fun AudioToolControls() {
         val bgm = project.audioTrack
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SmallToolChip("Library Music", Icons.Rounded.LibraryMusic) {
+            SmallToolChip(stringResource(R.string.ed_library_music), Icons.Rounded.LibraryMusic) {
                 showLibraryMusicSheet = true
                 lifecycleScope.launch {
                     libraryAudio = MediaRepo.scan(applicationContext, setOf(LocalMedia.Kind.AUDIO), klipzuOnly = false)
                 }
             }
-            SmallToolChip("Device File", Icons.Rounded.MusicNote) {
+            SmallToolChip(stringResource(R.string.ed_device_file), Icons.Rounded.MusicNote) {
                 pickAudioLauncher.launch(arrayOf("audio/*"))
             }
             if (bgm != null) {
-                SmallToolChip("Remove", Icons.Rounded.Delete) {
+                SmallToolChip(stringResource(R.string.remove), Icons.Rounded.Delete) {
                     commit(project.copy(audioTrack = null))
                     analyzedTrackInfo = null
                     analyzedSongParts = null
@@ -1381,86 +1459,97 @@ class VideoEditorActivity : ComponentActivity() {
         }
 
         if (isAnalyzingAudio) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Brand.Mint)
                 Spacer(Modifier.width(8.dp))
-                Text("Analyzing BPM & Beat Drop…", color = Brand.Mint, fontSize = 12.sp)
+                Text(stringResource(R.string.ed_analyzing_bpm), color = Brand.Mint, style = MaterialTheme.typography.bodySmall)
             }
         }
 
         if (bgm != null) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Music Vol ${(bgm.volume * 100).roundToInt()}%", color = textSecondary, fontSize = 11.sp, modifier = Modifier.width(96.dp))
+                Text(
+                    stringResource(R.string.ed_music_vol, (bgm.volume * 100).roundToInt()),
+                    color = textSecondary,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    modifier = Modifier.width(108.dp),
+                )
                 Slider(
                     value = bgm.volume,
-                    onValueChange = { v -> commit(project.copy(audioTrack = bgm.copy(volume = v))) },
+                    onValueChange = { v -> previewDrag(project.copy(audioTrack = bgm.copy(volume = v))) },
+                    onValueChangeFinished = ::finishDragCommit,
                     valueRange = 0f..1.5f,
                     colors = SliderDefaults.colors(thumbColor = Brand.Mint, activeTrackColor = Brand.Mint),
-                    modifier = Modifier.weight(1f).height(24.dp),
+                    modifier = Modifier.weight(1f),
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Offset ${formatTimeMs(bgm.startOffsetMs)}", color = textSecondary, fontSize = 11.sp, modifier = Modifier.width(96.dp))
+                Text(
+                    stringResource(R.string.ed_offset, formatTimeMs(bgm.startOffsetMs)),
+                    color = textSecondary,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    modifier = Modifier.width(108.dp),
+                )
                 Slider(
                     value = (bgm.startOffsetMs / 1000f).coerceIn(0f, 180f),
-                    onValueChange = { sec -> commit(project.copy(audioTrack = bgm.copy(startOffsetMs = (sec * 1000f).roundToLong()))) },
+                    onValueChange = { sec -> previewDrag(project.copy(audioTrack = bgm.copy(startOffsetMs = (sec * 1000f).roundToLong()))) },
+                    onValueChangeFinished = ::finishDragCommit,
                     valueRange = 0f..180f,
                     colors = SliderDefaults.colors(thumbColor = Brand.Mint, activeTrackColor = Brand.Mint),
-                    modifier = Modifier.weight(1f).height(24.dp),
+                    modifier = Modifier.weight(1f),
                 )
             }
+            Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(
                     selected = bgm.fadeInMs > 0L,
                     onClick = { commit(project.copy(audioTrack = bgm.copy(fadeInMs = if (bgm.fadeInMs > 0L) 0L else 400L))) },
-                    label = { Text("Fade In", fontSize = 11.sp) },
+                    label = { Text(stringResource(R.string.ed_fade_in)) },
                 )
                 FilterChip(
                     selected = bgm.fadeOutMs > 0L,
                     onClick = { commit(project.copy(audioTrack = bgm.copy(fadeOutMs = if (bgm.fadeOutMs > 0L) 0L else 700L))) },
-                    label = { Text("Fade Out", fontSize = 11.sp) },
+                    label = { Text(stringResource(R.string.ed_fade_out)) },
                 )
             }
         } else {
-            Spacer(Modifier.height(10.dp))
-            Text("Add a song from your Klipzu Library or phone to enable Beat-Synced Auto Edit.", color = textSecondary, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.ed_audio_empty), color = textSecondary, style = MaterialTheme.typography.bodySmall)
         }
     }
 
     @Composable
     private fun TextToolControls() {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SmallToolChip("Add Text", Icons.Rounded.Add) {
+            SmallToolChip(stringResource(R.string.ed_add_text), Icons.Rounded.Add) {
                 selectedTextId = null
+                activeSheetTab = null
                 showTextEditorDialog = true
             }
             val selected = project.textOverlays.firstOrNull { it.id == selectedTextId }
             if (selected != null) {
-                SmallToolChip("Edit Text", Icons.Rounded.TextFields) {
+                SmallToolChip(stringResource(R.string.ed_edit_text), Icons.Rounded.TextFields) {
+                    activeSheetTab = null
                     showTextEditorDialog = true
                 }
-                SmallToolChip("Delete", Icons.Rounded.Delete) {
+                SmallToolChip(stringResource(R.string.delete), Icons.Rounded.Delete) {
                     commit(project.copy(textOverlays = project.textOverlays.filterNot { it.id == selected.id }))
                     selectedTextId = null
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        if (project.textOverlays.isEmpty()) {
-            Text("Tap 'Add Text' to place timed titles, captions, or callouts on the video.", color = textSecondary, fontSize = 12.sp)
-        } else {
-            Text(
-                "Tap any purple text pill on the timeline or preview to edit timing, position, pill style, and color.",
-                color = textSecondary,
-                fontSize = 12.sp,
-            )
-        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            stringResource(if (project.textOverlays.isEmpty()) R.string.ed_text_empty else R.string.ed_text_hint),
+            color = textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 
     @Composable
@@ -1470,63 +1559,13 @@ class VideoEditorActivity : ComponentActivity() {
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for (preset in ColorPreset.entries) {
                 FilterChip(
                     selected = grade.preset == preset,
                     onClick = { commit(project.copy(colorGrade = grade.copy(preset = preset))) },
-                    label = { Text(preset.label, fontSize = 11.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Brand.Lime.copy(alpha = 0.22f),
-                        selectedLabelColor = Brand.Lime,
-                    ),
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Bright", color = textSecondary, fontSize = 11.sp, modifier = Modifier.width(64.dp))
-            Slider(
-                value = grade.brightness,
-                onValueChange = { v -> commit(project.copy(colorGrade = grade.copy(brightness = v))) },
-                valueRange = -0.3f..0.3f,
-                colors = SliderDefaults.colors(thumbColor = Brand.Lime, activeTrackColor = Brand.Lime),
-                modifier = Modifier.weight(1f).height(24.dp),
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Contrast", color = textSecondary, fontSize = 11.sp, modifier = Modifier.width(64.dp))
-            Slider(
-                value = grade.contrast,
-                onValueChange = { v -> commit(project.copy(colorGrade = grade.copy(contrast = v))) },
-                valueRange = 0.6f..1.6f,
-                colors = SliderDefaults.colors(thumbColor = Brand.Lime, activeTrackColor = Brand.Lime),
-                modifier = Modifier.weight(1f).height(24.dp),
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Saturate", color = textSecondary, fontSize = 11.sp, modifier = Modifier.width(64.dp))
-            Slider(
-                value = grade.saturation,
-                onValueChange = { v -> commit(project.copy(colorGrade = grade.copy(saturation = v))) },
-                valueRange = 0f..2f,
-                colors = SliderDefaults.colors(thumbColor = Brand.Lime, activeTrackColor = Brand.Lime),
-                modifier = Modifier.weight(1f).height(24.dp),
-            )
-        }
-    }
-
-    @Composable
-    private fun CanvasToolControls() {
-        Text("Aspect Ratio", color = textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (ratio in AspectRatio.entries) {
-                FilterChip(
-                    selected = project.aspectRatio == ratio,
-                    onClick = { commit(project.copy(aspectRatio = ratio)) },
-                    label = { Text(ratio.label, fontSize = 12.sp) },
+                    label = { Text(preset.label) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = Brand.Lime.copy(alpha = 0.22f),
                         selectedLabelColor = Brand.Lime,
@@ -1535,14 +1574,67 @@ class VideoEditorActivity : ComponentActivity() {
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("Framing", color = textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.ed_bright), color = textSecondary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(72.dp))
+            Slider(
+                value = grade.brightness,
+                onValueChange = { v -> previewDrag(project.copy(colorGrade = grade.copy(brightness = v))) },
+                onValueChangeFinished = ::finishDragCommit,
+                valueRange = -0.3f..0.3f,
+                colors = SliderDefaults.colors(thumbColor = Brand.Lime, activeTrackColor = Brand.Lime),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.ed_contrast), color = textSecondary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(72.dp))
+            Slider(
+                value = grade.contrast,
+                onValueChange = { v -> previewDrag(project.copy(colorGrade = grade.copy(contrast = v))) },
+                onValueChangeFinished = ::finishDragCommit,
+                valueRange = 0.6f..1.6f,
+                colors = SliderDefaults.colors(thumbColor = Brand.Lime, activeTrackColor = Brand.Lime),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.ed_saturate), color = textSecondary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(72.dp))
+            Slider(
+                value = grade.saturation,
+                onValueChange = { v -> previewDrag(project.copy(colorGrade = grade.copy(saturation = v))) },
+                onValueChangeFinished = ::finishDragCommit,
+                valueRange = 0f..2f,
+                colors = SliderDefaults.colors(thumbColor = Brand.Lime, activeTrackColor = Brand.Lime),
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
+    @Composable
+    private fun CanvasToolControls() {
+        Text(stringResource(R.string.ed_aspect_ratio), color = textSecondary, style = MaterialTheme.typography.labelMedium)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            for (ratio in AspectRatio.entries) {
+                FilterChip(
+                    selected = project.aspectRatio == ratio,
+                    onClick = { commit(project.copy(aspectRatio = ratio)) },
+                    label = { Text(ratio.label, style = MaterialTheme.typography.labelLarge.tabular()) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Brand.Lime.copy(alpha = 0.22f),
+                        selectedLabelColor = Brand.Lime,
+                    ),
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(stringResource(R.string.ed_framing), color = textSecondary, style = MaterialTheme.typography.labelMedium)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
             for (fit in CanvasFit.entries) {
                 FilterChip(
                     selected = project.canvasFit == fit,
                     onClick = { commit(project.copy(canvasFit = fit)) },
-                    label = { Text(fit.label, fontSize = 12.sp) },
+                    label = { Text(fit.label) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = Brand.Mint.copy(alpha = 0.22f),
                         selectedLabelColor = Brand.Mint,
@@ -1554,34 +1646,40 @@ class VideoEditorActivity : ComponentActivity() {
 
     @Composable
     private fun BottomToolDock() {
+        HorizontalDivider(color = borderSubtle)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(bgPanel)
-                .padding(vertical = 6.dp),
+                .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             for (tab in DockTab.entries) {
-                val active = activeTab == tab
+                val active = activeSheetTab == tab
+                val label = stringResource(tab.labelRes)
                 Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { activeTab = tab }
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .sizeIn(minWidth = 56.dp, minHeight = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { activeSheetTab = if (active) null else tab }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(
                         imageVector = tab.icon,
-                        contentDescription = tab.label,
+                        contentDescription = label,
                         tint = if (active) Brand.Lime else textSecondary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = tab.label,
+                        text = label,
                         color = if (active) Brand.Lime else textSecondary,
-                        fontSize = 10.sp,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1598,26 +1696,27 @@ class VideoEditorActivity : ComponentActivity() {
         Surface(
             onClick = onClick,
             enabled = enabled,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             color = if (enabled) bgCard else bgCard.copy(alpha = 0.4f),
             border = BorderStroke(1.dp, borderSubtle),
+            modifier = Modifier.heightIn(min = 48.dp),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     icon,
                     contentDescription = null,
                     tint = if (enabled) textPrimary else textSecondary.copy(alpha = 0.4f),
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(16.dp),
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     label,
                     color = if (enabled) textPrimary else textSecondary.copy(alpha = 0.4f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
                 )
             }
         }
@@ -1633,7 +1732,7 @@ class VideoEditorActivity : ComponentActivity() {
             containerColor = bgPanel,
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("Transition after Clip ${clipIndex + 1}", color = textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(stringResource(R.string.ed_transition_after, clipIndex + 1), color = textPrimary, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
@@ -1660,7 +1759,11 @@ class VideoEditorActivity : ComponentActivity() {
                 }
                 if (clip.transition != ClipTransition.NONE) {
                     Spacer(Modifier.height(10.dp))
-                    Text("Duration: %.2fs".format(Locale.US, clip.transitionMs / 1000f), color = textSecondary, fontSize = 12.sp)
+                    Text(
+                        stringResource(R.string.ed_duration_sec, "%.2f".format(Locale.US, clip.transitionMs / 1000f)),
+                        color = textSecondary,
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                    )
                     Slider(
                         value = (clip.transitionMs / 1000f).coerceIn(0.2f, 1.0f),
                         onValueChange = { sec ->
@@ -1668,8 +1771,9 @@ class VideoEditorActivity : ComponentActivity() {
                             val updated = project.clips.mapIndexed { idx, c ->
                                 if (idx == clipIndex) c.copy(transitionMs = ms) else c
                             }
-                            commit(project.copy(clips = updated))
+                            previewDrag(project.copy(clips = updated))
                         },
+                        onValueChangeFinished = ::finishDragCommit,
                         valueRange = 0.2f..1.0f,
                         colors = SliderDefaults.colors(thumbColor = Brand.Mint, activeTrackColor = Brand.Mint),
                     )
@@ -1677,10 +1781,10 @@ class VideoEditorActivity : ComponentActivity() {
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Brand.Lime, contentColor = Brand.Ink),
                 ) {
-                    Text("Done", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.done), fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(16.dp))
             }
@@ -1695,40 +1799,46 @@ class VideoEditorActivity : ComponentActivity() {
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = bgPanel,
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Brand.Mint)
                     Spacer(Modifier.width(8.dp))
-                    Text("Beat-Synced Auto Edit", color = textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(stringResource(R.string.ed_auto_edit_title), color = textPrimary, style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.height(6.dp))
                 val bgm = project.audioTrack
                 Text(
                     text = if (bgm != null) {
-                        "Soundtrack: ${bgm.title}" + if (bgm.bpm > 0f) " · ${bgm.bpm.roundToInt()} BPM" else ""
+                        stringResource(R.string.ed_soundtrack, bgm.title) + if (bgm.bpm > 0f) " · ${bgm.bpm.roundToInt()} BPM" else ""
                     } else {
-                        "No soundtrack attached yet — you can pick music or auto-edit on a 120 BPM beat grid."
+                        stringResource(R.string.ed_no_soundtrack)
                     },
                     color = textSecondary,
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        showLibraryMusicSheet = true
-                        lifecycleScope.launch {
-                            libraryAudio = MediaRepo.scan(applicationContext, setOf(LocalMedia.Kind.AUDIO), klipzuOnly = false)
-                        }
-                    }) {
-                        Text("Pick Library Music", fontSize = 12.sp)
+                    OutlinedButton(
+                        onClick = {
+                            showLibraryMusicSheet = true
+                            lifecycleScope.launch {
+                                libraryAudio = MediaRepo.scan(applicationContext, setOf(LocalMedia.Kind.AUDIO), klipzuOnly = false)
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.ed_pick_library_music))
                     }
-                    OutlinedButton(onClick = { pickAudioLauncher.launch(arrayOf("audio/*")) }) {
-                        Text("Device Audio", fontSize = 12.sp)
+                    OutlinedButton(
+                        onClick = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.ed_device_audio))
                     }
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Text("Style Preset", color = textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(stringResource(R.string.ed_style_preset), color = textPrimary, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
                 for (preset in AutoEditPreset.entries) {
                     val selected = autoEditPreset == preset
@@ -1741,22 +1851,22 @@ class VideoEditorActivity : ComponentActivity() {
                             .fillMaxWidth()
                             .padding(vertical = 3.dp),
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                            Text(preset.label, color = if (selected) Brand.Mint else textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text(preset.description, color = textSecondary, fontSize = 11.sp)
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(preset.label, color = if (selected) Brand.Mint else textPrimary, style = MaterialTheme.typography.titleSmall)
+                            Text(preset.description, color = textSecondary, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Text("Target Length", color = textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(stringResource(R.string.ed_target_length), color = textPrimary, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (len in AutoEditLength.entries) {
                         FilterChip(
                             selected = autoEditLength == len,
                             onClick = { autoEditLength = len },
-                            label = { Text(len.label) },
+                            label = { Text(len.label, style = MaterialTheme.typography.labelLarge.tabular()) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Brand.Lime.copy(alpha = 0.22f),
                                 selectedLabelColor = Brand.Lime,
@@ -1769,15 +1879,15 @@ class VideoEditorActivity : ComponentActivity() {
                 Button(
                     onClick = { runAutoEdit() },
                     enabled = !isRunningAutoEdit && !isAnalyzingAudio && project.clips.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Brand.Lime, contentColor = Brand.Ink),
                 ) {
                     if (isRunningAutoEdit) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Brand.Ink)
                         Spacer(Modifier.width(8.dp))
-                        Text("Syncing cuts to beats…", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.ed_syncing_cuts), fontWeight = FontWeight.Bold)
                     } else {
-                        Text("Generate Beat-Synced Edit", fontWeight = FontWeight.ExtraBold)
+                        Text(stringResource(R.string.ed_generate_edit), fontWeight = FontWeight.ExtraBold)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -1798,12 +1908,12 @@ class VideoEditorActivity : ComponentActivity() {
             containerColor = bgPanel,
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("Export Video", color = textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(stringResource(R.string.ed_export_video), color = textPrimary, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(12.dp))
 
                 when (exportState) {
                     is EditorExportService.ExportState.Running -> {
-                        Text(exportState.stage, color = Brand.Lime, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(exportState.stage, color = Brand.Lime, style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(
                             progress = { exportState.progress.coerceIn(0f, 1f) },
@@ -1814,9 +1924,9 @@ class VideoEditorActivity : ComponentActivity() {
                         Spacer(Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = { EditorExportService.cancel(this@VideoEditorActivity) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
-                            Text("Cancel Export")
+                            Text(stringResource(R.string.ed_cancel_export))
                         }
                     }
 
@@ -1825,13 +1935,13 @@ class VideoEditorActivity : ComponentActivity() {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Brand.Lime, modifier = Modifier.size(26.dp))
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("Saved to Gallery & Library", color = textPrimary, fontWeight = FontWeight.Bold)
-                                Text(exportState.saved.name, color = textSecondary, fontSize = 12.sp)
+                                Text(stringResource(R.string.ed_saved_gallery), color = textPrimary, style = MaterialTheme.typography.titleSmall)
+                                Text(exportState.saved.name, color = textSecondary, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         exportState.note?.let { note ->
                             Spacer(Modifier.height(6.dp))
-                            Text(note, color = textSecondary, fontSize = 11.sp)
+                            Text(note, color = textSecondary, style = MaterialTheme.typography.bodySmall)
                         }
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1839,22 +1949,22 @@ class VideoEditorActivity : ComponentActivity() {
                                 onClick = {
                                     Open.media(this@VideoEditorActivity, Uri.parse(exportState.saved.uri), exportState.saved.mime, exportState.saved.name)
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Brand.Lime, contentColor = Brand.Ink),
                             ) {
                                 Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Watch", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.watch), fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = {
                                     Open.share(this@VideoEditorActivity, listOf(Uri.parse(exportState.saved.uri)), listOf(exportState.saved.mime))
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) {
                                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Share")
+                                Text(stringResource(R.string.share))
                             }
                         }
                     }
@@ -1863,61 +1973,61 @@ class VideoEditorActivity : ComponentActivity() {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                             Spacer(Modifier.width(8.dp))
-                            Text(exportState.message, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                            Text(exportState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
                         Spacer(Modifier.height(12.dp))
                         Button(
                             onClick = { EditorExportService.start(this@VideoEditorActivity, project) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Brand.Lime, contentColor = Brand.Ink),
                         ) {
-                            Text("Retry Export", fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.ed_retry_export), fontWeight = FontWeight.Bold)
                         }
                     }
 
                     else -> {
-                        Text("Resolution", color = textSecondary, fontSize = 12.sp)
+                        Text(stringResource(R.string.ed_resolution), color = textSecondary, style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(720, 1080).forEach { h ->
                                 FilterChip(
                                     selected = cfg.safeHeightPx == h,
                                     onClick = { commit(project.copy(exportConfig = cfg.copy(heightPx = h))) },
-                                    label = { Text("${h}p") },
+                                    label = { Text("${h}p", style = MaterialTheme.typography.labelLarge.tabular()) },
                                 )
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text("Frame Rate", color = textSecondary, fontSize = 12.sp)
+                        Text(stringResource(R.string.ed_frame_rate), color = textSecondary, style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(30, 60).forEach { f ->
                                 FilterChip(
                                     selected = cfg.safeFps == f,
                                     onClick = { commit(project.copy(exportConfig = cfg.copy(fps = f))) },
-                                    label = { Text("${f}fps") },
+                                    label = { Text("${f}fps", style = MaterialTheme.typography.labelLarge.tabular()) },
                                 )
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text("Quality", color = textSecondary, fontSize = 12.sp)
+                        Text(stringResource(R.string.quality), color = textSecondary, style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = !cfg.highQuality,
                                 onClick = { commit(project.copy(exportConfig = cfg.copy(highQuality = false))) },
-                                label = { Text("Standard") },
+                                label = { Text(stringResource(R.string.ed_quality_standard)) },
                             )
                             FilterChip(
                                 selected = cfg.highQuality,
                                 onClick = { commit(project.copy(exportConfig = cfg.copy(highQuality = true))) },
-                                label = { Text("High") },
+                                label = { Text(stringResource(R.string.ed_quality_high)) },
                             )
                         }
                         Spacer(Modifier.height(14.dp))
                         Button(
                             onClick = { EditorExportService.start(this@VideoEditorActivity, project) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Brand.Lime, contentColor = Brand.Ink),
                         ) {
-                            Text("Export ${cfg.safeHeightPx}p · ${cfg.safeFps}fps", fontWeight = FontWeight.ExtraBold)
+                            Text(stringResource(R.string.ed_export_spec, cfg.safeHeightPx, cfg.safeFps), style = MaterialTheme.typography.labelLarge.tabular(), fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
@@ -1934,33 +2044,36 @@ class VideoEditorActivity : ComponentActivity() {
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = bgPanel,
         ) {
-            Column(modifier = Modifier.padding(16.dp).height(380.dp)) {
-                Text("Klipzu Music Library", color = textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Column(modifier = Modifier.padding(16.dp).height(420.dp)) {
+                Text(stringResource(R.string.ed_music_library), color = textPrimary, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 if (libraryAudio.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("No audio tracks found in library.", color = textSecondary, fontSize = 13.sp)
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(onClick = {
-                                onDismiss()
-                                pickAudioLauncher.launch(arrayOf("audio/*"))
-                            }) {
-                                Text("Browse Device Audio")
+                            Text(stringResource(R.string.ed_no_audio_library), color = textSecondary, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    pickAudioLauncher.launch(arrayOf("audio/*"))
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.ed_browse_device_audio))
                             }
                         }
                     }
                 } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(libraryAudio, key = { it.uri.toString() }) { item ->
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(libraryAudio, key = { it.uri.toString() }, contentType = { "audio_item" }) { item ->
                             Surface(
                                 onClick = {
                                     attachMusicTrack(item.uri, item.title)
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = bgCard,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -1969,8 +2082,8 @@ class VideoEditorActivity : ComponentActivity() {
                                     Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Brand.Mint)
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(item.title, color = textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(item.artist ?: formatTimeMs(item.durationMs), color = textSecondary, fontSize = 11.sp)
+                                        Text(item.title, color = textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(item.artist ?: formatTimeMs(item.durationMs), color = textSecondary, style = MaterialTheme.typography.bodySmall.tabular())
                                     }
                                 }
                             }
@@ -2007,18 +2120,26 @@ class VideoEditorActivity : ComponentActivity() {
                     .padding(16.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                Text(if (existing == null) "Add Text Overlay" else "Edit Text Overlay", color = textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    stringResource(if (existing == null) R.string.ed_add_text_overlay else R.string.ed_edit_text_overlay),
+                    color = textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("Caption") },
+                    label = { Text(stringResource(R.string.ed_caption)) },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
-                Text("Timing: ${formatTimeMs(startMs)} – ${formatTimeMs(endMs)}", color = textSecondary, fontSize = 12.sp)
+                Text(
+                    stringResource(R.string.ed_timing, formatTimeMs(startMs), formatTimeMs(endMs)),
+                    color = textSecondary,
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                )
                 RangeSlider(
                     value = (startMs.toFloat() / total).coerceIn(0f, 1f)..(endMs.toFloat() / total).coerceIn(0f, 1f),
                     onValueChange = { r ->
@@ -2039,7 +2160,7 @@ class VideoEditorActivity : ComponentActivity() {
                         val c = Color(android.graphics.Color.parseColor(hex))
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(c)
                                 .border(if (colorHex == hex) 2.5.dp else 1.dp, if (colorHex == hex) Color.White else borderSubtle, CircleShape)
@@ -2050,34 +2171,37 @@ class VideoEditorActivity : ComponentActivity() {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Pill BG", color = textPrimary, fontSize = 12.sp)
+                        Text(stringResource(R.string.ed_pill_bg), color = textPrimary, style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.width(6.dp))
                         Switch(checked = bgPill, onCheckedChange = { bgPill = it })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Shadow", color = textPrimary, fontSize = 12.sp)
+                        Text(stringResource(R.string.ed_shadow), color = textPrimary, style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.width(6.dp))
                         Switch(checked = shadow, onCheckedChange = { shadow = it })
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (anim in TextAnimation.entries) {
                         FilterChip(
                             selected = animation == anim,
                             onClick = { animation = anim },
-                            label = { Text(anim.label, fontSize = 11.sp) },
+                            label = { Text(anim.label) },
                         )
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     if (existing != null) {
-                        TextButton(onClick = {
-                            commit(project.copy(textOverlays = project.textOverlays.filterNot { it.id == existing.id }))
-                            selectedTextId = null
-                            onDismiss()
-                        }) {
-                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        TextButton(
+                            onClick = {
+                                commit(project.copy(textOverlays = project.textOverlays.filterNot { it.id == existing.id }))
+                                selectedTextId = null
+                                onDismiss()
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -2107,9 +2231,10 @@ class VideoEditorActivity : ComponentActivity() {
                             }
                             onDismiss()
                         },
+                        modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Brand.Lime, contentColor = Brand.Ink),
                     ) {
-                        Text("Save Text", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.ed_save_text), fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.height(16.dp))

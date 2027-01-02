@@ -73,11 +73,12 @@ class SecondSpeaker(context: Context) {
         val rate = r.timeline.rate
         val block = rate / 100
         val silence = ShortArray(block * 2)
+        val pcmBuf = ShortArray(block * 2)
         val stamp = AudioTimestamp()
         /** Frames of the timeline taken, and frames given to the speaker. */
         var taken = r.now() + rate / 20
         var given = 0L
-        r.timeline.take(taken)
+        r.timeline.discardTo(taken)
         track.play()
         var next = 0
         while (run === r) {
@@ -87,16 +88,18 @@ class SecondSpeaker(context: Context) {
                 val off = ((heardAt - timeOf(taken)) * 1e-9 * rate).toLong() - later * rate / 1000L
                 if (abs(off) > rate / 80) {
                     // Too late: leave a bit out. Too early: wait a bit.
-                    if (off > 0) { taken += off; r.timeline.take(taken) } else {
+                    if (off > 0) { taken += off; r.timeline.discardTo(taken) } else {
                         var wait = -off
                         while (wait > 0 && run === r) { val n = minOf(wait, block.toLong()).toInt(); track.write(silence, 0, n * 2); given += n; wait -= n }
                     }
                 }
             }
             taken += block
-            val pcm = r.timeline.take(taken)
-            if (track.write(pcm, 0, pcm.size) < 0) break
-            given += pcm.size / 2
+            val written = r.timeline.takeInto(pcmBuf, taken)
+            if (written > 0) {
+                if (track.write(pcmBuf, 0, written) < 0) break
+                given += written / 2
+            }
         }
     }
 
@@ -110,7 +113,10 @@ class SecondSpeaker(context: Context) {
         playThread = null
         if (t != null && t !== Thread.currentThread()) {
             t.interrupt()
-            runCatching { t.join(150) }
+            // Avoid blocking the Main UI thread with Thread.join; the audio thread exits cleanly on run == null.
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                runCatching { t.join(150) }
+            }
         }
     }
 }

@@ -43,11 +43,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.klipzu.app.R
@@ -64,7 +65,7 @@ import com.klipzu.app.ui.theme.Space
 import com.klipzu.app.ui.theme.hairlineBorder
 
 @Composable
-fun Logo(size: Dp = 34.dp) {
+fun Logo(size: Dp = 32.dp) {
     Box(
         Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(Brand.gradient),
         contentAlignment = Alignment.Center,
@@ -75,9 +76,15 @@ fun Logo(size: Dp = 34.dp) {
 
 @Composable
 fun BrandRow(modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         Logo()
-        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+        Text(
+            stringResource(R.string.app_name),
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
         trailing()
     }
 }
@@ -117,11 +124,11 @@ fun SearchPill(
         border = hairlineBorder(),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 14.dp, end = if (value.isNotEmpty()) 4.dp else 14.dp, top = 4.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(start = Space.l, end = if (value.isNotEmpty()) Space.xs else Space.l, top = Space.xs, bottom = Space.xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
-            Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
@@ -130,10 +137,16 @@ fun SearchPill(
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                modifier = Modifier.weight(1f).padding(vertical = Space.s),
                 decorationBox = { inner ->
                     if (value.isEmpty()) {
-                        Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            placeholder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     inner()
                 },
@@ -156,9 +169,9 @@ fun Pill(
     icon: ImageVector? = null,
 ) {
     Surface(modifier, shape = CircleShape, color = color, contentColor = contentColor) {
-        Row(Modifier.padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            icon?.let { Icon(it, null, Modifier.size(13.dp)); Spacer(Modifier.size(4.dp)) }
-            Text(text, style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.padding(horizontal = Space.s, vertical = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            icon?.let { Icon(it, null, Modifier.size(14.dp)); Spacer(Modifier.size(Space.xs)) }
+            Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -178,6 +191,8 @@ fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: @Composab
         Text(
             text,
             style = MaterialTheme.typography.headlineLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).semantics { heading() },
         )
         trailing()
@@ -191,6 +206,8 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier, side: Dp = Space.
         text,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier.padding(start = side, end = side, top = Space.l, bottom = Space.s).semantics { heading() },
     )
 }
@@ -215,7 +232,7 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
         }
         Spacer(Modifier.height(Space.l))
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(Space.s))
         Text(
             body,
             modifier = Modifier.widthIn(max = 300.dp),
@@ -232,7 +249,7 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
 @Composable
 fun reducedMotion(): Boolean {
     val context = LocalContext.current
-    return remember {
+    return remember(context) {
         runCatching { AndroidSettings.Global.getFloat(context.contentResolver, AndroidSettings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
     }
 }
@@ -241,12 +258,16 @@ fun reducedMotion(): Boolean {
 @Composable
 fun Skeleton(modifier: Modifier) {
     val still = reducedMotion()
-    val alpha = if (still) 0.7f else {
+    val alphaState = if (still) null else {
         val t = rememberInfiniteTransition(label = "skeleton")
-        val a by t.animateFloat(0.45f, 0.85f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "a")
-        a
+        t.animateFloat(0.45f, 0.85f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "a")
     }
-    Box(modifier.alpha(alpha).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+    Box(
+        modifier
+            .graphicsLayer { alpha = alphaState?.value ?: 0.7f }
+            .clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+    )
 }
 
 /** "Are you sure?" for things that can't be undone. */

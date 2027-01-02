@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -27,6 +28,7 @@ enum class DuplicateMode { KEEP_BOTH, SKIP, REPLACE }
 /** Which kind of media a link opens on: the post's own kind, or always video / audio. */
 enum class DefaultKind { AUTO, VIDEO, AUDIO }
 
+@Immutable
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,
@@ -76,9 +78,11 @@ data class AppSettings(
     val folderPhoto: String? = null,
     /** Playlists and channels: ask before queuing more than this many. */
     val maxCollection: Int = 200,
-    // Player
+    // Player & DJ Cache
     val resumePlayback: Boolean = true,
     val playbackSpeed: Float = 1f,
+    /** Local DJ streaming LRU cache cap in MB (250 / 500 / 1024). */
+    val djCacheLimitMb: Int = 500,
     // Browser & Ad blocking (Klipzu Shields)
     val browserAdBlock: Boolean = true,
     val browserShieldsAggressive: Boolean = true,
@@ -129,6 +133,7 @@ class Settings(private val context: Context) {
         val maxCollection = intPreferencesKey("max_collection")
         val resume = booleanPreferencesKey("resume_playback")
         val speed = floatPreferencesKey("playback_speed")
+        val djCacheLimitMb = intPreferencesKey("dj_cache_limit_mb")
         val browserAdBlock = booleanPreferencesKey("browser_ad_block")
         val browserShieldsAggressive = booleanPreferencesKey("browser_shields_aggressive")
         val browserBlockPopups = booleanPreferencesKey("browser_block_popups")
@@ -191,6 +196,7 @@ class Settings(private val context: Context) {
         maxCollection = (this[K.maxCollection] ?: 200).coerceIn(10, 2000),
         resumePlayback = this[K.resume] ?: true,
         playbackSpeed = this[K.speed] ?: 1f,
+        djCacheLimitMb = (this[K.djCacheLimitMb] ?: 500).let { if (it in setOf(250, 500, 1024)) it else 500 },
         browserAdBlock = this[K.browserAdBlock] ?: true,
         browserShieldsAggressive = this[K.browserShieldsAggressive] ?: true,
         browserBlockPopups = this[K.browserBlockPopups] ?: true,
@@ -244,6 +250,7 @@ class Settings(private val context: Context) {
             p[K.maxCollection] = s.maxCollection
             p[K.resume] = s.resumePlayback
             p[K.speed] = s.playbackSpeed
+            p[K.djCacheLimitMb] = if (s.djCacheLimitMb in setOf(250, 500, 1024)) s.djCacheLimitMb else 500
             p[K.browserAdBlock] = s.browserAdBlock
             p[K.browserShieldsAggressive] = s.browserShieldsAggressive
             p[K.browserBlockPopups] = s.browserBlockPopups

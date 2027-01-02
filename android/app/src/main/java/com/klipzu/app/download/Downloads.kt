@@ -68,7 +68,11 @@ object Downloads {
     /** Earliest time an automatic retry may start. */
     private val retryAt = ConcurrentHashMap<String, Long>()
     private val http by lazy {
-        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).ownSiteCookies().build()
+        com.klipzu.app.net.NetClient.newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .ownSiteCookies()
+            .build()
     }
     private lateinit var app: Context
     /** Items being stopped because Wi-Fi went away: they go back in the queue with their partial file. */
@@ -101,18 +105,18 @@ object Downloads {
     fun init(context: Context) {
         app = context.applicationContext
         scope.launch { Settings(app).flow.collect { loadedSettings = it; onRulesChanged() } }
-        runCatching {
-            val cm = app.getSystemService(ConnectivityManager::class.java)
-            _unmetered.value = !cm.isActiveNetworkMetered
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    _unmetered.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    onRulesChanged()
-                }
-                override fun onLost(network: Network) { _unmetered.value = false; onRulesChanged() }
-            })
-        }
         scope.launch {
+            runCatching {
+                val cm = app.getSystemService(ConnectivityManager::class.java)
+                _unmetered.value = !cm.isActiveNetworkMetered
+                cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                        _unmetered.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                        onRulesChanged()
+                    }
+                    override fun onLost(network: Network) { _unmetered.value = false; onRulesChanged() }
+                })
+            }
             History.awaitLoaded()
             cleanOrphans()
         }

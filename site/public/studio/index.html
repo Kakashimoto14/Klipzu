@@ -22,23 +22,23 @@
 
     <nav class="side-nav" aria-label="Primary sections">
       <button type="button" class="nav-item active" data-nav-view="home" aria-current="page">
-        <span class="nav-ico" aria-hidden="true">⌂</span><span class="nav-lbl">Home</span>
+        <span class="nav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg></span><span class="nav-lbl">Home</span>
       </button>
       <button type="button" class="nav-item" data-nav-view="downloads">
-        <span class="nav-ico" aria-hidden="true">↓</span><span class="nav-lbl">Downloads</span>
+        <span class="nav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg></span><span class="nav-lbl">Downloads</span>
         <span id="nav-dl-badge" class="nav-badge" hidden>0</span>
       </button>
       <button type="button" class="nav-item flagship-dj" data-nav-view="dj">
-        <span class="nav-ico" aria-hidden="true">◉</span><span class="nav-lbl">DJ Studio</span>
+        <span class="nav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg></span><span class="nav-lbl">DJ Studio</span>
       </button>
       <button type="button" class="nav-item" data-nav-view="library">
-        <span class="nav-ico" aria-hidden="true">▤</span><span class="nav-lbl">Library</span>
+        <span class="nav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span><span class="nav-lbl">Library</span>
       </button>
       <button type="button" class="nav-item" data-nav-view="editor">
-        <span class="nav-ico" aria-hidden="true">✂</span><span class="nav-lbl">Video Editor</span>
+        <span class="nav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 5v14M17 5v14M2 12h20"/></svg></span><span class="nav-lbl">Video Editor</span>
       </button>
       <button type="button" class="nav-item" data-nav-view="settings">
-        <span class="nav-ico" aria-hidden="true">⚙</span><span class="nav-lbl">Settings</span>
+        <span class="nav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.2.64.78 1.07 1.45 1.07H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span><span class="nav-lbl">Settings</span>
       </button>
     </nav>
 
@@ -68,34 +68,33 @@
       <section id="view-home" class="app-view active" data-view-panel="home" aria-hidden="false">
         <div class="surface-card hero-card">
           <div class="hero-copy">
-            <p class="eyebrow">KLIPZU WEB APP · v2.5</p>
+            <p class="eyebrow">KLIPZU WEB STUDIO · v2.3</p>
             <h1>Save it. Mix it. Cut it.</h1>
-            <p class="lead">Import local music &amp; clips, mix live with Continuous Auto DJ, vinyl scratch, 4-stem kills &amp; 10-band EQ, or build beat-synced videos — 100% in your browser.</p>
+            <p class="lead">Import local music and clips, mix live with Continuous Auto DJ, vinyl scratch, 4-stem kills, and 10-band EQ, or edit beat-synced videos — 100% locally in your browser.</p>
           </div>
           <div class="status-pills">
             <span id="home-pwa-pill" class="chip mint">PWA Ready</span>
-            <button type="button" id="home-midi-pill" class="chip midi-retry-btn" title="Click to retry USB MIDI controller connection">USB MIDI: Connect Controller</button>
             <span id="home-lib-pill" class="chip">Library: 0 files</span>
             <span id="home-queue-pill" class="chip">DJ Queue: 0 tracks</span>
           </div>
         </div>
 
-        <!-- Built-In Web Downloader / Direct URL Importer -->
+        <!-- Serverless Direct Media URL Importer -->
         <div id="web-downloader-card" class="surface-card web-dl-card">
           <div class="card-head">
             <div>
-              <h2>Web Downloader &amp; Direct URL Importer</h2>
-              <p class="hint">Paste a direct MP4/MP3/WAV link to import straight into Downloads &amp; Library, or inspect a TikTok / YouTube / Instagram / Facebook URL.</p>
+              <h2>Direct Media URL Importer</h2>
+              <p class="hint">Paste a direct MP4, MP3, WAV, M4A, or WebM URL to import straight into your local Library. Social links (YouTube, TikTok, Instagram, Facebook) run 100% on-device in the Klipzu Android APK.</p>
             </div>
-            <span class="chip lime">WEB IMPORT</span>
+            <span class="chip lime">ON-DEVICE</span>
           </div>
           <div class="web-dl-row">
-            <input id="web-dl-url" class="text-input web-dl-input" type="url" placeholder="https://example.com/track.mp3 or social video link…" aria-label="Media URL to fetch or import">
-            <button type="button" id="btn-web-dl-fetch" class="btn emerald">Fetch / Import</button>
+            <input id="web-dl-url" class="text-input web-dl-input" type="url" placeholder="https://example.com/track.mp3 or direct media URL…" aria-label="Direct media URL to import">
+            <button type="button" id="btn-web-dl-fetch" class="btn emerald">Import URL</button>
           </div>
           <div class="web-dl-foot">
             <p id="web-dl-status" class="hint" role="status" aria-live="polite"></p>
-            <a id="web-dl-apk-cta" class="btn lime" href="/" hidden>Get Klipzu Android APK →</a>
+            <a id="web-dl-apk-cta" class="btn lime" href="/" hidden>Get Klipzu Android APK</a>
           </div>
         </div>
 
@@ -104,7 +103,7 @@
           <article class="surface-card launch-card flagship">
             <span class="chip lime">PRO DJ BOOTH</span>
             <h3>DJ Party Studio</h3>
-            <p class="hint">Dual RGB decks, spinning vinyl platters, Continuous Auto DJ with 5 personas, 4-stem kills, Kaoss XY FX &amp; 10-band EQ.</p>
+            <p class="hint">Dual zoomed RGB waveforms, spinning vinyl platters, Continuous Auto DJ, 4-stem kills, Kaoss XY FX, and 10-band EQ.</p>
             <div class="card-actions">
               <button type="button" class="btn emerald" data-go-view="dj">Open DJ Studio</button>
               <button type="button" id="btn-load-demo-set" class="btn lime">Load 3-Track Auto DJ Demo Set</button>
@@ -112,9 +111,9 @@
           </article>
 
           <article class="surface-card launch-card">
-            <span class="chip mint">CAPCUT-STYLE</span>
+            <span class="chip mint">MULTI-CLIP TIMELINE</span>
             <h3>Video Editor &amp; Auto Edit</h3>
-            <p class="hint">Multi-clip visual timeline with split, reorder, duplicate, undo/redo, 9:16–4:5 ratios, beat-locked cuts &amp; 1080p export.</p>
+            <p class="hint">Multi-clip visual timeline with split, reorder, duplicate, undo/redo, 9:16–4:5 ratios, beat-locked cuts, and 1080p export.</p>
             <div class="card-actions">
               <button type="button" class="btn emerald" data-go-view="editor">Open Video Editor</button>
             </div>
@@ -135,10 +134,10 @@
         <div class="surface-card">
           <div class="card-head">
             <h2>Recent Activity &amp; Mixes</h2>
-            <button type="button" class="btn ghost sm" data-go-view="downloads">View Downloads →</button>
+            <button type="button" class="btn ghost sm" data-go-view="downloads">View Downloads</button>
           </div>
           <ul id="home-activity" class="activity-list">
-            <li class="activity-empty">Ready to jam — click "Load 3-Track Auto DJ Demo Set" or import your own files.</li>
+            <li class="activity-empty">Import local files or load the 3-Track Auto DJ Demo Set to start mixing.</li>
           </ul>
         </div>
       </section>
@@ -148,7 +147,7 @@
         <div class="surface-card page-header">
           <div>
             <h2>Downloads &amp; Exports</h2>
-            <p class="hint">Completed web imports, rendered DJ Mix videos, and exported Video Editor files.</p>
+            <p class="hint">Completed direct imports, rendered DJ Mix videos, and exported Video Editor files.</p>
           </div>
           <div class="control-row">
             <button type="button" class="btn ghost sm" data-go-view="home">+ Import URL</button>
@@ -158,7 +157,7 @@
 
         <div class="pill-group" role="tablist" aria-label="Downloads filter">
           <button type="button" class="chip active" data-dl-filter="all">All</button>
-          <button type="button" class="chip" data-dl-filter="import">Web Imports</button>
+          <button type="button" class="chip" data-dl-filter="import">Direct Imports</button>
           <button type="button" class="chip" data-dl-filter="mix">DJ Mix Videos</button>
           <button type="button" class="chip" data-dl-filter="export">Video Exports</button>
         </div>
@@ -177,7 +176,7 @@
             <h2>Library</h2>
             <div class="lib-top-actions">
               <div class="search-pill">
-                <span aria-hidden="true">⌕</span>
+                <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
                 <input id="lib-search" type="search" placeholder="Search library…" aria-label="Search library">
               </div>
               <select id="lib-sort" class="select-pill" aria-label="Sort library">
@@ -218,9 +217,9 @@
           <div class="lib-action-bar">
             <span id="lib-count-label" class="lib-count">0 songs</span>
             <div class="control-row">
-              <button type="button" id="btn-lib-shuffle" class="btn lime sm">⇄ Shuffle</button>
-              <button type="button" id="btn-lib-play-all" class="btn emerald sm">▶ Play all</button>
-              <button type="button" id="btn-lib-combine" class="btn emerald sm" hidden>✨ Combine / Auto Edit</button>
+              <button type="button" id="btn-lib-shuffle" class="btn lime sm"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>Shuffle</button>
+              <button type="button" id="btn-lib-play-all" class="btn emerald sm"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>Play all</button>
+              <button type="button" id="btn-lib-combine" class="btn emerald sm" hidden>Combine / Auto Edit</button>
             </div>
           </div>
 
@@ -249,7 +248,7 @@
         <!-- DJ Top Bar -->
         <div class="dj-topbar">
           <div class="dj-top-left">
-            <button type="button" class="dj-btn icon-back" data-go-view="home" aria-label="Back to Home">← Back</button>
+            <button type="button" class="dj-btn icon-back" data-go-view="home" aria-label="Back to Home">Back</button>
             <div>
               <strong class="dj-title">DJ Party Studio</strong>
               <span id="dj-output-label" class="dj-sub">Web Audio Master · Stereo</span>
@@ -260,13 +259,13 @@
               <option value="9:16">9:16 Reels</option>
               <option value="16:9">16:9 YouTube</option>
             </select>
-            <button type="button" id="btn-rec-mix" class="dj-pill rec">● REC</button>
+            <button type="button" id="btn-rec-mix" class="dj-pill rec">REC</button>
             <button type="button" id="btn-copy-chapters" class="dj-pill" hidden>Copy YT Chapters</button>
-            <button type="button" id="btn-dj-mic-top" class="dj-pill">🎙 Mic</button>
+            <button type="button" id="btn-dj-mic-top" class="dj-pill"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>Mic</button>
           </div>
         </div>
 
-        <!-- Full-Width Dual Stacked RGB Waveforms -->
+        <!-- Full-Width Dual Stacked Zoomed RGB Waveforms -->
         <div class="dj-panel wave-stack">
           <div class="wave-row">
             <span class="deck-tag a">A</span>
@@ -280,16 +279,16 @@
 
         <!-- 3-Column Desktop Booth: Deck A | Center Hardware Mixer | Deck B -->
         <div class="dj-booth-grid">
-          <!-- DECK A (Cyan #38BDF8) -->
+          <!-- DECK A (Cyan #00E5FF) -->
           <article id="deck-a" class="dj-panel deck-panel deck-a">
             <div class="deck-header">
               <span class="deck-tag a">A</span>
               <div class="deck-meta">
-                <strong id="title-a" class="track-title">Klipzu Club Groove A</strong>
+                <strong id="title-a" class="track-title">No track loaded</strong>
                 <div class="deck-badges">
-                  <span id="bpm-a" class="bpm-badge a">128.0 BPM</span>
-                  <span id="key-a" class="key-badge">8A</span>
-                  <span id="time-a" class="time-badge">-00:28</span>
+                  <span id="bpm-a" class="bpm-badge a">-- BPM</span>
+                  <span id="key-a" class="key-badge">--</span>
+                  <span id="time-a" class="time-badge">--:--</span>
                 </div>
               </div>
               <label class="dj-pill sm">Load<input id="file-a" type="file" accept="audio/*" hidden></label>
@@ -314,12 +313,12 @@
               <button type="button" id="stem-drm-a" class="stem-pill drm active">DRM</button>
               <button type="button" id="stem-bas-a" class="stem-pill bas active">BAS</button>
               <button type="button" id="stem-mel-a" class="stem-pill mel active">MEL</button>
-              <button type="button" id="pfl-a" class="stem-pill pfl" title="Pre-Fader Headphone Cue (Split Cue L/R sends Master to Left and Cued Deck to Right — use a mono DJ splitter cable)">🎧</button>
+              <button type="button" id="pfl-a" class="stem-pill pfl" aria-label="Deck A Headphone Cue" title="Pre-Fader Headphone Cue (Split Cue L/R)"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg></button>
             </div>
 
             <div class="transport-row">
               <button type="button" id="cue-a" class="dj-btn">CUE</button>
-              <button type="button" id="play-a" class="dj-btn play-a">▶</button>
+              <button type="button" id="play-a" class="dj-btn play-a">Play</button>
               <button type="button" id="sync-a" class="dj-btn">SYNC</button>
               <button type="button" id="keylock-a" class="dj-btn active" title="Key Lock">KEY</button>
               <button type="button" id="doubles-a" class="dj-btn" title="Instant Doubles">2×</button>
@@ -369,20 +368,20 @@
 
             <div class="mixer-actions">
               <button type="button" id="btn-split-cue" class="dj-pill" title="Split Cue L/R: Left = Master Mono, Right = Cued Deck PFL Mono (mono DJ splitter cable)">Split Cue L/R</button>
-              <button type="button" id="btn-mix-now" class="dj-pill electric-lime">✨ Mix Now</button>
+              <button type="button" id="btn-mix-now" class="dj-pill electric-lime">Mix Now</button>
             </div>
           </div>
 
-          <!-- DECK B (Amber #F59E0B) -->
+          <!-- DECK B (Amber #FFAB00) -->
           <article id="deck-b" class="dj-panel deck-panel deck-b">
             <div class="deck-header">
               <span class="deck-tag b">B</span>
               <div class="deck-meta">
-                <strong id="title-b" class="track-title">Klipzu Peak Anthem B</strong>
+                <strong id="title-b" class="track-title">No track loaded</strong>
                 <div class="deck-badges">
-                  <span id="bpm-b" class="bpm-badge b">128.0 BPM</span>
-                  <span id="key-b" class="key-badge">10B</span>
-                  <span id="time-b" class="time-badge">-00:28</span>
+                  <span id="bpm-b" class="bpm-badge b">-- BPM</span>
+                  <span id="key-b" class="key-badge">--</span>
+                  <span id="time-b" class="time-badge">--:--</span>
                 </div>
               </div>
               <label class="dj-pill sm">Load<input id="file-b" type="file" accept="audio/*" hidden></label>
@@ -407,12 +406,12 @@
               <button type="button" id="stem-drm-b" class="stem-pill drm active">DRM</button>
               <button type="button" id="stem-bas-b" class="stem-pill bas active">BAS</button>
               <button type="button" id="stem-mel-b" class="stem-pill mel active">MEL</button>
-              <button type="button" id="pfl-b" class="stem-pill pfl" title="Pre-Fader Headphone Cue (Split Cue L/R sends Master to Left and Cued Deck to Right — use a mono DJ splitter cable)">🎧</button>
+              <button type="button" id="pfl-b" class="stem-pill pfl" aria-label="Deck B Headphone Cue" title="Pre-Fader Headphone Cue (Split Cue L/R)"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg></button>
             </div>
 
             <div class="transport-row">
               <button type="button" id="cue-b" class="dj-btn">CUE</button>
-              <button type="button" id="play-b" class="dj-btn play-b">▶</button>
+              <button type="button" id="play-b" class="dj-btn play-b">Play</button>
               <button type="button" id="sync-b" class="dj-btn">SYNC</button>
               <button type="button" id="keylock-b" class="dj-btn active" title="Key Lock">KEY</button>
               <button type="button" id="doubles-b" class="dj-btn" title="Instant Doubles">2×</button>
@@ -420,9 +419,9 @@
           </article>
         </div>
 
-        <!-- Live Co-Pilot HUD Strip -->
-        <div class="dj-panel copilot-bar">
-          <span id="copilot-text" class="copilot-label">✨ Next: Running Drop Swap → Klipzu Peak Anthem B</span>
+        <!-- Live Co-Pilot HUD Strip (Hidden when Auto DJ is OFF) -->
+        <div id="copilot-bar" class="dj-panel copilot-bar" hidden>
+          <span id="copilot-text" class="copilot-label">Auto DJ standby</span>
           <div class="copilot-actions">
             <button type="button" id="copilot-drop" class="dj-pill electric-lime">Drop Now</button>
             <button type="button" id="copilot-move" class="dj-pill">Switch Move</button>
@@ -538,8 +537,8 @@
             <div class="dock-group">
               <span class="dock-label">DJ PRODUCER TAG</span>
               <div class="pill-group">
-                <button type="button" id="btn-rec-tag" class="dj-pill">● Record Producer Tag</button>
-                <button type="button" id="btn-play-tag" class="dj-pill electric-lime">▶ Drop Producer Tag</button>
+                <button type="button" id="btn-rec-tag" class="dj-pill">Record Producer Tag</button>
+                <button type="button" id="btn-play-tag" class="dj-pill electric-lime">Drop Producer Tag</button>
               </div>
             </div>
           </div>
@@ -639,7 +638,7 @@
           <div id="dj-tab-mic" class="dj-tab-pane" data-dj-pane="mic" hidden>
             <div class="mic-panel">
               <div class="mic-row">
-                <button type="button" id="btn-mic-toggle" class="dj-pill electric-lime">🎙 Turn Mic ON (-8 dB Auto-Duck)</button>
+                <button type="button" id="btn-mic-toggle" class="dj-pill electric-lime">Turn Mic ON (-8 dB Auto-Duck)</button>
                 <span id="mic-status" class="dj-hint">Mic is OFF · Music at 0 dB</span>
               </div>
               <div class="dock-group">
@@ -656,15 +655,15 @@
         </div>
       </section>
 
-      <!-- 5. CAPCUT-STYLE VIDEO EDITOR WORKSPACE -->
+      <!-- 5. MULTI-CLIP VIDEO EDITOR WORKSPACE -->
       <section id="view-editor" class="app-view is-hidden editor-workspace" data-view-panel="editor" hidden aria-hidden="true">
         <!-- Editor Top Bar -->
         <div class="editor-topbar">
           <div class="control-row">
-            <button type="button" class="dj-btn icon-back" data-go-view="home">← Back</button>
+            <button type="button" class="dj-btn icon-back" data-go-view="home">Back</button>
             <strong class="editor-title">Video Editor</strong>
-            <button type="button" id="btn-ed-undo" class="dj-pill sm" disabled>↶ Undo</button>
-            <button type="button" id="btn-ed-redo" class="dj-pill sm" disabled>↷ Redo</button>
+            <button type="button" id="btn-ed-undo" class="dj-pill sm" disabled><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>Undo</button>
+            <button type="button" id="btn-ed-redo" class="dj-pill sm" disabled><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>Redo</button>
           </div>
           <div class="control-row">
             <select id="editor-aspect" class="dj-select" aria-label="Canvas aspect ratio">
@@ -677,7 +676,7 @@
               <option value="720p">720p</option>
               <option value="1080p">1080p</option>
             </select>
-            <button type="button" id="btn-auto-edit" class="dj-pill electric-lime">✨ Beat-Synced Auto Edit</button>
+            <button type="button" id="btn-auto-edit" class="dj-pill electric-lime">Beat-Synced Auto Edit</button>
             <button type="button" id="btn-export-video" class="dj-pill">Export Video</button>
           </div>
         </div>
@@ -690,7 +689,7 @@
               <strong>Media Bin</strong>
               <label class="dj-pill sm">+ Media<input id="editor-files" type="file" accept="video/*,image/*" multiple hidden></label>
             </div>
-            <label class="dj-pill sm bin-music-btn">♪ Add Soundtrack<input id="editor-music" type="file" accept="audio/*" hidden></label>
+            <label class="dj-pill sm bin-music-btn">+ Soundtrack<input id="editor-music" type="file" accept="audio/*" hidden></label>
             <div id="editor-media-bin" class="media-bin-list"></div>
           </aside>
 
@@ -700,7 +699,7 @@
               <canvas id="editor-canvas" width="540" height="960" aria-label="Video Editor Preview"></canvas>
             </div>
             <div class="editor-transport">
-              <button type="button" id="btn-ed-play" class="dj-pill electric-lime">▶ Play</button>
+              <button type="button" id="btn-ed-play" class="dj-pill electric-lime">Play</button>
               <span id="editor-timecode" class="time-badge">00:00.0 / 00:00.0</span>
               <span id="editor-status" class="dj-hint">Add videos or photos to start editing</span>
             </div>
@@ -772,10 +771,10 @@
         <div class="dj-panel editor-timeline-dock">
           <div class="timeline-toolbar">
             <div class="control-row">
-              <button type="button" id="btn-tl-split" class="dj-pill sm">✂ Split</button>
-              <button type="button" id="btn-tl-dup" class="dj-pill sm">⧉ Duplicate</button>
-              <button type="button" id="btn-tl-del" class="dj-pill sm">✕ Delete</button>
-              <button type="button" id="btn-tl-snap" class="dj-pill sm active">🧲 Snap to Beats</button>
+              <button type="button" id="btn-tl-split" class="dj-pill sm">Split</button>
+              <button type="button" id="btn-tl-dup" class="dj-pill sm">Duplicate</button>
+              <button type="button" id="btn-tl-del" class="dj-pill sm">Delete</button>
+              <button type="button" id="btn-tl-snap" class="dj-pill sm active">Snap to Beats</button>
             </div>
             <label class="zoom-wrap"><span>Zoom</span><input id="tl-zoom" class="hw-slider" type="range" min="40" max="160" step="10" value="80"></label>
           </div>
@@ -873,7 +872,7 @@
             <h2>Klipzu Android App</h2>
             <p id="settings-apk-info" class="hint">Loading live release info from /api/release…</p>
             <div class="control-row">
-              <a id="settings-apk-link" class="btn emerald sm" href="/download/arm64-v8a">Download Android APK →</a>
+              <a id="settings-apk-link" class="btn emerald sm" href="/download/arm64-v8a">Download Android APK</a>
             </div>
           </div>
         </div>
@@ -884,32 +883,32 @@
     <div id="mini-player" class="mini-player" hidden>
       <div class="mini-info">
         <span id="mini-badge" class="chip lime">DJ</span>
-        <strong id="mini-title">Klipzu Club Groove A</strong>
-        <span id="mini-sub" class="hint">128.0 BPM</span>
+        <strong id="mini-title">Nothing playing</strong>
+        <span id="mini-sub" class="hint">--</span>
       </div>
       <div class="mini-actions">
-        <button type="button" id="btn-mini-play" class="btn emerald sm">▶</button>
+        <button type="button" id="btn-mini-play" class="btn emerald sm">Play</button>
         <button type="button" id="btn-mini-open" class="btn ghost sm">Open</button>
       </div>
     </div>
   </div>
 
-  <!-- MOBILE 5-SLOT BOTTOM NAV BAR (MATCHING ANDROID: Home · Downloads · ◉ DJ · Library · Settings) -->
+  <!-- MOBILE 5-SLOT BOTTOM NAV BAR (MATCHING ANDROID: Home · Downloads · DJ · Library · Settings) -->
   <nav class="bottom-nav" aria-label="Mobile sections">
     <button type="button" class="bnav-item active" data-nav-view="home" aria-current="page">
-      <span class="bnav-ico" aria-hidden="true">⌂</span><span>Home</span>
+      <span class="bnav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg></span><span>Home</span>
     </button>
     <button type="button" class="bnav-item" data-nav-view="downloads">
-      <span class="bnav-ico" aria-hidden="true">↓</span><span>Downloads</span>
+      <span class="bnav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg></span><span>Downloads</span>
     </button>
     <button type="button" class="bnav-item flagship-dj" data-nav-view="dj">
-      <span class="bnav-ico" aria-hidden="true">◉</span><span>DJ</span>
+      <span class="bnav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg></span><span>DJ</span>
     </button>
     <button type="button" class="bnav-item" data-nav-view="library">
-      <span class="bnav-ico" aria-hidden="true">▤</span><span>Library</span>
+      <span class="bnav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span><span>Library</span>
     </button>
     <button type="button" class="bnav-item" data-nav-view="settings">
-      <span class="bnav-ico" aria-hidden="true">⚙</span><span>Settings</span>
+      <span class="bnav-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.2.64.78 1.07 1.45 1.07H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span><span>Settings</span>
     </button>
   </nav>
 </div>

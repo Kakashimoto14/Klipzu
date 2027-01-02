@@ -37,6 +37,7 @@ object YoutubePoTokenProvider {
     @Volatile
     private var cached: TokenBundle? = null
     private val refreshing = AtomicBoolean(false)
+    private val waiters = java.util.concurrent.CopyOnWriteArrayList<kotlinx.coroutines.CompletableDeferred<String?>>()
 
     /** Formats cached or supplied tokens into a yt-dlp `--extractor-args` clause, or null if empty. */
     fun formatExtractorArg(poToken: String?, visitorData: String?): String? {
@@ -52,6 +53,30 @@ object YoutubePoTokenProvider {
     fun cachedExtractorArg(nowMs: Long = System.currentTimeMillis()): String? {
         val b = cached?.takeIf { it.isFresh(nowMs) } ?: return null
         return formatExtractorArg(b.poToken, b.visitorData)
+    }
+
+    /**
+     * Suspends briefly (up to [timeoutMs]) to capture a fresh anonymous BotGuard PO-token + visitorData
+     * via an off-screen WebView if none is currently cached. Never prompts the user to sign in.
+     */
+    suspend fun ensureTokens(context: Context, timeoutMs: Long = 4_500L): String? {
+        cachedExtractorArg()?.let { return it }
+        val deferred = kotlinx.coroutines.CompletableDeferred<String?>()
+        waiters.add(deferred)
+        warmUp(context)
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { deferred.await() } ?: cachedExtractorArg()
+        } finally {
+            waiters.remove(deferred)
+        }
+    }
+
+    private fun notifyWaiters() {
+        val arg = cachedExtractorArg()
+        for (w in waiters) {
+            w.complete(arg)
+        }
+        waiters.clear()
     }
 
     /** Stores a captured token bundle (also used by tests). */
@@ -72,7 +97,10 @@ object YoutubePoTokenProvider {
     @SuppressLint("SetJavaScriptEnabled")
     fun warmUp(context: Context) {
         val now = System.currentTimeMillis()
-        if (cached?.isFresh(now) == true) return
+        if (cached?.isFresh(now) == true) {
+            notifyWaiters()
+            return
+        }
         if (!refreshing.compareAndSet(false, true)) return
         val app = context.applicationContext
         val mainHandler = Handler(Looper.getMainLooper())
@@ -88,6 +116,7 @@ object YoutubePoTokenProvider {
                     webView?.destroy()
                 }
                 webView = null
+                notifyWaiters()
             }
             mainHandler.postDelayed({ done() }, REFRESH_TIMEOUT_MS)
             try {

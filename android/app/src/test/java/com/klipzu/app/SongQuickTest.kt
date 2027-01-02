@@ -220,6 +220,9 @@ class SongQuickTest {
         assertEquals("https://x/140", sound.url)
         assertEquals("me", sound.agent)
         assertTrue(pick(f("234", """"protocol":"m3u8_native""""))!!.pieces)
-        assertNull(pick("""{"format_id":"18","url":"https://x","vcodec":"avc1","acodec":"mp4a.40.2","protocol":"https"}"""))
+        val fallback18 = pick("""{"format_id":"18","url":"https://x/18","vcodec":"avc1","acodec":"mp4a.40.2","protocol":"https"}""")!!
+        assertEquals("https://x/18", fallback18.url)
+        assertEquals("mp4", fallback18.ext)
+        assertNull(pick("""{"format_id":"137","url":"https://x/137","vcodec":"avc1","acodec":"none","protocol":"https"}"""))
     }
 }

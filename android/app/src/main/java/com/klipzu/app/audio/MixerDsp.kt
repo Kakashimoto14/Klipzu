@@ -158,34 +158,59 @@ class MixerDsp(private val sampleRate: Int, private val channels: Int) {
     fun configure(p: MixerParams) {
         if (p == params) return
         val nyquist = sampleRate / 2.0
-        val designed = ArrayList<Biquad.Coefs>(TOTAL_SLOTS)
         var count = 0
-        fun setSlot(idx: Int, on: Boolean, build: () -> Biquad.Coefs) {
-            if (on) {
-                val c = build()
-                slots[idx].coefs = c
-                if (!active[idx]) slots[idx].reset()
-                active[idx] = true
-                activeIdx[count++] = idx
-                designed.add(c)
-            } else {
-                active[idx] = false
-                slots[idx].coefs = FLAT
-            }
-        }
         for (i in BANDS_HZ.indices) {
             val f = BANDS_HZ[i].toDouble()
             val g = p.bands.getOrElse(i) { 0f }.toDouble()
-            setSlot(i, g != 0.0 && f < nyquist * 0.9) { Biquad.peaking(f, BAND_Q, g, sampleRate) }
+            if (g != 0.0 && f < nyquist * 0.9) {
+                slots[i].setPeaking(f, BAND_Q, g, sampleRate)
+                if (!active[i]) slots[i].reset()
+                active[i] = true
+                activeIdx[count++] = i
+            } else {
+                active[i] = false
+                slots[i].setFlat()
+            }
         }
         val b = BANDS_HZ.size
-        setSlot(b, p.bassDb > 0f) { Biquad.lowShelf(BASS_HZ, p.bassDb.toDouble(), sampleRate) }
-        setSlot(b + 1, p.trebleDb > 0f && TREBLE_HZ < nyquist * 0.9) { Biquad.highShelf(TREBLE_HZ, p.trebleDb.toDouble(), sampleRate) }
-        setSlot(b + 2, p.vocal > 0f) { Biquad.peaking(3000.0, 1.0, 5.0 * p.vocal, sampleRate) }
-        setSlot(b + 3, p.vocal > 0f) { Biquad.peaking(250.0, 0.8, -2.0 * p.vocal, sampleRate) }
+        if (p.bassDb > 0f) {
+            slots[b].setLowShelf(BASS_HZ, p.bassDb.toDouble(), sampleRate)
+            if (!active[b]) slots[b].reset()
+            active[b] = true
+            activeIdx[count++] = b
+        } else {
+            active[b] = false
+            slots[b].setFlat()
+        }
+        if (p.trebleDb > 0f && TREBLE_HZ < nyquist * 0.9) {
+            slots[b + 1].setHighShelf(TREBLE_HZ, p.trebleDb.toDouble(), sampleRate)
+            if (!active[b + 1]) slots[b + 1].reset()
+            active[b + 1] = true
+            activeIdx[count++] = b + 1
+        } else {
+            active[b + 1] = false
+            slots[b + 1].setFlat()
+        }
+        if (p.vocal > 0f) {
+            slots[b + 2].setPeaking(3000.0, 1.0, 5.0 * p.vocal, sampleRate)
+            if (!active[b + 2]) slots[b + 2].reset()
+            active[b + 2] = true
+            activeIdx[count++] = b + 2
+
+            slots[b + 3].setPeaking(250.0, 0.8, -2.0 * p.vocal, sampleRate)
+            if (!active[b + 3]) slots[b + 3].reset()
+            active[b + 3] = true
+            activeIdx[count++] = b + 3
+        } else {
+            active[b + 2] = false
+            slots[b + 2].setFlat()
+            active[b + 3] = false
+            slots[b + 3].setFlat()
+        }
         activeCount = count
 
-        val overallDb = p.preampDb + (if (p.autoLevel) -peakBoostDb(designed, sampleRate) else 0.0)
+        val peakDb = if (p.autoLevel && count > 0) peakBoostActiveSlots(count) else 0.0
+        val overallDb = p.preampDb - peakDb
         targetGain = dbToGain(overallDb)
         val bal = p.balance.toDouble()
         targetLeftGain = if (channels == 2) (1.0 - bal).coerceIn(0.0, 1.0) else 1.0
@@ -196,6 +221,19 @@ class MixerDsp(private val sampleRate: Int, private val channels: Int) {
             rightGain = targetRightGain
         }
         params = p
+    }
+
+    private fun peakBoostActiveSlots(count: Int): Double {
+        var peak = 0.0
+        var f = 20.0
+        val maxF = minOf(20000.0, sampleRate / 2.0 * 0.95)
+        while (f < maxF) {
+            var db = 0.0
+            for (k in 0 until count) db += slots[activeIdx[k]].magnitudeDb(f, sampleRate)
+            if (db > peak) peak = db
+            f *= 1.04
+        }
+        return peak
     }
 
     /** Clears filter memory (after a seek or a new song). */
@@ -241,7 +279,15 @@ class MixerDsp(private val sampleRate: Int, private val channels: Int) {
 class Biquad(channels: Int) {
     class Coefs(val b0: Double, val b1: Double, val b2: Double, val a1: Double, val a2: Double) {
         /** Gain in dB at [hz]. */
-        fun magnitudeDb(hz: Double, sampleRate: Int): Double {
+        fun magnitudeDb(hz: Double, sampleRate: Int): Double =
+            magnitudeDb(b0, b1, b2, a1, a2, hz, sampleRate)
+    }
+
+    companion object {
+        private fun norm(b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double) =
+            Coefs(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
+
+        internal fun magnitudeDb(b0: Double, b1: Double, b2: Double, a1: Double, a2: Double, hz: Double, sampleRate: Int): Double {
             val w = 2 * PI * hz / sampleRate
             val c1 = cos(w); val s1 = sin(w); val c2 = cos(2 * w); val s2 = sin(2 * w)
             val nr = b0 + b1 * c1 + b2 * c2; val ni = -(b1 * s1 + b2 * s2)
@@ -249,11 +295,6 @@ class Biquad(channels: Int) {
             val mag = sqrt((nr * nr + ni * ni) / (dr * dr + di * di))
             return 20 * log10(mag.coerceAtLeast(1e-12))
         }
-    }
-
-    companion object {
-        private fun norm(b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double) =
-            Coefs(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
 
         fun peaking(f: Double, q: Double, db: Double, rate: Int): Coefs {
             val a = 10.0.pow(db / 40); val w = 2 * PI * f / rate; val alpha = sin(w) / (2 * q); val c = cos(w)
@@ -281,15 +322,79 @@ class Biquad(channels: Int) {
         }
     }
 
-    var coefs: Coefs = Coefs(1.0, 0.0, 0.0, 0.0, 0.0)
+    private var b0 = 1.0
+    private var b1 = 0.0
+    private var b2 = 0.0
+    private var a1 = 0.0
+    private var a2 = 0.0
+
+    var coefs: Coefs
+        get() = Coefs(b0, b1, b2, a1, a2)
+        set(value) {
+            b0 = value.b0; b1 = value.b1; b2 = value.b2; a1 = value.a1; a2 = value.a2
+        }
+
     private val z1 = DoubleArray(channels)
     private val z2 = DoubleArray(channels)
 
+    /** Sets normalized filter coefficients in place without heap allocation. */
+    fun setCoefs(b0: Double, b1: Double, b2: Double, a1: Double, a2: Double) {
+        this.b0 = b0; this.b1 = b1; this.b2 = b2; this.a1 = a1; this.a2 = a2
+    }
+
+    private fun setNorm(nb0: Double, nb1: Double, nb2: Double, a0: Double, na1: Double, na2: Double) {
+        val inv = 1.0 / a0
+        b0 = nb0 * inv; b1 = nb1 * inv; b2 = nb2 * inv; a1 = na1 * inv; a2 = na2 * inv
+    }
+
+    fun setFlat() { b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0 }
+
+    fun setPeaking(f: Double, q: Double, db: Double, rate: Int) {
+        val a = 10.0.pow(db / 40); val w = 2 * PI * f / rate; val alpha = sin(w) / (2 * q); val c = cos(w)
+        setNorm(1 + alpha * a, -2 * c, 1 - alpha * a, 1 + alpha / a, -2 * c, 1 - alpha / a)
+    }
+
+    fun setLowShelf(f: Double, db: Double, rate: Int) {
+        val a = 10.0.pow(db / 40); val w = 2 * PI * f / rate; val c = cos(w)
+        val alpha = sin(w) / 2 * sqrt(2.0)
+        val sa = 2 * sqrt(a) * alpha
+        setNorm(
+            a * ((a + 1) - (a - 1) * c + sa), 2 * a * ((a - 1) - (a + 1) * c), a * ((a + 1) - (a - 1) * c - sa),
+            (a + 1) + (a - 1) * c + sa, -2 * ((a - 1) + (a + 1) * c), (a + 1) + (a - 1) * c - sa,
+        )
+    }
+
+    fun setHighShelf(f: Double, db: Double, rate: Int) {
+        val a = 10.0.pow(db / 40); val w = 2 * PI * f / rate; val c = cos(w)
+        val alpha = sin(w) / 2 * sqrt(2.0)
+        val sa = 2 * sqrt(a) * alpha
+        setNorm(
+            a * ((a + 1) + (a - 1) * c + sa), -2 * a * ((a - 1) + (a + 1) * c), a * ((a + 1) + (a - 1) * c - sa),
+            (a + 1) - (a - 1) * c + sa, 2 * ((a - 1) - (a + 1) * c), (a + 1) - (a - 1) * c - sa,
+        )
+    }
+
+    fun setLowPass(f: Double, q: Double, rate: Int) {
+        val w = 2.0 * PI * f / rate
+        val c = cos(w)
+        val alpha = sin(w) / (2.0 * q)
+        setNorm((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+    }
+
+    fun setHighPass(f: Double, q: Double, rate: Int) {
+        val w = 2.0 * PI * f / rate
+        val c = cos(w)
+        val alpha = sin(w) / (2.0 * q)
+        setNorm((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+    }
+
+    fun magnitudeDb(hz: Double, sampleRate: Int): Double =
+        magnitudeDb(b0, b1, b2, a1, a2, hz, sampleRate)
+
     fun step(x: Double, ch: Int): Double {
-        val k = coefs
-        val y = k.b0 * x + z1[ch]
-        z1[ch] = k.b1 * x - k.a1 * y + z2[ch]
-        z2[ch] = k.b2 * x - k.a2 * y
+        val y = b0 * x + z1[ch]
+        z1[ch] = b1 * x - a1 * y + z2[ch]
+        z2[ch] = b2 * x - a2 * y
         // Flush denormals, which are slow on some CPUs.
         if (abs(z1[ch]) < 1e-20) z1[ch] = 0.0
         if (abs(z2[ch]) < 1e-20) z2[ch] = 0.0

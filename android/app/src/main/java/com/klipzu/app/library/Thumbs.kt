@@ -120,12 +120,16 @@ object Thumbs {
         return suspendCancellableCoroutine { cont ->
             val signal = CancellationSignal()
             cont.invokeOnCancellation { signal.cancel() }
-            val bmp = try {
-                context.contentResolver.loadThumbnail(uri, Size(px, px), signal)
+            try {
+                val bmp = context.contentResolver.loadThumbnail(uri, Size(px, px), signal)
+                if (cont.isActive) cont.resume(bmp)
+            } catch (e: OperationCanceledException) {
+                if (cont.isActive) cont.cancel(CancellationException("Thumbnail load cancelled", e))
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
-                null
+                if (cont.isActive) cont.resume(null)
             }
-            if (cont.isActive) cont.resume(bmp)
         }
     }
 
@@ -140,18 +144,22 @@ object Thumbs {
         LocalMedia.Kind.VIDEO -> MediaMetadataRetriever().run {
             try {
                 setDataSource(context, uri)
-                val frame = getFrameAtTime(1_000_000) ?: return null
-                val scale = px.toFloat() / maxOf(frame.width, frame.height).coerceAtLeast(1)
-                if (scale < 1f) {
-                    val scaled = Bitmap.createScaledBitmap(
-                        frame,
-                        (frame.width * scale).toInt().coerceAtLeast(1),
-                        (frame.height * scale).toInt().coerceAtLeast(1),
-                        true,
-                    )
-                    if (scaled !== frame) frame.recycle()
-                    scaled
-                } else frame
+                if (Build.VERSION.SDK_INT >= 27) {
+                    getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, px, px)
+                } else {
+                    val frame = getFrameAtTime(1_000_000) ?: return null
+                    val scale = px.toFloat() / maxOf(frame.width, frame.height).coerceAtLeast(1)
+                    if (scale < 1f) {
+                        val scaled = Bitmap.createScaledBitmap(
+                            frame,
+                            (frame.width * scale).toInt().coerceAtLeast(1),
+                            (frame.height * scale).toInt().coerceAtLeast(1),
+                            true,
+                        )
+                        if (scaled !== frame) frame.recycle()
+                        scaled
+                    } else frame
+                }
             } finally { runCatching { release() } }
         }
         LocalMedia.Kind.AUDIO -> MediaMetadataRetriever().run {

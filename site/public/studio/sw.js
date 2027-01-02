@@ -1,4 +1,4 @@
-const CACHE_NAME = "klipzu-studio-v2-5-0";
+const CACHE_NAME = "klipzu-studio-v2-6-0";
 const APP_SHELL = [
   "/studio/",
   "/studio/index.html",

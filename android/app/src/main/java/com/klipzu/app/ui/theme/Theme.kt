@@ -17,6 +17,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -35,6 +36,25 @@ object Brand {
     val gradient = Brush.linearGradient(listOf(Color(0xFFD2FF5E), Mint))
 }
 
+/** Calibrated obsidian hardware tokens shared by DJ Party Studio, Video Editor, Watermark Studio, and Player. */
+object StudioColors {
+    val canvas = Color(0xFF0B0D12)
+    val surface = Color(0xFF131722)
+    val control = Color(0xFF1C2230)
+    val well = Color(0xFF080A0F)
+    val border = Color(0xFF2A3244)
+    val text = Color(0xFFF2F4F8)
+    val muted = Color(0xFF9AA7B4)
+    val deckA = Color(0xFF00E5FF)
+    val deckB = Color(0xFFFFAB00)
+    val live = Color(0xFFFF3B5C)
+    val sync = Color(0xFF22C55E)
+    val onAccent = Color(0xFF0B0D12)
+}
+
+/** Enforces tabular numerals (`tnum`) so BPM, timers, percentages, speeds, and file sizes never jitter. */
+fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
+
 private val Dark = darkColorScheme(
     primary = Brand.Lime,
     onPrimary = Brand.Ink,
@@ -44,19 +64,19 @@ private val Dark = darkColorScheme(
     onSecondary = Brand.Ink,
     secondaryContainer = Color(0xFF0E3028),
     onSecondaryContainer = Color(0xFFB2F7E3),
-    background = Color(0xFF090B0E),
-    onBackground = Color(0xFFF2F4F8),
-    surface = Color(0xFF090B0E),
-    onSurface = Color(0xFFF2F4F8),
-    surfaceVariant = Color(0xFF1A1F27),
-    onSurfaceVariant = Color(0xFF9AA3B2),
-    surfaceContainerLowest = Color(0xFF06080A),
-    surfaceContainerLow = Color(0xFF111419),
-    surfaceContainer = Color(0xFF151920),
-    surfaceContainerHigh = Color(0xFF1C212A),
-    surfaceContainerHighest = Color(0xFF242A35),
+    background = StudioColors.canvas,
+    onBackground = StudioColors.text,
+    surface = StudioColors.canvas,
+    onSurface = StudioColors.text,
+    surfaceVariant = Color(0xFF1A1F2B),
+    onSurfaceVariant = StudioColors.muted,
+    surfaceContainerLowest = StudioColors.well,
+    surfaceContainerLow = StudioColors.surface,
+    surfaceContainer = Color(0xFF171C28),
+    surfaceContainerHigh = StudioColors.control,
+    surfaceContainerHighest = Color(0xFF242B3B),
     outline = Color(0xFF5E6A7D),
-    outlineVariant = Color(0xFF232833),
+    outlineVariant = StudioColors.border,
     error = Color(0xFFFF7B72),
     onError = Brand.Ink,
     errorContainer = Color(0xFF351615),
@@ -64,10 +84,10 @@ private val Dark = darkColorScheme(
 )
 
 private val Light = lightColorScheme(
-    primary = Color(0xFF3A6600),
+    primary = Color(0xFF2E6F40),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE6F8BD),
-    onPrimaryContainer = Color(0xFF172B00),
+    primaryContainer = Color(0xFFD9F7D6),
+    onPrimaryContainer = Color(0xFF0D2814),
     secondary = Color(0xFF006A55),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFD2F7EA),
@@ -79,10 +99,10 @@ private val Light = lightColorScheme(
     surfaceVariant = Color(0xFFE6EAF0),
     onSurfaceVariant = Color(0xFF525B6B),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color.White,
-    surfaceContainer = Color(0xFFFAFBFC),
-    surfaceContainerHigh = Color(0xFFEEF1F6),
-    surfaceContainerHighest = Color(0xFFE4E8EF),
+    surfaceContainerLow = Color(0xFFF8FAFC),
+    surfaceContainer = Color(0xFFF0F3F8),
+    surfaceContainerHigh = Color(0xFFE8ECF3),
+    surfaceContainerHighest = Color(0xFFDFE4EE),
     outline = Color(0xFF6B7484),
     outlineVariant = Color(0xFFE1E6EE),
     error = Color(0xFFC62828),
@@ -114,22 +134,24 @@ private val KlipzuShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
-/** Spacing steps used across screens, so every screen aligns to the same 4dp grid. */
+/** Spacing steps used across screens, so every screen aligns to the same 4dp/8dp grid. */
 object Space {
     val xs = 4.dp
     val s = 8.dp
     val m = 12.dp
     val l = 16.dp
     val xl = 20.dp
-    val xxl = 28.dp
-    /** Horizontal padding of a screen's content. */
-    val screen = 20.dp
+    val xxl = 32.dp
+    /** Horizontal padding of a screen's content on compact phones. */
+    val screen = 16.dp
 }
 
 /** Subtle 1dp hairline border shared by cards and grouped containers. */
 @Composable
-fun hairlineBorder(alpha: Float = 0.7f): BorderStroke =
-    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = alpha))
+fun hairlineBorder(alpha: Float = 0.7f): BorderStroke {
+    val color = MaterialTheme.colorScheme.outlineVariant
+    return remember(color, alpha) { BorderStroke(1.dp, color.copy(alpha = alpha)) }
+}
 
 /** Mint as the main color instead of lime (Settings > Look > Accent). */
 private fun ColorScheme.withMint(dark: Boolean): ColorScheme = if (dark) copy(

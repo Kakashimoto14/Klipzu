@@ -55,6 +55,21 @@ object Ffmpeg {
      * Runs ffmpeg with [args]; throws [Failed] with ffmpeg's last words if it fails.
      * With [onProgressSec], ffmpeg reports how many seconds of output it has written.
      */
+    @Volatile private var ffmpegReady = false
+
+    private fun ensureInitialized(context: Context) {
+        if (ffmpegReady) return
+        synchronized(this) {
+            if (ffmpegReady) return
+            val base = File(context.noBackupFilesDir, YoutubeDL.baseName)
+            val libDir = File(base, "packages/ffmpeg/usr/lib")
+            if (!libDir.isDirectory || libDir.list().isNullOrEmpty()) {
+                runCatching { com.yausername.ffmpeg.FFmpeg.init(context.applicationContext) }
+            }
+            ffmpegReady = true
+        }
+    }
+
     fun run(
         context: Context,
         args: List<String>,
@@ -62,6 +77,7 @@ object Ffmpeg {
         handle: Handle? = null,
         onProgressSec: ((Double) -> Unit)? = null,
     ) {
+        ensureInitialized(context)
         val bin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
         val base = File(context.noBackupFilesDir, YoutubeDL.baseName)
         val progress = if (onProgressSec != null) listOf("-progress", "pipe:1", "-nostats") else emptyList()
