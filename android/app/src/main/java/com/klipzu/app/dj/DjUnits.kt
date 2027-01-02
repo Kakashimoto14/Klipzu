@@ -124,17 +124,17 @@ internal class DjUnits(private val rate: Int) {
     }
 
     /** [ms]: where in the song this frame is, or below 0. */
-    fun next(inL: Float, inR: Float, p: DjFxParams, ms: Double) {
-        if (p.unit != now && on < 0.002f) {
-            now = p.unit
+    fun next(inL: Float, inR: Float, p: DjFxParams, ms: Double, effUnit: DjUnit? = p.unit, effAmount: Float = p.unitAmount) {
+        if (effUnit != now && on < 0.002f) {
+            now = effUnit
             clear()
-            amount = p.unitAmount.coerceIn(0f, 1f)
+            amount = effAmount.coerceIn(0f, 1f)
             gateL = 1f; gateR = 1f
         }
         val unit = now
-        on += ((if (p.unit == unit && unit != null) 1f else 0f) - on) * glide
+        on += ((if (effUnit == unit && unit != null) 1f else 0f) - on) * glide
         if (unit == null) { l = inL; r = inR; return }
-        amount += (p.unitAmount.coerceIn(0f, 1f) - amount) * glide
+        amount += (effAmount.coerceIn(0f, 1f) - amount) * glide
         val length = if (p.beat > 0f) p.beat.toDouble() else 60_000.0 / p.bpm.coerceIn(55, 210)
         free += 1000.0 / rate / length
         val beat = if (ms >= 0 && p.beat > 0f) (ms - p.beatAt) / length else free

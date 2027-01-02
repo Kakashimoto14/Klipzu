@@ -50,6 +50,15 @@ class LiveRemixDsp(private val sampleRate: Int) {
     private var clapEnv = 0f
     private var hatEnv = 0f
     private var hatDecay = 0.022f
+    private var hatDecayCached = 0.022f
+    private var hatDecayCoef = exp(-1f / (0.022f * sr))
+    private val kickDecayCoef = exp(-1f / (0.095f * sr))
+    private val kickPitchDecayCoef = exp(-1f / (0.018f * sr))
+    private val sub808DecayCoef = exp(-1f / (0.26f * sr))
+    private val snareDecayCoef = exp(-1f / (0.058f * sr))
+    private val clapDecayCoef = exp(-1f / (0.048f * sr))
+    private val percDecayCoef = exp(-1f / (0.055f * sr))
+    private val squeakDecayCoef = exp(-1f / (0.048f * sr))
     private var sub808Env = 0f
     private var sub808Phase = 0f
     private var percEnv = 0f
@@ -303,15 +312,15 @@ class LiveRemixDsp(private val sampleRate: Int) {
                 val click = if (kickPitchEnv > 0.72f) nextCrispNoise() * (kickPitchEnv - 0.72f) * 0.65f else 0f
                 val body = sin(kickPhase) + 0.18f * sin(2f * kickPhase) * kickPitchEnv
                 drum += (body * kickEnv * 0.78f) + click
-                kickEnv *= exp(-1f / (0.095f * sr))
-                kickPitchEnv *= exp(-1f / (0.018f * sr))
+                kickEnv *= kickDecayCoef
+                kickPitchEnv *= kickPitchDecayCoef
             }
             // 2. Tight 808 sub tail (46 Hz -> 38 Hz warm harmonic weight)
             if (sub808Env > 0.0008f) {
                 val freq = 38f + 10f * sub808Env
                 sub808Phase += (2f * PI.toFloat() * freq) / sr
                 drum += (sin(sub808Phase) + 0.12f * sin(2f * sub808Phase)) * sub808Env * 0.50f
-                sub808Env *= exp(-1f / (0.26f * sr))
+                sub808Env *= sub808DecayCoef
             }
             // 3. Crisp snare body (190 -> 130 Hz) + high-passed wire snap
             if (snareEnv > 0.0008f) {
@@ -320,18 +329,22 @@ class LiveRemixDsp(private val sampleRate: Int) {
                 val body = sin(snarePhase) * 0.42f
                 val snap = nextCrispNoise() * 0.78f
                 drum += (body + snap) * snareEnv * 0.54f
-                snareEnv *= exp(-1f / (0.058f * sr))
+                snareEnv *= snareDecayCoef
             }
             // 4. Layered club clap burst
             if (clapEnv > 0.0008f) {
                 val burst = if (clapEnv > 0.78f) 1.0f else if (clapEnv > 0.62f) 0.45f else 0.85f
                 drum += nextCrispNoise() * clapEnv * burst * 0.36f
-                clapEnv *= exp(-1f / (0.048f * sr))
+                clapEnv *= clapDecayCoef
             }
             // 5. Crisp high-passed closed/open hi-hat
             if (hatEnv > 0.0008f) {
+                if (hatDecay != hatDecayCached) {
+                    hatDecayCached = hatDecay
+                    hatDecayCoef = exp(-1f / (hatDecay * sr))
+                }
                 drum += nextCrispNoise() * hatEnv * 0.24f
-                hatEnv *= exp(-1f / (hatDecay * sr))
+                hatEnv *= hatDecayCoef
             }
             // 6. Budots syncopated horn-percussion bounce stab
             if (percEnv > 0.0008f) {
@@ -339,7 +352,7 @@ class LiveRemixDsp(private val sampleRate: Int) {
                 percPhase += (2f * PI.toFloat() * pFreq) / sr
                 val horn = 0.65f * sin(percPhase) + 0.28f * sin(2f * percPhase) + 0.14f * sin(3f * percPhase)
                 drum += horn * percEnv * 0.26f
-                percEnv *= exp(-1f / (0.055f * sr))
+                percEnv *= percDecayCoef
             }
             // 7. Jersey Club signature bed-squeak chirp
             if (squeakEnv > 0.0008f) {
@@ -347,7 +360,7 @@ class LiveRemixDsp(private val sampleRate: Int) {
                 val sqFreq = 1350f + 780f * arch.coerceIn(0f, 1f)
                 squeakPhase += (2f * PI.toFloat() * sqFreq) / sr
                 drum += (sin(squeakPhase) + 0.25f * sin(2f * squeakPhase)) * squeakEnv * 0.24f
-                squeakEnv *= exp(-1f / (0.048f * sr))
+                squeakEnv *= squeakDecayCoef
             }
             // Soft analog club saturation for unmistakable punch before PeakLimiter
             val clubDrum = kotlin.math.tanh((drum * 1.15f).toDouble()).toFloat() * 0.92f

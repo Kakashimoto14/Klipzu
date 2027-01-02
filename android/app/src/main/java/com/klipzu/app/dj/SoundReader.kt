@@ -98,16 +98,35 @@ internal class SoundReader(open: (MediaExtractor) -> Unit) : SoundSource {
         return null
     }
 
+    private var pcmBuf = FloatArray(0)
+    private var monoBuf = FloatArray(0)
+
     private fun read(o: Int): FloatArray {
         val b = codec.getOutputBuffer(o)!!
         b.position(info.offset).limit(info.offset + info.size)
         b.order(ByteOrder.nativeOrder())
-        val raw = if (float) FloatArray(info.size / 4).also { b.asFloatBuffer().get(it) } else {
+        val raw = if (float) {
+            val n = info.size / 4
+            val dst = if (pcmBuf.size == n) pcmBuf else FloatArray(n).also { pcmBuf = it }
+            b.asFloatBuffer().get(dst)
+            dst
+        } else {
+            val n = info.size / 2
             val s = b.asShortBuffer()
-            FloatArray(info.size / 2) { s.get(it) / 32768f }
+            val dst = if (pcmBuf.size == n) pcmBuf else FloatArray(n).also { pcmBuf = it }
+            for (i in 0 until n) dst[i] = s.get(i) / 32768f
+            dst
         }
         if (given <= 2) return raw
-        return FloatArray(raw.size / given) { f -> var sum = 0f; for (c in 0 until given) sum += raw[f * given + c]; sum / given }
+        val frames = raw.size / given
+        val mono = if (monoBuf.size == frames) monoBuf else FloatArray(frames).also { monoBuf = it }
+        for (f in 0 until frames) {
+            var sum = 0f
+            val base = f * given
+            for (c in 0 until given) sum += raw[base + c]
+            mono[f] = sum / given
+        }
+        return mono
     }
 
     override fun rewind() {

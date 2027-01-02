@@ -1317,8 +1317,10 @@ class DjOnline(
         val pool = ArrayList<DjSong>()
         /** Songs that played, the longest ago first. */
         val good = ArrayDeque<DjSong>()
-        /** What is known about those, by their address. */
-        val played = HashMap<String, DjTrack>()
+        /** What is known about those, by their address (bounded LRU so marathon sets never leak memory). */
+        val played = object : LinkedHashMap<String, DjTrack>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DjTrack>?): Boolean = size > 64
+        }
         val asked = HashSet<String>()
         val all = ideas(wish, seedIdx)
         val words = ArrayDeque(all)

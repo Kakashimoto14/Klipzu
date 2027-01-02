@@ -348,6 +348,7 @@ class DjMixer(
     private val store = TrackStore(File(app.filesDir, "dj"))
     @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     private val storeThread = Dispatchers.IO.limitedParallelism(1)
+    private val storeScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + storeThread)
 
     /** Plays everything on another speaker as well. */
     val speaker = SecondSpeaker(app)
@@ -981,8 +982,8 @@ class DjMixer(
             TrackInfo(d.bpm, d.beatMs, peaks, bass, d.ownKey, d.loudness, d.depth, d.highs ?: ByteArray(0), d.mids ?: ByteArray(0), d.beatSure)
         } else null
         val cues = d.hotCues.toList()
-        // Its own scope: the screen may be closing.
-        CoroutineScope(storeThread).launch { store.save(key, TrackStore.Saved(info, cues)) }
+        // Managed SupervisorJob scope: finishes saving even if the screen is closing.
+        storeScope.launch { store.save(key, TrackStore.Saved(info, cues)) }
     }
 
     fun togglePlay(d: Deck) {
@@ -1518,20 +1519,23 @@ class DjMixer(
         applyVolumes()
     }
 
+    private fun applyDeckVolume(d: Deck, g: Float) {
+        val v = (d.volume * g * duck).coerceIn(0f, 1f)
+        d.gain = v
+        if (splitCue) {
+            // Keep ExoPlayer at unity so Pre-Fader Listen (Right channel) stays audible even when fader/crossfader is 0.
+            if (d.player.volume != 1f) d.player.volume = 1f
+            pushFx(d)
+        } else {
+            if (d.player.volume != v) d.player.volume = v
+        }
+    }
+
     private fun applyVolumes() {
         // During an automatic mix the plans of both decks do it, in time.
         val (gainA, gainB) = if (fade != null) 1f to 1f else if (sharpFader) DjMath.cutGains(crossfader) else DjMath.equalPowerGains(crossfader)
-        for ((d, g) in listOf(a to gainA, b to gainB)) {
-            val v = (d.volume * g * duck).coerceIn(0f, 1f)
-            d.gain = v
-            if (splitCue) {
-                // Keep ExoPlayer at unity so Pre-Fader Listen (Right channel) stays audible even when fader/crossfader is 0.
-                if (d.player.volume != 1f) d.player.volume = 1f
-                pushFx(d)
-            } else {
-                if (d.player.volume != v) d.player.volume = v
-            }
-        }
+        applyDeckVolume(a, gainA)
+        applyDeckVolume(b, gainB)
     }
 
     /** The deck you hear most. */
@@ -2046,6 +2050,7 @@ class DjMixer(
         d.onAirRecorded = false
         d.onAirMs = 0L
         for (i in d.hotCues.indices) d.hotCues[i] = null
+        d.processor.newSong()
         d.player.stop()
         d.player.clearMediaItems()
     }
@@ -2137,8 +2142,10 @@ class DjMixer(
         return if (known.size >= 4) best(known) { heard[it.uri] } else some.firstOrNull()?.let(::DjTrack)
     }
 
-    /** What is known about songs from your music. */
-    private val heard = HashMap<Uri, TrackInfo>()
+    /** What is known about songs from your music (bounded LRU to prevent unbounded RAM growth). */
+    private val heard = object : LinkedHashMap<Uri, TrackInfo>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Uri, TrackInfo>?): Boolean = size > 64
+    }
     private var scouting: Job? = null
 
     /** Listens to a few songs in the background, so there's a choice next time. */
@@ -2381,7 +2388,7 @@ class DjMixer(
         mic.beatMs = leading().let { if (it.isPlaying && it.bpm > 0f) it.beatLength / it.speed else 0f }
         mic.micAutoDuck = autoDuck
         val bed = pads.bedOn && pads.lowerMusic
-        val micDuck = if (autoDuck && mic.active.value) mic.duckGain.value else 1f
+        val micDuck = if (autoDuck && mic.active.value) mic.currentDuckGain else 1f
         val baseLoud = if (bed) UNDER_BED else micDuck
         val loud = (baseLoud * focusDuck).coerceIn(0f, 1f)
         // Music makes room for other music gently; MicDuckEnvelope already shapes 40ms attack / 350ms release.

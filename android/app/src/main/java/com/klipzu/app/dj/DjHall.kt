@@ -73,8 +73,8 @@ internal class DjHall(rate: Int) {
 
     private val sampleRate = rate
     private val dottedMax = (rate * 1.5).toInt().coerceAtLeast(4096)
-    private val dottedL = FloatArray(dottedMax)
-    private val dottedR = FloatArray(dottedMax)
+    private var dottedL: FloatArray? = null
+    private var dottedR: FloatArray? = null
     private var dottedIdx = 0
     private var dottedSoftL = 0f
     private var dottedSoftR = 0f
@@ -90,6 +90,8 @@ internal class DjHall(rate: Int) {
 
     /** Tempo-synced 3/4-beat dotted stereo echo (HPF'd > 250 Hz, 4.5 kHz tape-damped ping-pong feedback). */
     fun dottedNext(inL: Float, inR: Float, beatMs: Float, wet: Float, feedback: Float = 0.56f) {
+        val dL = dottedL ?: FloatArray(dottedMax).also { dottedL = it }
+        val dR = dottedR ?: FloatArray(dottedMax).also { dottedR = it }
         dottedHpL += (inL - dottedHpL) * dottedHpA
         dottedHpR += (inR - dottedHpR) * dottedHpA
         val cleanL = inL - dottedHpL
@@ -97,13 +99,13 @@ internal class DjHall(rate: Int) {
         val delay = dottedDelaySamples(beatMs)
         var read = dottedIdx - delay
         if (read < 0) read += dottedMax
-        val tapL = dottedL[read]
-        val tapR = dottedR[read]
+        val tapL = dL[read]
+        val tapR = dR[read]
         dottedSoftL += (tapL - dottedSoftL) * dottedDamp
         dottedSoftR += (tapR - dottedSoftR) * dottedDamp
         val fb = feedback.coerceIn(0f, 0.76f)
-        dottedL[dottedIdx] = kotlin.math.tanh((cleanL + dottedSoftR * fb).toDouble()).toFloat()
-        dottedR[dottedIdx] = kotlin.math.tanh((cleanR + dottedSoftL * fb).toDouble()).toFloat()
+        dL[dottedIdx] = kotlin.math.tanh((cleanL + dottedSoftR * fb).toDouble()).toFloat()
+        dR[dottedIdx] = kotlin.math.tanh((cleanR + dottedSoftL * fb).toDouble()).toFloat()
         if (++dottedIdx == dottedMax) dottedIdx = 0
         val g = wet.coerceIn(0f, 1f)
         l = tapL * g
@@ -116,7 +118,7 @@ internal class DjHall(rate: Int) {
         for (c in leftBlur) c.buf.fill(0f)
         for (c in rightBlur) c.buf.fill(0f)
         waitL.fill(0f); waitR.fill(0f); deepL = 0f; deepR = 0f; warmL = 0f; warmR = 0f; l = 0f; r = 0f
-        dottedL.fill(0f); dottedR.fill(0f); dottedIdx = 0; dottedSoftL = 0f; dottedSoftR = 0f; dottedHpL = 0f; dottedHpR = 0f
+        dottedL?.fill(0f); dottedR?.fill(0f); dottedIdx = 0; dottedSoftL = 0f; dottedSoftR = 0f; dottedHpL = 0f; dottedHpR = 0f
     }
 
     private companion object {
